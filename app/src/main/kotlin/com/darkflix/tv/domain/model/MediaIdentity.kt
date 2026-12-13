@@ -45,10 +45,13 @@ data class ExternalIds(
         kitsuId = kitsuId ?: other.kitsuId,
     )
 
-    /** Stable DarkFlix id derived from the strongest external id, or null when none is known. */
+    /**
+     * Stable DarkFlix id derived from external ids, or null when none is known. TMDB comes first because
+     * list endpoints (search, home rows) already return it, so a title keeps the same id everywhere.
+     */
     fun canonicalKey(type: MediaType): String? = when {
-        imdbId != null -> "imdb:$imdbId"
         tmdbId != null -> "tmdb:${if (type == MediaType.MOVIE) "movie" else "tv"}:$tmdbId"
+        imdbId != null -> "imdb:$imdbId"
         kitsuId != null -> "kitsu:$kitsuId"
         else -> null
     }
