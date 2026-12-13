@@ -43,8 +43,6 @@ Do not commit tokens or signing credentials. The app embeds this value in its bu
 - `app/src/main/kotlin/.../ui/` — Compose screens and Android TV UI.
 - `app/src/test/` — unit tests.
 - `app/docs/design/` — player design references.
-- `LiliWatch_Cahier_des_charges_v3.pdf` — project requirements.
-
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance.
 
 ## License
