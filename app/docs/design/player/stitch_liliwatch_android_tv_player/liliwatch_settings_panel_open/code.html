@@ -1,0 +1,240 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LiliWatch — Playback Settings Panel (Android TV)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'background': '#08090D',
+        'on-background': '#F5F5F7',
+        'surface': '#141620',
+        'on-surface': '#F5F5F7',
+        'surface-container': '#191B25',
+        'on-surface-container': '#F5F5F7',
+        'surface-container-high': '#2E303B',
+        'on-surface-container-high': '#F5F5F7',
+        'on-surface-variant': '#A5A7B3',
+        'primary': '#7950F2',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#360096',
+        'on-primary-container': '#E7DEFF',
+        'secondary': '#CDBDFF',
+        'on-secondary': '#1F0954',
+        'outline': '#8F909D',
+        'outline-variant': '#2E303B',
+        'error': '#B5242F',
+        'on-error': '#FFFFFF',
+        'error-container': '#410006',
+        'on-error-container': '#FFDAD8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'tv-margin-x': '64px',
+        'tv-margin-y': '48px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Radio Canada Big"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Radio Canada Big"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '52px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '40px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '22px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0.5px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'focus-shift': '100ms',
+        'overlay-enter': '220ms',
+        'overlay-exit': '150ms',
+      },
+      transitionDelay: {
+        'focus-shift': '0ms',
+        'overlay-enter': '0ms',
+        'overlay-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'focus-shift': 'ease-out',
+        'overlay-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'overlay-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;family=Radio+Canada+Big:wght@400;500;600&amp;family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    .burned-sub { text-shadow: 0 2px 6px rgba(8, 9, 13, 0.95), 0 0 2px rgba(8, 9, 13, 1); }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased select-none">
+
+  <main class="relative min-h-[1024px] w-full overflow-hidden bg-background flex" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Left 75%: Video Frame Remains Clearly Visible -->
+    <div class="relative flex-1 flex flex-col justify-between">
+      <img src="https://lh3.googleusercontent.com/aida/ALJJyrALdFdGOsJGMojprPZ-djWT8nsEjkuGJt9vM_tKMzVTARcB77dBWRucfvcC_y_l-DpdG0u8fgCfPUntxXlJ90ey3U4WoipL1FwMlrnhNM98dArOzWpblOmWFHKuVPOFJrK4GlQyTvLQVC_rnRfEe6AFmrk7MKUIa2T9i7e5qS8KsPv4FKur5finlbo8aZvTTBi5Y2zZ05VaL4oU2n8JQlS-bDZKUq980WhqmdO3QyUI4L2A-wOuONRoBQkaA--7" alt="Jujutsu Kaisen playback behind settings drawer" class="absolute inset-0 w-full h-full object-cover">
+      <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-background/40 via-transparent to-background/80"></div>
+      <div class="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-background via-background/75 to-transparent"></div>
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-background/90 to-transparent"></div>
+
+      <!-- Compact Episode Header -->
+      <header class="relative z-10 px-tv-margin-x pt-tv-margin-y flex flex-col gap-1.5">
+        <span data-design-text-token="label-md" class="font-label text-label-md tracking-widest uppercase text-secondary">LiliWatch</span>
+        <h1 data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background">JUJUTSU KAISEN</h1>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+          Season 2 · Episode 7 · The Shibuya Incident — Part 1
+        </p>
+      </header>
+
+      <!-- Burned-in Subtitle + Seek Bar Preview on Left -->
+      <div class="relative z-10 px-tv-margin-x pb-tv-margin-y flex flex-col gap-5">
+        <p data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background burned-sub text-center">
+          I won&#39;t let anyone else die in Shibuya.
+        </p>
+        <div data-component-id="slider-continuous-focused" data-component-type="slider" data-component-variant="continuous" class="w-full flex items-center gap-4">
+          <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">08:42</span>
+          <div class="relative flex-1 h-1.5 bg-surface-container-high rounded-full flex items-center">
+            <div class="h-full w-[36%] bg-primary rounded-full"></div>
+            <div class="w-3.5 h-3.5 rounded-full bg-on-surface -ml-1.5"></div>
+          </div>
+          <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-variant tabular-nums">23:55</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right-Side Docked Playback Settings Panel (No Subtitle Controls) -->
+    <aside data-component-id="drawer-right" data-component-type="drawer" data-component-variant="right" aria-label="Playback Settings" class="relative z-20 w-[440px] bg-surface border-l border-outline-variant p-8 flex flex-col justify-between">
+      <div class="flex flex-col gap-6">
+        <!-- Drawer Header -->
+        <header class="flex items-center justify-between pb-4 border-b border-outline-variant">
+          <div class="flex items-center gap-3">
+            <span class="material-symbols-outlined text-2xl text-secondary" aria-hidden="true">tune</span>
+            <h2 data-design-text-token="title-lg" class="font-title text-title-lg text-on-surface">Playback Settings</h2>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">BACK to close</span>
+        </header>
+
+        <!-- Section 1: Audio Track (Shown Only When Multiple Tracks Exist) -->
+        <section class="flex flex-col gap-2.5">
+          <h3 data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider text-on-surface-variant">Audio Track</h3>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button type="button" class="flex items-center justify-between px-4 py-3 rounded bg-surface-container-high border border-primary/50 text-on-surface">
+              <span data-design-text-token="label-md" class="font-label text-label-md">Japanese</span>
+              <span class="material-symbols-outlined text-lg text-secondary" aria-hidden="true">check</span>
+            </button>
+            <button type="button" class="flex items-center justify-between px-4 py-3 rounded bg-surface-container text-on-surface-variant">
+              <span data-design-text-token="label-md" class="font-label text-label-md">English Dub</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Section 2: Playback Speed (D-Pad Focused Option Highlighted) -->
+        <section class="flex flex-col gap-2.5">
+          <h3 data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider text-on-surface-variant">Playback Speed</h3>
+          <div class="grid grid-cols-5 gap-2">
+            <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+              <span data-design-text-token="label-md" class="font-label text-label-md">0.75x</span>
+            </button>
+            <!-- D-Pad Focused Speed Option -->
+            <button type="button" aria-current="true" class="py-2.5 rounded bg-primary text-on-primary ring-2 ring-secondary ring-offset-2 ring-offset-surface scale-105 text-center">
+              <span data-design-text-token="label-md" class="font-label text-label-md">1.0x</span>
+            </button>
+            <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+              <span data-design-text-token="label-md" class="font-label text-label-md">1.25x</span>
+            </button>
+            <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+              <span data-design-text-token="label-md" class="font-label text-label-md">1.5x</span>
+            </button>
+            <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+              <span data-design-text-token="label-md" class="font-label text-label-md">2.0x</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Section 3: Video Quality -->
+        <section class="flex flex-col gap-2.5">
+          <h3 data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider text-on-surface-variant">Video Quality</h3>
+          <div class="flex flex-col gap-2">
+            <button type="button" class="flex items-center justify-between px-4 py-3 rounded bg-surface-container-high border border-primary/50 text-on-surface">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Auto (1080p HD)</span>
+              <span class="material-symbols-outlined text-lg text-secondary" aria-hidden="true">check</span>
+            </button>
+            <div class="grid grid-cols-3 gap-2">
+              <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+                <span data-design-text-token="label-md" class="font-label text-label-md">1080p</span>
+              </button>
+              <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+                <span data-design-text-token="label-md" class="font-label text-label-md">720p</span>
+              </button>
+              <button type="button" class="py-2.5 rounded bg-surface-container text-on-surface-variant text-center">
+                <span data-design-text-token="label-md" class="font-label text-label-md">480p</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 4: Episode Navigation -->
+        <section class="flex flex-col gap-2.5">
+          <h3 data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider text-on-surface-variant">Episodes</h3>
+          <div class="flex flex-col gap-2">
+            <button type="button" class="flex items-center justify-between px-4 py-3 rounded bg-surface-container text-on-surface-variant">
+              <div class="flex items-center gap-3">
+                <span class="material-symbols-outlined text-xl" aria-hidden="true">skip_previous</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Previous Episode · Ep. 6</span>
+              </div>
+            </button>
+            <button type="button" class="flex items-center justify-between px-4 py-3 rounded bg-surface-container text-on-surface-variant">
+              <div class="flex items-center gap-3">
+                <span class="material-symbols-outlined text-xl" aria-hidden="true">skip_next</span>
+                <span data-design-text-token="label-lg" class="font-label text-label-lg">Next Episode · Ep. 8</span>
+              </div>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Footer D-Pad Hint -->
+      <footer class="pt-4 border-t border-outline-variant flex items-center justify-between text-on-surface-variant">
+        <span data-design-text-token="label-sm" class="font-label text-label-sm">Use D-Pad to navigate</span>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-secondary">OK to select</span>
+      </footer>
+    </aside>
+  </main>
+
+
+
+</body></html>

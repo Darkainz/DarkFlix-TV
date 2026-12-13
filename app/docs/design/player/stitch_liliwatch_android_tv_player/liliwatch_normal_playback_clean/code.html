@@ -1,0 +1,118 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LiliWatch — Normal Playback (Controls Hidden)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'background': '#08090D',
+        'on-background': '#F5F5F7',
+        'surface': '#141620',
+        'on-surface': '#F5F5F7',
+        'surface-container': '#191B25',
+        'on-surface-container': '#F5F5F7',
+        'surface-container-high': '#2E303B',
+        'on-surface-container-high': '#F5F5F7',
+        'on-surface-variant': '#A5A7B3',
+        'primary': '#7950F2',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#360096',
+        'on-primary-container': '#E7DEFF',
+        'secondary': '#CDBDFF',
+        'on-secondary': '#1F0954',
+        'outline': '#8F909D',
+        'outline-variant': '#2E303B',
+        'error': '#B5242F',
+        'on-error': '#FFFFFF',
+        'error-container': '#410006',
+        'on-error-container': '#FFDAD8',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '10px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'tv-margin-x': '64px',
+        'tv-margin-y': '48px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Radio Canada Big"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Radio Canada Big"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '52px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '40px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-md': ['28px', { lineHeight: '36px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['18px', { lineHeight: '24px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '26px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '22px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'label-lg': ['16px', { lineHeight: '20px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '18px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['16px', { lineHeight: '20px', letterSpacing: '0.5px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'focus-shift': '100ms',
+        'overlay-enter': '220ms',
+        'overlay-exit': '150ms',
+      },
+      transitionDelay: {
+        'focus-shift': '0ms',
+        'overlay-enter': '0ms',
+        'overlay-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'focus-shift': 'ease-out',
+        'overlay-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'overlay-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;family=Radio+Canada+Big:wght@400;500;600&amp;family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .burned-sub { text-shadow: 0 2px 8px rgba(8, 9, 13, 0.96), 0 0 2px rgba(8, 9, 13, 1); }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased select-none">
+
+  <main class="relative min-h-[1024px] w-full overflow-hidden bg-background flex flex-col justify-end" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Pure Fullscreen 16:9 Anime Frame (Zero Chrome) -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrALdFdGOsJGMojprPZ-djWT8nsEjkuGJt9vM_tKMzVTARcB77dBWRucfvcC_y_l-DpdG0u8fgCfPUntxXlJ90ey3U4WoipL1FwMlrnhNM98dArOzWpblOmWFHKuVPOFJrK4GlQyTvLQVC_rnRfEe6AFmrk7MKUIa2T9i7e5qS8KsPv4FKur5finlbo8aZvTTBi5Y2zZ05VaL4oU2n8JQlS-bDZKUq980WhqmdO3QyUI4L2A-wOuONRoBQkaA--7" alt="Fullscreen anime playback with controls hidden" class="absolute inset-0 w-full h-full object-cover">
+
+    <!-- Burned-In Hardcoded Subtitles Embedded in MP4 Source -->
+    <div class="relative z-10 pb-tv-margin-y px-tv-margin-x flex justify-center pointer-events-none">
+      <p data-design-text-token="headline-md" class="font-headline text-headline-md text-on-background burned-sub text-center">
+        I won&#39;t let anyone else die in Shibuya.
+      </p>
+    </div>
+  </main>
+
+
+
+</body></html>
