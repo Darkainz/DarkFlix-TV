@@ -1,6 +1,6 @@
 package com.darkflix.tv.data.catalog
 
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.catalogVersionOption
 import com.darkflix.tv.data.metadata.normalizeAnimeTitle
 import org.jsoup.Jsoup
@@ -18,7 +18,7 @@ import java.io.IOException
  */
 interface AuthorizedCatalogProvider {
     val providerName: String
-    fun listEntries(): List<Anime>
+    fun listEntries(): List<Media>
 }
 
 @Serializable

@@ -54,7 +54,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.ui.theme.DarkFlixAccentOrange
 import com.darkflix.tv.ui.theme.DarkFlixBackground
 import com.darkflix.tv.ui.theme.DarkFlixFocusBorder
@@ -344,7 +344,7 @@ fun GenrePill(
  */
 @Composable
 fun StylizedPosterArtwork(
-    anime: Anime,
+    anime: Media,
     modifier: Modifier = Modifier,
     showMonogram: Boolean = true,
 ) {
@@ -392,7 +392,7 @@ fun StylizedPosterArtwork(
 
 @Composable
 fun AnimeArtwork(
-    anime: Anime,
+    anime: Media,
     modifier: Modifier = Modifier,
 ) {
     var imageLoadFailed by remember(anime.id, anime.posterUrl) { mutableStateOf(false) }
@@ -482,7 +482,7 @@ fun ArtworkNotFound(
  */
 @Composable
 fun AnimePosterCard(
-    anime: Anime,
+    anime: Media,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier,

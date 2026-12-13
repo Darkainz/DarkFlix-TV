@@ -1,18 +1,18 @@
 package com.darkflix.tv.data.search
 
-import com.darkflix.tv.data.local.AnimeSamaCacheEntity
-import com.darkflix.tv.data.local.LibraryDao
+import com.darkflix.tv.data.local.CacheDao
+import com.darkflix.tv.data.local.CacheEntryEntity
 
 class RoomAnimeSearchCache(
-    private val libraryDao: LibraryDao,
+    private val cacheDao: CacheDao,
 ) : AnimeSearchCache {
     override suspend fun get(key: String, now: Long): String? =
-        libraryDao.cachedPayload(key, now)
+        cacheDao.cachedPayload(key, now)
 
     override suspend fun put(key: String, payload: String, expiresAt: Long) {
-        libraryDao.deleteExpiredCachedPayloads(System.currentTimeMillis())
-        libraryDao.cachePayload(
-            AnimeSamaCacheEntity(
+        cacheDao.deleteExpiredCachedPayloads(System.currentTimeMillis())
+        cacheDao.cachePayload(
+            CacheEntryEntity(
                 key = key,
                 payload = payload,
                 expiresAt = expiresAt,
@@ -21,6 +21,6 @@ class RoomAnimeSearchCache(
     }
 
     override suspend fun remove(key: String) {
-        libraryDao.deleteCachedPayload(key)
+        cacheDao.deleteCachedPayload(key)
     }
 }

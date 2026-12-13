@@ -1,6 +1,5 @@
 package com.darkflix.tv.data.search
 
-import androidx.compose.ui.graphics.Color
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSearchSource
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
@@ -10,7 +9,10 @@ import com.darkflix.tv.data.metadata.MetadataProvider
 import com.darkflix.tv.data.metadata.normalizeAnimeTitle
 import com.darkflix.tv.data.metadata.rankKitsuMetadata
 import com.darkflix.tv.data.metadata.scoreAnimeTitle
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.ExternalIds
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.domain.model.ProviderRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,7 +53,7 @@ enum class AnimeSearchPhase {
 }
 
 data class AnimeSearchCandidate(
-    val anime: Anime,
+    val anime: Media,
     val availability: AnimeCatalogAvailability,
     val matchScore: Int,
     val catalogEntry: AnimeSamaSearchEntry? = null,
@@ -473,17 +475,20 @@ class AnimeSearchRepository(
     ): AnimeSearchCandidate {
         val metadata = this.metadata
         val id = entry?.let { "as:${it.slug}" } ?: "kitsu:${metadata.kitsuId}"
-        val anime = Anime(
+        val anime = Media(
             id = id,
             title = metadata.title,
             alternativeTitles = metadata.alternativeTitles,
             synopsis = metadata.synopsis.orEmpty(),
             genres = metadata.genres,
-            releaseYear = metadata.releaseYear ?: 0,
-            accentColor = SEARCH_ACCENTS[metadata.kitsuId.hashCode().ushr(1) % SEARCH_ACCENTS.size],
+            type = MediaType.ANIME,
+            releaseYear = metadata.releaseYear,
             seasons = emptyList(),
             posterUrl = metadata.posterUrl ?: entry?.posterUrl,
-            kitsuId = metadata.kitsuId,
+            externalIds = ExternalIds(kitsuId = metadata.kitsuId),
+            sources = listOfNotNull(
+                entry?.let { ProviderRef(providerId = ANIME_SAMA_PROVIDER_ID, itemId = it.slug, locator = it.detailUrl) },
+            ),
             catalogPosterUrl = entry?.posterUrl,
         )
         return AnimeSearchCandidate(
@@ -521,11 +526,7 @@ class AnimeSearchRepository(
         const val AVAILABLE_MAPPING_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val NEGATIVE_MAPPING_TTL_MS = 6L * 60L * 60L * 1000L
         const val NEGATIVE_CATALOG_CACHE_TTL_MS = 10L * 60L * 1000L
-        val SEARCH_ACCENTS = listOf(
-            Color(0xFF6366F1),
-            Color(0xFF14B8A6),
-            Color(0xFFF59E0B),
-            Color(0xFFA855F7),
-        )
+        /** Must match AnimeSamaProvider.info.id. */
+        const val ANIME_SAMA_PROVIDER_ID = "anime-sama"
     }
 }

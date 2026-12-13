@@ -43,7 +43,7 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.CatalogRow
 import com.darkflix.tv.ui.components.AnimePosterCard
 import com.darkflix.tv.ui.components.RailDestination
@@ -232,7 +232,7 @@ private fun HomeTopBar(onOpenSearch: () -> Unit) {
 
 @Composable
 private fun HeroBanner(
-    anime: Anime,
+    anime: Media,
     onOpenDetails: () -> Unit,
 ) {
     Box(
@@ -370,9 +370,9 @@ private fun HeroBanner(
 @Composable
 private fun CatalogShelf(
     title: String,
-    items: List<Anime>,
+    items: List<Media>,
     onAnimeSelected: (String) -> Unit,
-    onFocused: (Anime) -> Unit,
+    onFocused: (Media) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(

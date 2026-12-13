@@ -19,9 +19,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import com.darkflix.tv.data.local.FavoriteEntity
-import com.darkflix.tv.data.local.HistoryEntity
-import com.darkflix.tv.data.local.DarkFlixDatabase
+import com.darkflix.tv.core.appContainer
+import kotlinx.coroutines.flow.map
 import com.darkflix.tv.ui.library.LibraryScreen
 import com.darkflix.tv.ui.components.RailDestination
 import com.darkflix.tv.ui.player.Media3PlayerScreen
@@ -40,7 +39,7 @@ import com.darkflix.tv.data.catalog.AnimeSamaEpisode
 import com.darkflix.tv.data.search.AnimeCatalogAvailability
 import com.darkflix.tv.data.search.AnimeSearchRepository
 import com.darkflix.tv.data.search.RoomAnimeSearchCache
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.catalogVersionOption
@@ -62,19 +61,20 @@ fun DarkFlixNavigation() {
     }
     val animeSamaConnector = remember { AnimeSamaHtmlConnector() }
     val animeSamaPlaybackProvider = remember { AnimeSamaPlaybackProvider() }
-    val database = remember(context) { DarkFlixDatabase.create(context) }
-    val libraryDao = remember(database) { database.libraryDao() }
-    val searchRepository = remember(metadataProvider, animeSamaConnector, libraryDao) {
+    val container = appContainer()
+    val library = container.library
+    val searchRepository = remember(metadataProvider, animeSamaConnector) {
         AnimeSearchRepository(
             metadataProvider = metadataProvider,
             catalogProvider = animeSamaConnector,
-            cache = RoomAnimeSearchCache(libraryDao),
+            cache = RoomAnimeSearchCache(container.database.cacheDao()),
         )
     }
-    val favoriteIds by libraryDao.favoriteIds().collectAsState(initial = emptyList())
-    val historyIds by libraryDao.historyIds().collectAsState(initial = emptyList())
+    val favoriteIds by library.favoriteIds.collectAsState(initial = emptySet())
+    val historyIds by remember(library) { library.recentlyViewed().map { list -> list.map { it.id } } }
+        .collectAsState(initial = emptyList())
     val backStack = rememberNavBackStack(HomeRoute)
-    var realCatalog by remember { mutableStateOf(emptyMap<String, Anime>()) }
+    var realCatalog by remember { mutableStateOf(emptyMap<String, Media>()) }
     var realEntries by remember {
         mutableStateOf(emptyMap<String, com.darkflix.tv.data.catalog.AnimeSamaSearchEntry>())
     }
@@ -131,15 +131,15 @@ fun DarkFlixNavigation() {
                 )
             }
             entry<DetailsRoute> { route ->
-                val anime = remember(route.animeId, realCatalog) {
-                    realCatalog[route.animeId]
+                val anime = remember(route.mediaId, realCatalog) {
+                    realCatalog[route.mediaId]
                 }
-                var detailsStatus by remember(route.animeId) { mutableStateOf<String?>(null) }
+                var detailsStatus by remember(route.mediaId) { mutableStateOf<String?>(null) }
                 val detailsScope = rememberCoroutineScope()
-                var languageLoadJob by remember(route.animeId) { mutableStateOf<Job?>(null) }
-                LaunchedEffect(route.animeId) {
-                    val entry = realEntries[route.animeId]
-                    val current = realCatalog[route.animeId]
+                var languageLoadJob by remember(route.mediaId) { mutableStateOf<Job?>(null) }
+                LaunchedEffect(route.mediaId) {
+                    val entry = realEntries[route.mediaId]
+                    val current = realCatalog[route.mediaId]
                     if (entry != null && current != null && current.seasons.isEmpty()) {
                         detailsStatus = "Chargement des saisons et des épisodes…"
                         try {
@@ -187,7 +187,7 @@ fun DarkFlixNavigation() {
                                 } else {
                                     emptyList()
                                 }
-                                val seasonId = catalogSeasonId(route.animeId, season.url)
+                                val seasonId = catalogSeasonId(route.mediaId, season.url)
                                 Season(
                                     id = seasonId,
                                     number = season.seasonNumber ?: seasonIndex + 1,
@@ -202,7 +202,7 @@ fun DarkFlixNavigation() {
                                     sourceSeasonNumber = season.seasonNumber,
                                 )
                             }
-                            realCatalog = realCatalog + (route.animeId to current.copy(
+                            realCatalog = realCatalog + (route.mediaId to current.copy(
                                 title = details.title,
                                 synopsis = details.synopsis ?: current.synopsis,
                                 alternativeTitles = current.alternativeTitles.ifEmpty {
@@ -215,7 +215,9 @@ fun DarkFlixNavigation() {
                                 availableLanguages = details.availableLanguages,
                                 languageSeasonUrls = details.languageSeasonUrls,
                                 isFilm = details.isFilm,
-                                kitsuId = mainKitsu?.kitsuId ?: current.kitsuId,
+                                externalIds = current.externalIds.copy(
+                                    kitsuId = mainKitsu?.kitsuId ?: current.kitsuId,
+                                ),
                             ))
                             detailsStatus = null
                         } catch (cancelled: CancellationException) {
@@ -225,7 +227,7 @@ fun DarkFlixNavigation() {
                         }
                     }
                 }
-                val isFavorite = route.animeId in favoriteIds
+                val isFavorite = route.mediaId in favoriteIds
                 DetailsScreen(
                     anime = anime,
                     onBack = { backStack.removeLastOrNull() },
@@ -233,25 +235,15 @@ fun DarkFlixNavigation() {
                     isFavorite = isFavorite,
                     detailsStatus = detailsStatus,
                     onToggleFavorite = {
-                        CoroutineScope(Dispatchers.IO).launch {
-                            if (isFavorite) {
-                                libraryDao.removeFavorite(route.animeId)
-                            } else {
-                                libraryDao.setFavorite(
-                                    FavoriteEntity(route.animeId, System.currentTimeMillis()),
-                                )
-                            }
-                        }
+                        val current = anime ?: return@DetailsScreen
+                        detailsScope.launch { library.toggleFavorite(current) }
                     },
                     onViewed = {
-                        CoroutineScope(Dispatchers.IO).launch {
-                            libraryDao.markViewed(
-                                HistoryEntity(route.animeId, System.currentTimeMillis()),
-                            )
-                        }
+                        val current = anime ?: return@DetailsScreen
+                        detailsScope.launch { library.markViewed(current) }
                     },
                     onLanguageChanged = { language ->
-                        val current = realCatalog[route.animeId] ?: return@DetailsScreen
+                        val current = realCatalog[route.mediaId] ?: return@DetailsScreen
                         val requestedVersion = language.uppercase()
                         val languageUrl = current.languageSeasonUrls[requestedVersion]
                         if (languageUrl == null) {
@@ -311,7 +303,7 @@ fun DarkFlixNavigation() {
                                     } else {
                                         emptyList()
                                     }
-                                    val seasonId = catalogSeasonId(route.animeId, season.url)
+                                    val seasonId = catalogSeasonId(route.mediaId, season.url)
                                     Season(
                                         id = seasonId,
                                         number = seasonNumber,
@@ -327,7 +319,7 @@ fun DarkFlixNavigation() {
                                     )
                                 }
                                 realCatalog = realCatalog + (
-                                    route.animeId to current.copy(
+                                    route.mediaId to current.copy(
                                         seasons = updatedSeasons,
                                         isFilm = updatedSeasons.any { it.contentType == "Film" } &&
                                             updatedSeasons.none { it.contentType == "Série" },
@@ -344,7 +336,7 @@ fun DarkFlixNavigation() {
                     onSelectSeason = { seasonId ->
                         backStack.add(
                             EpisodesRoute(
-                                animeId = route.animeId,
+                                mediaId = route.mediaId,
                                 initialSeasonId = seasonId,
                             ),
                         )
@@ -352,8 +344,8 @@ fun DarkFlixNavigation() {
                 )
             }
             entry<EpisodesRoute> { route ->
-                val anime = remember(route.animeId, realCatalog) {
-                    realCatalog[route.animeId]
+                val anime = remember(route.mediaId, realCatalog) {
+                    realCatalog[route.mediaId]
                 }
                 EpisodesScreen(
                     anime = anime,
@@ -362,14 +354,14 @@ fun DarkFlixNavigation() {
                     onEpisodeSelected = { seasonId, episodeId ->
                         backStack.add(
                             PlayerSelectionRoute(
-                                animeId = route.animeId,
+                                animeId = route.mediaId,
                                 seasonId = seasonId,
                                 episodeId = episodeId,
                             ),
                         )
                     },
                     onLoadSeason = { season ->
-                        val current = realCatalog[route.animeId]
+                        val current = realCatalog[route.mediaId]
                         val sourceUrl = season.sourceUrl
                         if (current != null && sourceUrl != null) {
                             val episodeData = withContext(Dispatchers.IO) {
@@ -398,7 +390,7 @@ fun DarkFlixNavigation() {
                                 if (it.id == season.id) it.copy(episodes = episodes) else it
                             }
                             realCatalog = realCatalog + (
-                                route.animeId to current.copy(seasons = updatedSeasons)
+                                route.mediaId to current.copy(seasons = updatedSeasons)
                                 )
                         }
                     },

@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.details
 
+import com.darkflix.tv.ui.components.accentColor
+import com.darkflix.tv.ui.components.badgeLabel
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,7 +46,7 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.catalogVersionOption
 import com.darkflix.tv.ui.components.GenrePill
 import com.darkflix.tv.ui.components.AnimeArtwork
@@ -68,7 +70,7 @@ import java.io.IOException
 
 @Composable
 fun DetailsScreen(
-    anime: Anime?,
+    anime: Media?,
     onBack: () -> Unit,
     onSelectSeason: (String) -> Unit,
     metadataProvider: MetadataProvider,
@@ -134,7 +136,7 @@ fun DetailsScreen(
                 title = anime?.title ?: "Fiche introuvable",
                 subtitle = if (anime != null) {
                     buildList {
-                        if (anime.releaseYear > 0) add(anime.releaseYear.toString())
+                        anime.releaseYear?.let { add(it.toString()) }
                         add("${anime.seasons.size} saison${if (anime.seasons.size > 1) "s" else ""}")
                         add("${anime.seasons.sumOf { it.episodes.size }} épisodes")
                     }.joinToString(" · ")

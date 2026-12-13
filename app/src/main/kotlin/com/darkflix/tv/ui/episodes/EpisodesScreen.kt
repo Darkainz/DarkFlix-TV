@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.episodes
 
+import com.darkflix.tv.ui.components.accentColor
+import com.darkflix.tv.ui.components.badgeLabel
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +45,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.darkflix.tv.ui.components.ArtworkLoadingPlaceholder
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.ui.components.ArtworkNotFound
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
@@ -62,7 +64,7 @@ import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
 
 @Composable
 fun EpisodesScreen(
-    anime: Anime?,
+    anime: Media?,
     initialSeasonId: String?,
     onBack: () -> Unit,
     onEpisodeSelected: (seasonId: String, episodeId: String) -> Unit,

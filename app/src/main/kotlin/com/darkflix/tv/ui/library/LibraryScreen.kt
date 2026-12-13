@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.domain.model.Anime
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.ui.components.AnimePosterCard
 import com.darkflix.tv.ui.components.RailDestination
 import com.darkflix.tv.ui.components.TvNavigationRail
@@ -24,7 +24,7 @@ import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
 fun LibraryScreen(
     title: String,
     destination: RailDestination,
-    items: List<Anime>,
+    items: List<Media>,
     onOpenHome: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
