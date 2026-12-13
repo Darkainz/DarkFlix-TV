@@ -21,15 +21,15 @@ val escapedTmdbReadAccessToken = tmdbReadAccessToken
     .replace("\"", "\\\"")
 
 android {
-    namespace = "com.liliwatch.tv"
+    namespace = "com.darkflix.tv"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.liliwatch.tv"
+        applicationId = "com.darkflix.tv"
         minSdk = 23
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0-proto"
+        versionName = "0.2.0-alpha"
         buildConfigField("String", "TMDB_READ_ACCESS_TOKEN", "\"$escapedTmdbReadAccessToken\"")
     }
 
