@@ -1,0 +1,168 @@
+package com.darkflix.tv.provider
+
+import com.darkflix.tv.domain.model.CastMember
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.domain.model.ProviderRef
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProviderManagerTest {
+
+    private class FakeProvider(
+        id: String,
+        priority: Int = 0,
+        enabledByDefault: Boolean = true,
+        capabilities: Set<ProviderCapability> = ProviderCapability.entries.toSet(),
+        private val searchDelay: Long = 0,
+        private val searchResults: List<Media> = emptyList(),
+        private val throwOnSearch: Boolean = false,
+        private val detailsResult: Media? = null,
+        private val streamList: List<StreamSource> = emptyList(),
+    ) : MediaProvider {
+        var searchCalls = 0
+        override val info = ProviderInfo(
+            id = id,
+            displayName = id,
+            capabilities = capabilities,
+            supportedTypes = MediaType.entries.toSet(),
+            metadataPriority = priority,
+            enabledByDefault = enabledByDefault,
+        )
+
+        override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
+            searchCalls++
+            if (throwOnSearch) error("boom")
+            delay(searchDelay)
+            return ProviderResult.Success(searchResults)
+        }
+
+        override suspend fun details(ref: ProviderRef): ProviderResult<Media> =
+            detailsResult?.let { ProviderResult.Success(it) } ?: ProviderResult.Failure(ProviderError.NotFound())
+
+        override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> =
+            ProviderResult.Success(streamList)
+    }
+
+    private fun movie(provider: String, title: String, year: Int? = 2020) = Media(
+        id = "$provider:$title",
+        title = title,
+        type = MediaType.MOVIE,
+        releaseYear = year,
+        sources = listOf(ProviderRef(provider, title)),
+    )
+
+    private fun manager(vararg providers: MediaProvider, timeout: Long = 1_000) = ProviderManager(
+        providers = providers.toList(),
+        settings = InMemoryProviderSettings(),
+        cache = TwoLevelProviderCache(store = null),
+        timeoutMillis = timeout,
+    )
+
+    @Test
+    fun `search emits progressively and merges identical titles`() = runTest {
+        val fast = FakeProvider("a", searchResults = listOf(movie("a", "Heat")))
+        val slow = FakeProvider("b", searchDelay = 100, searchResults = listOf(movie("b", "heat"), movie("b", "Heat Wave")))
+
+        val emissions = manager(fast, slow).search("heat").toList()
+
+        assertFalse(emissions.first().done)
+        assertEquals(setOf("a", "b"), emissions.first().pendingProviders)
+        val last = emissions.last()
+        assertTrue(last.done)
+        assertEquals(listOf("Heat", "Heat Wave"), last.results.map { it.title })
+        assertEquals(2, last.results.first().sources.size)
+    }
+
+    @Test
+    fun `a slow provider times out without hiding the others`() = runTest {
+        val ok = FakeProvider("ok", searchResults = listOf(movie("ok", "Alien")))
+        val stuck = FakeProvider("stuck", searchDelay = 10_000, searchResults = listOf(movie("stuck", "Aliens")))
+
+        val last = manager(ok, stuck, timeout = 500).search("alien").last()
+
+        assertEquals(listOf("Alien"), last.results.map { it.title })
+        assertTrue(last.failures["stuck"] is ProviderError.Timeout)
+    }
+
+    @Test
+    fun `a provider that throws is contained`() = runTest {
+        val ok = FakeProvider("ok", searchResults = listOf(movie("ok", "Up")))
+        val broken = FakeProvider("broken", throwOnSearch = true)
+
+        val last = manager(ok, broken).search("up").last()
+
+        assertEquals(1, last.results.size)
+        assertTrue(last.failures["broken"] is ProviderError.Unknown)
+    }
+
+    @Test
+    fun `disabled providers are not queried`() = runTest {
+        val off = FakeProvider("off", enabledByDefault = false, searchResults = listOf(movie("off", "Up")))
+
+        val last = manager(off).search("up").last()
+
+        assertEquals(0, off.searchCalls)
+        assertTrue(last.noProviders)
+    }
+
+    @Test
+    fun `a complete search is served from cache the second time`() = runTest {
+        val provider = FakeProvider("a", searchResults = listOf(movie("a", "Heat")))
+        val manager = manager(provider)
+
+        manager.search("heat").last()
+        val second = manager.search("HEAT ").toList()
+
+        assertEquals(1, provider.searchCalls)
+        assertEquals(1, second.size)
+        assertEquals("Heat", second.single().results.single().title)
+    }
+
+    @Test
+    fun `too short queries return nothing without calling providers`() = runTest {
+        val provider = FakeProvider("a")
+        val last = manager(provider).search("h").last()
+        assertTrue(last.done)
+        assertEquals(0, provider.searchCalls)
+    }
+
+    @Test
+    fun `details merges provider data and keeps the navigation id`() = runTest {
+        val original = movie("a", "Heat").copy(id = "stable-id")
+        val detailed = original.copy(id = "other", synopsis = "Braquage.", cast = listOf(CastMember("Al Pacino")))
+        val provider = FakeProvider("a", detailsResult = detailed)
+
+        val result = manager(provider).details(original, enrich = false)
+
+        val media = (result as ProviderResult.Success).value
+        assertEquals("stable-id", media.id)
+        assertEquals("Braquage.", media.synopsis)
+        assertEquals("Al Pacino", media.cast.single().name)
+    }
+
+    @Test
+    fun `streams are aggregated from every streaming provider`() = runTest {
+        fun source(provider: String) = StreamSource(provider, "$provider-1", provider, "https://x/$provider.m3u8", StreamKind.HLS)
+        val a = FakeProvider("a", streamList = listOf(source("a")))
+        val b = FakeProvider("b", streamList = listOf(source("b")))
+
+        val last = manager(a, b).streams(movie("a", "Heat")).last()
+
+        assertTrue(last.done)
+        assertEquals(setOf("a", "b"), last.sources.map { it.providerId }.toSet())
+    }
+
+    @Test
+    fun `resolve returns the source unchanged when it needs no resolution`() = runTest {
+        val source = StreamSource("a", "1", "Direct", "https://x/a.mp4", StreamKind.PROGRESSIVE)
+        val result = manager(FakeProvider("a")).resolve(source)
+        assertEquals(source, (result as ProviderResult.Success).value)
+    }
+}
