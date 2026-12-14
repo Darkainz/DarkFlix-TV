@@ -146,7 +146,6 @@ class PlayerViewModel(
     val player: StateFlow<ExoPlayer?> = _player.asStateFlow()
 
     private var mediaSession: MediaSession? = null
-    private var tracks: List<TrackInfo> = emptyList()
     private var triedSources: Set<String> = emptySet()
     private var lastPositionMs: Long = _state.value.request?.startPositionMs ?: 0L
     private var lastDurationMs: Long = 0L
@@ -354,7 +353,6 @@ class PlayerViewModel(
         cancelCountdown()
         lastPositionMs = startPositionMs.coerceAtLeast(0L)
         lastDurationMs = 0L
-        tracks = emptyList()
         _state.update {
             it.copy(
                 request = request,
@@ -505,7 +503,6 @@ class PlayerViewModel(
     }
 
     private fun onTracks(described: List<TrackInfo>) {
-        tracks = described
         _state.update {
             it.copy(
                 qualities = TrackOptions.videoQualities(described),
