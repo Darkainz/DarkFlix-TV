@@ -24,7 +24,7 @@ internal object KitsuMapper {
         val title = title(a) ?: return null
         val film = isFilm(a)
         val ids = ExternalIds(kitsuId = resource.id)
-        val id = ids.canonicalKey(MediaType.ANIME) ?: "$PROVIDER_ID:${resource.id}"
+        val id = ids.canonicalKey(isFilm = false) ?: "$PROVIDER_ID:${resource.id}"
         return Media(
             id = id,
             title = title,

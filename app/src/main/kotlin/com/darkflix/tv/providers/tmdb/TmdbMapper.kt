@@ -53,7 +53,7 @@ internal object TmdbMapper {
         val type = classify(kind, genreIds, item.originalLanguage)
         val imdb = (item.imdbId ?: item.externalIds?.imdbId)?.takeIf { it.isNotBlank() }
         val ids = ExternalIds(tmdbId = item.id.toString(), imdbId = imdb)
-        val id = ids.canonicalKey(type) ?: "$PROVIDER_ID:${kind.path}:${item.id}"
+        val id = ids.canonicalKey(isFilm = kind == TmdbKind.MOVIE) ?: "$PROVIDER_ID:${kind.path}:${item.id}"
         val original = if (kind == TmdbKind.MOVIE) item.originalTitle else item.originalName
         val date = if (kind == TmdbKind.MOVIE) item.releaseDate else item.firstAirDate
         return Media(

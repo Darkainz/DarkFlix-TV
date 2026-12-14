@@ -49,8 +49,9 @@ data class ExternalIds(
      * Stable DarkFlix id derived from external ids, or null when none is known. TMDB comes first because
      * list endpoints (search, home rows) already return it, so a title keeps the same id everywhere.
      */
-    fun canonicalKey(type: MediaType): String? = when {
-        tmdbId != null -> "tmdb:${if (type == MediaType.MOVIE) "movie" else "tv"}:$tmdbId"
+    fun canonicalKey(isFilm: Boolean): String? = when {
+        // TMDB keeps movies and TV shows in separate id spaces: a documentary film is still a movie.
+        tmdbId != null -> "tmdb:${if (isFilm) "movie" else "tv"}:$tmdbId"
         imdbId != null -> "imdb:$imdbId"
         kitsuId != null -> "kitsu:$kitsuId"
         else -> null

@@ -84,7 +84,7 @@ class AnimeSamaProvider internal constructor(
 
     private fun Media.withProviderId(): Media {
         val slug = sources.firstOrNull { it.providerId == ANIME_SAMA_ID }?.itemId
-        return copy(id = externalIds.canonicalKey(type) ?: "$ANIME_SAMA_ID:$slug")
+        return copy(id = externalIds.canonicalKey(isFilm) ?: "$ANIME_SAMA_ID:$slug")
     }
 
     // ----------------------------------------------------------------- details
@@ -145,7 +145,7 @@ class AnimeSamaProvider internal constructor(
 
         val externalIds = com.darkflix.tv.domain.model.ExternalIds(kitsuId = mainKitsu?.kitsuId)
         val media = Media(
-            id = externalIds.canonicalKey(MediaType.ANIME) ?: "$ANIME_SAMA_ID:${ref.itemId}",
+            id = externalIds.canonicalKey(isFilm = false) ?: "$ANIME_SAMA_ID:${ref.itemId}",
             title = details.title,
             type = MediaType.ANIME,
             alternativeTitles = alternativeTitles,

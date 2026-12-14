@@ -76,10 +76,9 @@ internal fun mediaFrom(server: JellyfinServer, item: JsonObject, seasons: List<S
     val genres = item["Genres"].textList()
     val type = mediaTypeOf(kind, genres) ?: return null
     val ids = item.externalIds()
-    val keyType = if (kind == "Movie") MediaType.MOVIE else MediaType.SERIES
     val backdropTag = item["BackdropImageTags"].asArray()?.firstOrNull().text()
     return Media(
-        id = ids.canonicalKey(keyType) ?: "jellyfin:$itemId",
+        id = ids.canonicalKey(isFilm = kind == "Movie") ?: "jellyfin:$itemId",
         title = title,
         type = type,
         alternativeTitles = listOfNotNull(item["OriginalTitle"].text()?.takeIf { it != title }),

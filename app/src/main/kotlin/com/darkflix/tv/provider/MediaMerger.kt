@@ -59,7 +59,7 @@ class MediaMerger(
         if (l.imdbId != null && l.imdbId == r.imdbId) return true
         if (l.kitsuId != null && l.kitsuId == r.kitsuId) return true
         // TMDB movie and TV ids live in separate namespaces: a shared number only matches within one kind.
-        if (compatible && l.tmdbId != null && l.tmdbId == r.tmdbId) return true
+        if (left.isFilm == right.isFilm && l.tmdbId != null && l.tmdbId == r.tmdbId) return true
         if (!compatible) return false
         // Two different known ids of the same catalogue mean two different titles, whatever their names.
         if (l.conflictsWith(r)) return false
@@ -84,7 +84,7 @@ class MediaMerger(
             ?: ranked.first().type
 
     private fun mergedId(ranked: List<Media>): String =
-        ranked.firstNotNullOfOrNull { it.externalIds.canonicalKey(it.type) } ?: ranked.first().id
+        ranked.firstNotNullOfOrNull { it.externalIds.canonicalKey(it.isFilm) } ?: ranked.first().id
 
     companion object {
         fun normalizeTitle(value: String): String {
