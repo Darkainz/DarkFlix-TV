@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.episodes
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import com.darkflix.tv.ui.components.WatchProgressBar
 import com.darkflix.tv.ui.components.episodeThumbnailUrls
 import com.darkflix.tv.ui.components.progressFor
 import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.ui.theme.DarkFlixBackground
 import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSizes
@@ -68,6 +70,22 @@ fun EpisodesScreen(
     onPlayEpisode: (seasonId: String, episodeId: String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkFlixBackground),
+    ) {
+        EpisodesBody(state, viewModel, onBack, onPlayEpisode)
+    }
+}
+
+@Composable
+private fun EpisodesBody(
+    state: EpisodesUiState,
+    viewModel: EpisodesViewModel,
+    onBack: () -> Unit,
+    onPlayEpisode: (seasonId: String, episodeId: String) -> Unit,
+) {
     when (val media = state.media) {
         UiState.Loading -> LoadingScreen("Chargement des épisodes…")
         is UiState.Error -> FocusedMessage(

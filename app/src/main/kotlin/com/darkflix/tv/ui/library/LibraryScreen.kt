@@ -21,8 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,7 +38,9 @@ import com.darkflix.tv.ui.components.LoadingScreen
 import com.darkflix.tv.ui.components.MediaPosterCard
 import com.darkflix.tv.ui.components.PlayTarget
 import com.darkflix.tv.ui.components.UiState
-import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.ui.components.FocusMemory
+import com.darkflix.tv.ui.components.focusMemory
+import com.darkflix.tv.ui.components.rememberFocusMemory
 import com.darkflix.tv.ui.components.resolvePlayAction
 import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
@@ -61,11 +61,12 @@ fun LibraryScreen(
     onPlay: (PlayTarget) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val tabFocus = remember { FocusRequester() }
+    val focus = rememberFocusMemory()
     var pendingRemoval by remember { mutableStateOf<Media?>(null) }
     var pendingConfirm by rememberSaveable { mutableStateOf<PendingConfirm?>(null) }
 
-    LaunchedEffect(Unit) { tabFocus.requestFocusSafely() }
+    // Initial focus on the selected tab; back from a title puts it on that title again.
+    LaunchedEffect(Unit) { focus.restore() }
 
     Column(
         modifier = Modifier
@@ -91,7 +92,7 @@ fun LibraryScreen(
                     text = tab.label,
                     selected = tab == state.tab,
                     onClick = { viewModel.selectTab(tab) },
-                    modifier = if (tab == state.tab) Modifier.focusRequester(tabFocus) else Modifier,
+                    modifier = Modifier.focusMemory(focus, "tab:${tab.name}", isDefault = tab == state.tab),
                 )
             }
             when (state.tab) {
@@ -115,12 +116,16 @@ fun LibraryScreen(
         Box(modifier = Modifier.weight(1f)) {
             when (state.tab) {
                 LibraryTab.FAVORITES -> MediaTab(
+                    focus = focus,
+                    keyPrefix = "fav",
                     state = state.favorites,
                     emptyMessage = "Ajoutez des titres avec « Ma liste » depuis leur fiche.",
                     onOpen = { media -> viewModel.open(media) { onOpenDetails(media.id) } },
                     onLongClick = { pendingRemoval = it },
                 )
                 LibraryTab.CONTINUE -> ProgressTab(
+                    focus = focus,
+                    keyPrefix = "continue",
                     state = state.continueWatching,
                     emptyMessage = "Les titres en cours de lecture apparaîtront ici.",
                     onOpen = { item ->
@@ -129,11 +134,15 @@ fun LibraryScreen(
                     },
                 )
                 LibraryTab.HISTORY -> ProgressTab(
+                    focus = focus,
+                    keyPrefix = "history",
                     state = state.history,
                     emptyMessage = "Aucun titre regardé pour l’instant.",
                     onOpen = { item -> viewModel.open(item.media) { onOpenDetails(item.media.id) } },
                 )
                 LibraryTab.RECENT -> MediaTab(
+                    focus = focus,
+                    keyPrefix = "recent",
                     state = state.recentlyViewed,
                     emptyMessage = "Les fiches que vous ouvrez apparaîtront ici.",
                     onOpen = { media -> viewModel.open(media) { onOpenDetails(media.id) } },
@@ -173,6 +182,8 @@ fun LibraryScreen(
 
 @Composable
 private fun MediaTab(
+    focus: FocusMemory,
+    keyPrefix: String,
     state: UiState<List<Media>>,
     emptyMessage: String,
     onOpen: (Media) -> Unit,
@@ -193,6 +204,7 @@ private fun MediaTab(
                     media = media,
                     onClick = { onOpen(media) },
                     onLongClick = onLongClick?.let { { it(media) } },
+                    modifier = Modifier.focusMemory(focus, "$keyPrefix:${media.id}"),
                 )
             }
         }
@@ -201,6 +213,8 @@ private fun MediaTab(
 
 @Composable
 private fun ProgressTab(
+    focus: FocusMemory,
+    keyPrefix: String,
     state: UiState<List<ContinueWatchingItem>>,
     emptyMessage: String,
     onOpen: (ContinueWatchingItem) -> Unit,
@@ -216,7 +230,12 @@ private fun ProgressTab(
                 .focusRestorer(),
         ) {
             items(items, key = { it.media.id }) { item ->
-                ContinueWatchingCard(media = item.media, progress = item.progress, onClick = { onOpen(item) })
+                ContinueWatchingCard(
+                    media = item.media,
+                    progress = item.progress,
+                    onClick = { onOpen(item) },
+                    modifier = Modifier.focusMemory(focus, "$keyPrefix:${item.media.id}"),
+                )
             }
         }
     }

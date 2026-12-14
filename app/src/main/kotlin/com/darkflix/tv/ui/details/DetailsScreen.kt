@@ -131,7 +131,11 @@ private fun DetailsContent(
     val focus = rememberFocusMemory()
     LaunchedEffect(Unit) { focus.restore() }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkFlixBackground),
+    ) {
         DetailsBackdrop(media)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
