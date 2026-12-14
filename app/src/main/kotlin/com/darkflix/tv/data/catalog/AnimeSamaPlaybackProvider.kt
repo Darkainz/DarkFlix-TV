@@ -4,12 +4,46 @@ import com.darkflix.tv.domain.model.PlayerAvailability
 import com.darkflix.tv.domain.model.PlayerMode
 import com.darkflix.tv.domain.model.PlayerOption
 import org.jsoup.Jsoup
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.net.URI
+
+/** Result of [AnimeSamaPlaybackProvider.resolvePlaybackDetailed]; [embedUrl] is set when [url] was read from an embed page. */
+data class ResolvedPlayback(val url: String, val embedUrl: String?)
+
+/**
+ * Reads the `u` field of an Anime-Sama `lien.php` response. The field is real JSON (slashes are usually
+ * escaped as `\/`), so it is parsed, not matched with a regex. Only http(s) URLs are accepted.
+ */
+internal fun parseLienUrl(json: String): String? {
+    val element = runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject ?: return null
+    val value = (element["u"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: return null
+    return value.takeIf(::isHttpUrl)
+}
+
+/** True for an absolute http(s) URL with a host. */
+internal fun isHttpUrl(url: String): Boolean {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    return (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
+        !uri.host.isNullOrBlank()
+}
+
+private fun hasMediaExtension(url: String): Boolean {
+    val path = runCatching { URI(url).path }.getOrNull().orEmpty().lowercase()
+    return path.endsWith(".mp4") || path.endsWith(".m3u8")
+}
+
+/** Reader listing and URL resolution for an Anime-Sama season page. */
+interface AnimeSamaPlayback {
+    suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption>
+    suspend fun resolvePlaybackDetailed(seasonUrl: String, episodeNumber: Int, referenceId: String): ResolvedPlayback?
+}
 
 class AnimeSamaPlaybackProvider(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
-) {
-    suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
+) : AnimeSamaPlayback {
+    override suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
         val html = httpClient.get(seasonUrl) ?: return emptyList()
         val document = runCatching { Jsoup.parse(html, seasonUrl) }.getOrNull() ?: return emptyList()
 
@@ -61,7 +95,18 @@ class AnimeSamaPlaybackProvider(
         return readers.distinctBy { it.referenceId }
     }
 
-    suspend fun resolvePlayback(seasonUrl: String, episodeNumber: Int, referenceId: String): String? {
+    suspend fun resolvePlayback(seasonUrl: String, episodeNumber: Int, referenceId: String): String? =
+        resolvePlaybackDetailed(seasonUrl, episodeNumber, referenceId)?.url
+
+    /**
+     * Like [resolvePlayback], but also reports the embed page the URL was extracted from, so the player
+     * can send the Referer/Origin that host expects.
+     */
+    override suspend fun resolvePlaybackDetailed(
+        seasonUrl: String,
+        episodeNumber: Int,
+        referenceId: String,
+    ): ResolvedPlayback? {
         val html = httpClient.get(seasonUrl) ?: return null
         val token = Regex("""var\s+epsJeton\s*=\s*"([^"]+)"""")
             .find(html)
@@ -71,23 +116,13 @@ class AnimeSamaPlaybackProvider(
 
         val resolvedUrl = "https://anime-sama.tv/api/lien.php" +
             "?j=${java.net.URLEncoder.encode(token, "UTF-8")}" +
-            "&l=$referenceId"
+            "&l=${java.net.URLEncoder.encode(referenceId, "UTF-8")}"
         val json = httpClient.get(resolvedUrl) ?: return null
-        val url = Regex(""""u"\s*:\s*"([^"]+)"""")
-            .find(json)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?: return null
-        val directUrl = runCatching { URI(url).toString() }.getOrNull()
-            ?: return null
+        val directUrl = parseLienUrl(json) ?: return null
 
-        if (directUrl.lowercase().contains(".mp4") ||
-            directUrl.lowercase().contains(".m3u8")
-        ) {
-            return directUrl
-        }
+        if (hasMediaExtension(directUrl)) return ResolvedPlayback(directUrl, embedUrl = null)
 
-        val embedHtml = httpClient.get(directUrl) ?: return directUrl
+        val embedHtml = httpClient.get(directUrl) ?: return ResolvedPlayback(directUrl, embedUrl = null)
         val sourcePatterns = listOf(
             Regex("""sources\s*:\s*\[\s*\{\s*file\s*:\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
             Regex("""file\s*:\s*['"]([^'"]+\.(?:m3u8|mp4)[^'"]*)['"]""", RegexOption.IGNORE_CASE),
@@ -100,14 +135,17 @@ class AnimeSamaPlaybackProvider(
             ?.replace("&amp;", "&")
             ?.replace("\\/", "/")
             ?.trim()
-            ?: return directUrl
+            ?: return ResolvedPlayback(directUrl, embedUrl = null)
 
-        return if (source.startsWith("http")) {
+        val absolute = if (source.startsWith("http")) {
             source
         } else {
-            runCatching {
-                URI(directUrl).resolve(source).toString()
-            }.getOrNull() ?: directUrl
+            runCatching { URI(directUrl).resolve(source).toString() }.getOrNull()
+        }
+        return if (absolute != null && isHttpUrl(absolute)) {
+            ResolvedPlayback(absolute, embedUrl = directUrl)
+        } else {
+            ResolvedPlayback(directUrl, embedUrl = null)
         }
     }
 

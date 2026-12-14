@@ -1,17 +1,57 @@
 package com.darkflix.tv.providers.animesama
 
+import com.darkflix.tv.data.catalog.AnimeSamaHttpException
+import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
+import com.darkflix.tv.data.catalog.AnimeSamaSeason
+import com.darkflix.tv.data.catalog.filterAnimeSamaSeasonsForLanguage
+import com.darkflix.tv.data.catalog.isAnimeSamaCatalogUrl
+import com.darkflix.tv.data.metadata.matchKitsuMetadata
+import com.darkflix.tv.data.search.AnimeCatalogAvailability
+import com.darkflix.tv.data.search.AnimeSearchPhase
+import com.darkflix.tv.domain.model.Episode
+import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.domain.model.PlayerOption
+import com.darkflix.tv.domain.model.ProviderRef
+import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.domain.model.catalogVersionOption
 import com.darkflix.tv.provider.MediaProvider
 import com.darkflix.tv.provider.ProviderCapability
 import com.darkflix.tv.provider.ProviderContext
+import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderInfo
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.ResolvableStreams
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamRequest
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.lastOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import java.io.IOException
+import java.net.SocketTimeoutException
 
-/** Skeleton: operations not implemented yet return ProviderResult.Unsupported (interface defaults). */
-class AnimeSamaProvider(
+/**
+ * Anime-Sama adapter (legacy LiliWatch source, disabled by default).
+ *
+ * It reuses the existing LiliWatch pieces and adds no new scraping capability: Kitsu identification then
+ * Anime-Sama verification for search, the HTML connector for details and episodes, and the playback
+ * provider for readers. Every site request goes through one rate-limited client.
+ */
+class AnimeSamaProvider internal constructor(
     private val context: ProviderContext,
-) : MediaProvider {
+    private val deps: AnimeSamaDependencies,
+) : MediaProvider, ResolvableStreams {
+    constructor(context: ProviderContext) : this(context, AnimeSamaDependencies.create(context))
+
     override val info: ProviderInfo = ProviderInfo(
-        id = "anime-sama",
+        id = ANIME_SAMA_ID,
         displayName = "Anime-Sama",
         capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.METADATA, ProviderCapability.STREAMS),
         supportedTypes = setOf(MediaType.ANIME),
@@ -20,4 +60,289 @@ class AnimeSamaProvider(
         description = "Connecteur hérité de LiliWatch. Désactivé par défaut : ce site ne publie pas de licence " +
             "pour les contenus qu’il référence. Ne l’activez que si vous disposez des droits sur ces contenus.",
     )
+
+    // ------------------------------------------------------------------ search
+
+    override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
+        if (MediaType.ANIME !in types || query.trim().length < MIN_QUERY_LENGTH) {
+            return ProviderResult.Success(emptyList())
+        }
+        return guarded {
+            // The repository emits progressively; only its final state is the verified answer.
+            val finalState = deps.searchRepository.search(query).flowOn(Dispatchers.IO).lastOrNull()
+                ?: return@guarded ProviderResult.Success(emptyList())
+            val available = finalState.candidates
+                .filter { it.availability == AnimeCatalogAvailability.AVAILABLE && it.catalogEntry != null }
+                .map { candidate -> candidate.anime.withProviderId() }
+            if (finalState.phase == AnimeSearchPhase.ERROR && available.isEmpty()) {
+                ProviderResult.Failure(ProviderError.Network(finalState.message ?: "Anime-Sama est indisponible."))
+            } else {
+                ProviderResult.Success(available)
+            }
+        }
+    }
+
+    private fun Media.withProviderId(): Media {
+        val slug = sources.firstOrNull { it.providerId == ANIME_SAMA_ID }?.itemId
+        return copy(id = externalIds.canonicalKey(type) ?: "$ANIME_SAMA_ID:$slug")
+    }
+
+    // ----------------------------------------------------------------- details
+
+    override suspend fun details(ref: ProviderRef): ProviderResult<Media> {
+        if (ref.providerId != ANIME_SAMA_ID) return ProviderResult.Failure(ProviderError.NotFound())
+        return guarded {
+            loadMedia(ref)?.let { ProviderResult.Success(it) }
+                ?: ProviderResult.Failure(ProviderError.NotFound("La fiche n’a pas pu être chargée."))
+        }
+    }
+
+    /** Details payload, cached: the site is slow and rate limited. */
+    private suspend fun loadMedia(ref: ProviderRef): Media? {
+        val cacheKey = "$DETAILS_CACHE_PREFIX${ref.itemId}"
+        context.cache.get(cacheKey)?.let { cached ->
+            runCatching { context.json.decodeFromString<Media>(cached) }.getOrNull()?.let { return it }
+            context.cache.remove(cacheKey)
+        }
+        val entry = AnimeSamaSearchEntry(
+            slug = ref.itemId,
+            title = ref.itemId,
+            detailUrl = ref.locator ?: "https://anime-sama.tv/catalogue/${ref.itemId}/",
+            posterUrl = null,
+        )
+        val details = withContext(Dispatchers.IO) { deps.site.getDetails(entry) } ?: return null
+        val sourceSeasons = details.seasons.filter { it.contentType != "Scan" }
+        val kitsuMatches = safely(emptyList()) { deps.metadata.searchAll(details.title) }
+        val mainKitsu = matchKitsuMetadata(details.title, kitsuMatches)
+        val baseTitle = mainKitsu?.title?.takeIf { it.isNotBlank() } ?: details.title
+        val alternativeTitles = (mainKitsu?.alternativeTitles.orEmpty() + baseTitle)
+            .filterNot { it.equals(details.title, ignoreCase = true) }
+            .distinct()
+
+        var degraded = mainKitsu == null
+        val seasons = sourceSeasons.mapIndexed { index, season ->
+            val kitsu = resolveKitsuSeason(baseTitle, season, kitsuMatches, deps.metadata)
+            val seasonId = catalogSeasonId(ref.itemId, season.url)
+            val episodes = if (index == 0) {
+                val references = safely(null) { deps.site.getEpisodes(season.url) }
+                if (references == null) degraded = true
+                buildEpisodeArtwork(
+                    seasonId = seasonId,
+                    title = baseTitle,
+                    alternativeTitles = alternativeTitles,
+                    season = season,
+                    episodes = references.orEmpty(),
+                    kitsuId = kitsu?.kitsuId,
+                    catalogPosterUrl = details.posterUrl,
+                    metadataProvider = deps.metadata,
+                    thumbnailSource = deps.thumbnails,
+                )
+            } else {
+                emptyList()
+            }
+            season.toSeason(seasonId, index, kitsu?.kitsuId, episodes, loaded = index == 0 && episodes.isNotEmpty())
+        }
+
+        val externalIds = com.darkflix.tv.domain.model.ExternalIds(kitsuId = mainKitsu?.kitsuId)
+        val media = Media(
+            id = externalIds.canonicalKey(MediaType.ANIME) ?: "$ANIME_SAMA_ID:${ref.itemId}",
+            title = details.title,
+            type = MediaType.ANIME,
+            alternativeTitles = alternativeTitles,
+            synopsis = details.synopsis ?: mainKitsu?.synopsis.orEmpty(),
+            genres = mainKitsu?.genres.orEmpty(),
+            releaseYear = mainKitsu?.releaseYear,
+            posterUrl = mainKitsu?.posterUrl ?: details.posterUrl,
+            seasons = seasons,
+            externalIds = externalIds,
+            sources = listOf(ref.copy(locator = entry.detailUrl)),
+            isFilm = details.isFilm,
+            availableLanguages = details.availableLanguages,
+            languageSeasonUrls = details.languageSeasonUrls,
+            catalogPosterUrl = details.posterUrl,
+        )
+        val ttl = if (degraded) DEGRADED_TTL_MS else DETAILS_TTL_MS
+        context.cache.put(cacheKey, context.json.encodeToString(media), ttl)
+        return media
+    }
+
+    private fun AnimeSamaSeason.toSeason(
+        seasonId: String,
+        index: Int,
+        kitsuId: String?,
+        episodes: List<Episode>,
+        loaded: Boolean,
+    ) = Season(
+        id = seasonId,
+        number = seasonNumber ?: (index + 1),
+        title = name,
+        episodes = episodes,
+        providerId = ANIME_SAMA_ID,
+        sourceUrl = url,
+        language = language,
+        contentType = contentType,
+        kitsuId = kitsuId,
+        sourceSeasonNumber = seasonNumber,
+        episodeCount = episodes.size.takeIf { loaded },
+    )
+
+    // ---------------------------------------------------------------- episodes
+
+    override suspend fun episodes(ref: ProviderRef, season: Season): ProviderResult<List<Episode>> {
+        val seasonUrl = season.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
+            ?: return ProviderResult.Failure(ProviderError.NotFound("Saison sans source Anime-Sama."))
+        if (season.episodes.isNotEmpty()) return ProviderResult.Success(season.episodes)
+        return guarded {
+            val cacheKey = "$EPISODES_CACHE_PREFIX$seasonUrl"
+            context.cache.get(cacheKey)?.let { cached ->
+                runCatching { context.json.decodeFromString(ListSerializer(Episode.serializer()), cached) }
+                    .getOrNull()?.let { return@guarded ProviderResult.Success(it) }
+            }
+            val media = loadMedia(ref)
+            val siteSeason = AnimeSamaSeason(
+                name = season.title,
+                url = seasonUrl,
+                language = season.language,
+                contentType = season.contentType,
+                seasonNumber = season.sourceSeasonNumber,
+            )
+            val references = withContext(Dispatchers.IO) { deps.site.getEpisodes(seasonUrl) }
+            val episodes = buildEpisodeArtwork(
+                seasonId = season.id,
+                title = media?.title ?: ref.itemId,
+                alternativeTitles = media?.alternativeTitles.orEmpty(),
+                season = siteSeason,
+                episodes = references,
+                kitsuId = season.kitsuId,
+                catalogPosterUrl = media?.catalogPosterUrl,
+                metadataProvider = deps.metadata,
+                thumbnailSource = deps.thumbnails,
+            )
+            if (episodes.isNotEmpty()) {
+                context.cache.put(cacheKey, context.json.encodeToString(ListSerializer(Episode.serializer()), episodes), DETAILS_TTL_MS)
+            }
+            ProviderResult.Success(episodes)
+        }
+    }
+
+    // ----------------------------------------------------------------- streams
+
+    override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> {
+        val ref = request.ref?.takeIf { it.providerId == ANIME_SAMA_ID }
+            ?: return ProviderResult.Success(emptyList())
+        return guarded {
+            val media = loadMedia(ref)
+                ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Fiche Anime-Sama introuvable."))
+            val wantsFilm = media.isFilm || request.media.isFilm || request.media.type == MediaType.MOVIE
+            val season = matchSeasonForRequest(media.seasons, request.season, wantsFilm)
+            val seasonUrl = season?.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
+                ?: return@guarded ProviderResult.Success(emptyList())
+            val episodeNumber = request.episode?.number ?: 1
+
+            val sources = mutableListOf<StreamSource>()
+            val readers = withContext(Dispatchers.IO) { deps.playback.listReaders(seasonUrl, episodeNumber) }
+            sources += readers.mapNotNull { it.toSource(seasonUrl, episodeNumber) }
+
+            val currentVersion = catalogVersionOption(season.language)
+            media.languageSeasonUrls.forEach { (version, languageUrl) ->
+                if (version == currentVersion) return@forEach
+                val otherSeasonUrl = safely(null) { findSeasonUrlInVersion(version, languageUrl, season) }
+                    ?: return@forEach
+                val otherReaders = safely(emptyList()) {
+                    withContext(Dispatchers.IO) { deps.playback.listReaders(otherSeasonUrl, episodeNumber) }
+                }
+                sources += otherReaders.mapNotNull { it.toSource(otherSeasonUrl, episodeNumber) }
+            }
+            ProviderResult.Success(sources.distinctBy { it.id })
+        }
+    }
+
+    private fun PlayerOption.toSource(seasonUrl: String, episodeNumber: Int): StreamSource? {
+        val reference = referenceId ?: return null
+        val language = languageLabel(language)
+        return StreamSource(
+            providerId = ANIME_SAMA_ID,
+            id = "$ANIME_SAMA_ID:$language:$id",
+            label = label,
+            url = seasonUrl,
+            kind = StreamKind.WEB_EMBED,
+            language = language,
+            resolverKey = ResolverKey(seasonUrl, episodeNumber, reference).encode(),
+        )
+    }
+
+    /** The season of the other language version matching [season] (same number, or same name). */
+    private suspend fun findSeasonUrlInVersion(version: String, languageUrl: String, season: Season): String? {
+        val seasons = languageSeasons(languageUrl)
+        val candidates = filterAnimeSamaSeasonsForLanguage(seasons, version)
+        val number = season.sourceSeasonNumber
+        return candidates.firstOrNull { candidate ->
+            candidate.contentType == season.contentType &&
+                ((number != null && candidate.seasonNumber == number) ||
+                    candidate.name.equals(season.title, ignoreCase = true))
+        }?.url
+    }
+
+    private suspend fun languageSeasons(languageUrl: String): List<AnimeSamaSeason> {
+        val cacheKey = "$LANGUAGE_CACHE_PREFIX$languageUrl"
+        val serializer = ListSerializer(AnimeSamaSeason.serializer())
+        context.cache.get(cacheKey)?.let { cached ->
+            runCatching { context.json.decodeFromString(serializer, cached) }.getOrNull()?.let { return it }
+        }
+        val seasons = withContext(Dispatchers.IO) { deps.site.getSeasonsForLanguage(languageUrl) }
+        if (seasons.isNotEmpty()) context.cache.put(cacheKey, context.json.encodeToString(serializer, seasons), DETAILS_TTL_MS)
+        return seasons
+    }
+
+    // ----------------------------------------------------------------- resolve
+
+    override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+        val rawKey = source.resolverKey ?: return ProviderResult.Success(source)
+        val key = ResolverKey.decode(rawKey)
+            ?: return ProviderResult.Failure(ProviderError.NotFound("Lecteur invalide."))
+        return guarded {
+            val resolved = withContext(Dispatchers.IO) {
+                deps.playback.resolvePlaybackDetailed(key.seasonUrl, key.episodeNumber, key.referenceId)
+            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Ce lecteur n’est pas disponible."))
+            val origin = resolved.embedUrl?.let(::originOf)
+            val headers = if (origin != null) mapOf("Referer" to "$origin/", "Origin" to origin) else emptyMap()
+            ProviderResult.Success(
+                source.copy(
+                    url = resolved.url,
+                    kind = classifyStreamUrl(resolved.url),
+                    headers = headers,
+                    resolverKey = null,
+                ),
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- plumbing
+
+    /** Turns expected failures into [ProviderResult.Failure]; cancellation always propagates. */
+    private inline fun <T> guarded(block: () -> ProviderResult<T>): ProviderResult<T> = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        ProviderResult.Failure(error.toProviderError())
+    }
+
+    private fun Exception.toProviderError(): ProviderError = when (this) {
+        is AnimeSamaHttpException ->
+            if (statusCode == 404) ProviderError.NotFound() else ProviderError.Http(statusCode)
+        is SocketTimeoutException -> ProviderError.Timeout()
+        is IOException -> ProviderError.Network()
+        is SerializationException -> ProviderError.Parsing()
+        else -> ProviderError.Unknown()
+    }
+
+    private companion object {
+        const val MIN_QUERY_LENGTH = 2
+        const val DETAILS_CACHE_PREFIX = "anime-sama:details:v1:"
+        const val EPISODES_CACHE_PREFIX = "anime-sama:episodes:v1:"
+        const val LANGUAGE_CACHE_PREFIX = "anime-sama:languages:v1:"
+        const val DETAILS_TTL_MS = 6L * 60L * 60L * 1000L
+        const val DEGRADED_TTL_MS = 10L * 60L * 1000L
+    }
 }
