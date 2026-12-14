@@ -1,0 +1,631 @@
+package com.darkflix.tv.ui.player
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.session.MediaSession
+import com.darkflix.tv.core.AppContainer
+import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.playback.ContinuationResult
+import com.darkflix.tv.playback.EpisodeContinuation
+import com.darkflix.tv.playback.EpisodeDirection
+import com.darkflix.tv.playback.FallbackResult
+import com.darkflix.tv.playback.Media3Tracks
+import com.darkflix.tv.playback.PlaybackErrors
+import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.playback.PlaybackRequest
+import com.darkflix.tv.playback.PlaybackSessionStore
+import com.darkflix.tv.playback.PlayerPreferences
+import com.darkflix.tv.playback.ProgressSavePolicy
+import com.darkflix.tv.playback.SourceFallback
+import com.darkflix.tv.playback.StreamMedia
+import com.darkflix.tv.playback.TrackInfo
+import com.darkflix.tv.playback.TrackKey
+import com.darkflix.tv.playback.TrackKind
+import com.darkflix.tv.playback.TrackOption
+import com.darkflix.tv.playback.TrackOptions
+import com.darkflix.tv.playback.TrackPreferencePlan
+import com.darkflix.tv.playback.key
+import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/** Error shown over the player, with the recovery actions that make sense. */
+data class PlayerErrorUi(
+    val message: String,
+    /** Another source of [PlaybackRequest.alternatives] has not been tried yet. */
+    val canTryNextSource: Boolean,
+    /** A "Source suivante" resolution is running. */
+    val busy: Boolean = false,
+)
+
+/** Everything the player screen renders. */
+data class PlayerUiState(
+    val request: PlaybackRequest?,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = true,
+    val isEnded: Boolean = false,
+    val positionMs: Long = 0L,
+    /** 0 while unknown. */
+    val durationMs: Long = 0L,
+    val videoHeight: Int? = null,
+    val qualities: List<Int> = emptyList(),
+    /** Forced quality, or null for automatic. */
+    val selectedQuality: Int? = null,
+    val audioOptions: List<TrackOption> = emptyList(),
+    val subtitleOptions: List<TrackOption> = emptyList(),
+    val speed: Float = 1f,
+    val error: PlayerErrorUi? = null,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
+    /** An adjacent episode is being searched. */
+    val episodeBusy: Boolean = false,
+    /** Short message shown for a few seconds (episode not found, track unavailable...). */
+    val notice: String? = null,
+    /** Seconds before the next episode starts, while the autoplay countdown runs. */
+    val countdownSeconds: Int? = null,
+) {
+    val isEmbed: Boolean get() = request?.source?.kind == StreamKind.WEB_EMBED
+    val subtitlesOff: Boolean get() = subtitleOptions.none { it.selected }
+}
+
+/**
+ * Owns the ExoPlayer of one playback session, outside composition.
+ *
+ * The screen calls [attach] when it appears and [detach] when it leaves: [detach] saves the position
+ * (on the application scope, so the write survives the screen) and releases the player; [attach]
+ * rebuilds it at the last known position. [onCleared] detaches too, so nothing leaks whether or not
+ * the navigation scopes view models to its entries.
+ */
+@OptIn(UnstableApi::class)
+class PlayerViewModel(
+    private val appContext: Context,
+    private val sessionKey: String,
+    private val sessions: PlaybackSessionStore,
+    private val providerManager: ProviderManager,
+    private val library: LibraryRepository,
+    private val preferences: PlayerPreferences,
+    httpClient: OkHttpClient,
+    private val applicationScope: CoroutineScope,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+
+    /**
+     * Media requests share the app pool but not its 50 MB disk cache (video segments would evict
+     * metadata), and have no call timeout: a progressive download legitimately lasts the whole film.
+     */
+    private val streamClient: OkHttpClient = httpClient.newBuilder()
+        .cache(null)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
+    private val continuation = EpisodeContinuation(
+        providerManager = providerManager,
+        resumePositionMs = { media, season, episode ->
+            library.progress(media.id, season.number, episode.number)?.resumePositionMs ?: 0L
+        },
+    )
+    private val savePolicy = ProgressSavePolicy()
+
+    private val _state = MutableStateFlow(PlayerUiState(request = sessions.get(sessionKey)))
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _player = MutableStateFlow<ExoPlayer?>(null)
+
+    /** The current ExoPlayer, for the PlayerView; null while detached or for web embeds. */
+    val player: StateFlow<ExoPlayer?> = _player.asStateFlow()
+
+    private var mediaSession: MediaSession? = null
+    private var tracks: List<TrackInfo> = emptyList()
+    private var triedSources: Set<String> = emptySet()
+    private var lastPositionMs: Long = _state.value.request?.startPositionMs ?: 0L
+    private var lastDurationMs: Long = 0L
+    private var attached = false
+    private var tickerJob: Job? = null
+    private var countdownJob: Job? = null
+    private var episodeJob: Job? = null
+    private var noticeJob: Job? = null
+    private var adjacencyJob: Job? = null
+
+    // ------------------------------------------------------------ lifecycle
+
+    /** Starts (or restarts after [detach]) playback of the session at the last known position. */
+    fun attach() {
+        if (attached) return
+        val request = _state.value.request ?: return
+        attached = true
+        load(request, lastPositionMs, resetTries = false)
+    }
+
+    /** Saves the position and releases the player. Safe to call several times. */
+    fun detach() {
+        if (!attached) return
+        attached = false
+        saveProgress(forced = true)
+        countdownJob?.cancel()
+        tickerJob?.cancel()
+        releasePlayer()
+    }
+
+    /** The app goes to the background: pause and save. */
+    fun onStop() {
+        _player.value?.pause()
+        saveProgress(forced = true)
+    }
+
+    override fun onCleared() {
+        detach()
+        super.onCleared()
+    }
+
+    // ------------------------------------------------------------ transport
+
+    fun togglePlayPause() {
+        val player = _player.value ?: return
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+            player.play()
+        }
+    }
+
+    /** Relative seek; never jumps to 0 when the duration is still unknown. */
+    fun seekBy(deltaMs: Long) {
+        val player = _player.value ?: return
+        val target = PlaybackFormatting.seekTarget(player.currentPosition, deltaMs, player.duration)
+        player.seekTo(target)
+        _state.update { it.copy(positionMs = target) }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = _player.value ?: return
+        val target = PlaybackFormatting.seekTarget(0L, positionMs, player.duration)
+        player.seekTo(target)
+        _state.update { it.copy(positionMs = target) }
+    }
+
+    fun replay() {
+        cancelCountdown()
+        val player = _player.value ?: return
+        _state.update { it.copy(isEnded = false) }
+        player.seekTo(0L)
+        player.play()
+    }
+
+    fun setSpeed(speed: Float) {
+        _player.value?.playbackParameters = PlaybackParameters(speed)
+        _state.update { it.copy(speed = speed) }
+    }
+
+    // ------------------------------------------------------------ errors and sources
+
+    /** Reloads the same source at the last position reached before the error. */
+    fun retry() {
+        val request = _state.value.request ?: return
+        load(request, lastPositionMs, resetTries = false)
+    }
+
+    /** Resolves the next untried alternative and continues from the same position. */
+    fun nextSource() {
+        val request = _state.value.request ?: return
+        if (_state.value.error?.busy == true) return
+        _state.update { it.copy(error = (it.error ?: PlayerErrorUi("", true)).copy(busy = true)) }
+        viewModelScope.launch {
+            when (val result = SourceFallback.next(request, triedSources, providerManager::resolve)) {
+                is FallbackResult.Found -> {
+                    triedSources = result.tried
+                    val next = SourceFallback.switchTo(request, result.source, lastPositionMs)
+                    sessions.replace(sessionKey, next)
+                    load(next, lastPositionMs, resetTries = false)
+                }
+                is FallbackResult.Exhausted -> {
+                    triedSources = result.tried
+                    val message = "Aucune autre source n’a pu être préparée." +
+                        (result.lastError?.let { " ($it)" } ?: "")
+                    _state.update { it.copy(error = PlayerErrorUi(message, canTryNextSource = false)) }
+                }
+            }
+        }
+    }
+
+    /** For web embeds: report that the embedded page failed (timeout, crash). */
+    fun reportEmbedFailure(message: String) {
+        val request = _state.value.request ?: return
+        _state.update {
+            it.copy(error = PlayerErrorUi(message, SourceFallback.hasNext(request, triedSources + request.source.key)))
+        }
+    }
+
+    // ------------------------------------------------------------ tracks
+
+    fun selectQuality(height: Int?) {
+        val player = _player.value ?: return
+        val params = if (height == null) {
+            Media3Tracks.withAutoQuality(player.trackSelectionParameters)
+        } else {
+            Media3Tracks.withVideoHeight(player.trackSelectionParameters, player.currentTracks, height)
+        }
+        if (params == null) {
+            showNotice("Cette résolution n’est plus disponible.")
+            return
+        }
+        player.trackSelectionParameters = params
+        preferences.update { it.copy(maxVideoHeight = height) }
+        _state.update { it.copy(selectedQuality = height) }
+    }
+
+    fun selectAudio(key: TrackKey) {
+        val player = _player.value ?: return
+        val params = Media3Tracks.withTrack(player.trackSelectionParameters, player.currentTracks, TrackKind.AUDIO, key)
+        if (params == null) {
+            showNotice("Cette piste audio n’est plus disponible.")
+            return
+        }
+        player.trackSelectionParameters = params
+        val language = _state.value.audioOptions.firstOrNull { it.key == key }?.language
+        if (language != null) preferences.update { it.copy(preferredAudioLanguage = language) }
+    }
+
+    /** [key] null disables subtitles ("Désactivés"). */
+    fun selectSubtitle(key: TrackKey?) {
+        val player = _player.value ?: return
+        if (key == null) {
+            player.trackSelectionParameters = Media3Tracks.withSubtitlesDisabled(player.trackSelectionParameters)
+            preferences.update { it.copy(subtitlesEnabled = false) }
+            return
+        }
+        val params = Media3Tracks.withTrack(player.trackSelectionParameters, player.currentTracks, TrackKind.TEXT, key)
+        if (params == null) {
+            showNotice("Ces sous-titres ne sont plus disponibles.")
+            return
+        }
+        player.trackSelectionParameters = params
+        val language = _state.value.subtitleOptions.firstOrNull { it.key == key }?.language
+        preferences.update { it.copy(subtitlesEnabled = true, preferredSubtitleLanguage = language ?: it.preferredSubtitleLanguage) }
+    }
+
+    // ------------------------------------------------------------ episodes
+
+    fun changeEpisode(direction: EpisodeDirection) {
+        if (episodeJob?.isActive == true) return
+        val current = _state.value.request ?: return
+        cancelCountdown()
+        episodeJob = viewModelScope.launch {
+            _state.update { it.copy(episodeBusy = true) }
+            val result = continuation.resolve(current, direction)
+            _state.update { it.copy(episodeBusy = false) }
+            when (result) {
+                is ContinuationResult.Ready -> {
+                    saveProgress(forced = true)
+                    sessions.replace(sessionKey, result.request)
+                    triedSources = emptySet()
+                    load(result.request, result.request.startPositionMs, resetTries = true)
+                }
+                ContinuationResult.NoEpisode -> showNotice(
+                    if (direction == EpisodeDirection.NEXT) "Pas d’épisode suivant dans cette saison." else "Pas d’épisode précédent dans cette saison.",
+                )
+                is ContinuationResult.Unavailable -> showNotice(result.message)
+            }
+        }
+    }
+
+    fun cancelCountdown() {
+        countdownJob?.cancel()
+        countdownJob = null
+        _state.update { it.copy(countdownSeconds = null) }
+    }
+
+    // ------------------------------------------------------------ loading
+
+    private fun load(request: PlaybackRequest, startPositionMs: Long, resetTries: Boolean) {
+        if (resetTries) triedSources = emptySet()
+        savePolicy.reset()
+        cancelCountdown()
+        lastPositionMs = startPositionMs.coerceAtLeast(0L)
+        lastDurationMs = 0L
+        tracks = emptyList()
+        _state.update {
+            it.copy(
+                request = request,
+                isPlaying = false,
+                isBuffering = true,
+                isEnded = false,
+                positionMs = lastPositionMs,
+                durationMs = 0L,
+                videoHeight = null,
+                qualities = emptyList(),
+                selectedQuality = preferences.settings.value.maxVideoHeight,
+                audioOptions = emptyList(),
+                subtitleOptions = emptyList(),
+                error = null,
+            )
+        }
+        refreshAdjacency(request)
+        if (!attached) return
+
+        if (request.source.kind == StreamKind.WEB_EMBED) {
+            releasePlayer()
+            markEmbedViewed(request)
+            return
+        }
+        if (!StreamMedia.isAllowedUrl(request.source.url, request.source.kind)) {
+            releasePlayer()
+            showError("Adresse du flux refusée (protocole non autorisé).")
+            return
+        }
+        val player = ensurePlayer()
+        player.trackSelectionParameters = Media3Tracks.withPlan(
+            player.trackSelectionParameters,
+            TrackPreferencePlan.from(preferences.settings.value),
+        )
+        player.playbackParameters = PlaybackParameters(_state.value.speed)
+        player.setMediaSource(mediaSourceFor(request.source), lastPositionMs)
+        player.prepare()
+        player.playWhenReady = true
+        startTicker()
+    }
+
+    private fun mediaSourceFor(source: StreamSource): MediaSource {
+        val dataSourceFactory = OkHttpDataSource.Factory(streamClient)
+            .setDefaultRequestProperties(source.headers)
+        val subtitles = StreamMedia.playableSubtitles(source).mapIndexed { index, track ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
+                .setId("${Media3Tracks.EXTERNAL_SUBTITLE_ID_PREFIX}$index")
+                .setMimeType(StreamMedia.subtitleMimeType(track))
+                .setLanguage(track.language.takeIf { it.isNotBlank() })
+                .setLabel(track.label.takeIf { it.isNotBlank() })
+                .build()
+        }
+        val item = MediaItem.Builder()
+            .setUri(source.url)
+            .setMimeType(StreamMedia.mimeTypeFor(source.kind))
+            .setSubtitleConfigurations(subtitles)
+            .build()
+        return DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        _player.value?.let { return it }
+        val player = ExoPlayer.Builder(appContext).build()
+        player.addListener(listener)
+        mediaSession = runCatching {
+            MediaSession.Builder(appContext, player)
+                .setId("darkflix-${sessionKey}-${System.identityHashCode(player)}")
+                .build()
+        }.getOrNull()
+        _player.value = player
+        return player
+    }
+
+    private fun releasePlayer() {
+        tickerJob?.cancel()
+        mediaSession?.release()
+        mediaSession = null
+        _player.value?.let { player ->
+            player.removeListener(listener)
+            player.release()
+        }
+        _player.value = null
+    }
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = viewModelScope.launch {
+            while (isActive) {
+                val player = _player.value ?: break
+                val position = player.currentPosition.coerceAtLeast(0L)
+                val duration = player.duration
+                val healthy = _state.value.error == null && player.playbackState != Player.STATE_IDLE
+                if (healthy) {
+                    lastPositionMs = position
+                    if (PlaybackFormatting.isKnownDuration(duration)) lastDurationMs = duration
+                    _state.update { it.copy(positionMs = position, durationMs = duration.coerceAtLeast(0L)) }
+                    if (savePolicy.shouldSaveOnTick(clock(), player.isPlaying, position, duration)) {
+                        saveProgress(forced = false)
+                    }
+                }
+                delay(TICK_MS)
+            }
+        }
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val player = _player.value ?: return
+            _state.update {
+                it.copy(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    isEnded = playbackState == Player.STATE_ENDED,
+                    durationMs = player.duration.coerceAtLeast(0L),
+                )
+            }
+            if (playbackState == Player.STATE_ENDED) onEnded(player)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(isPlaying = isPlaying) }
+            val player = _player.value ?: return
+            // A user pause: the player is ready but no longer wants to play.
+            if (!isPlaying && player.playbackState == Player.STATE_READY && !player.playWhenReady) {
+                lastPositionMs = player.currentPosition.coerceAtLeast(0L)
+                saveProgress(forced = true)
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) = onTracks(Media3Tracks.describe(tracks))
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.height > 0) _state.update { it.copy(videoHeight = videoSize.height) }
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            _state.update { it.copy(speed = playbackParameters.speed) }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val player = _player.value
+            val position = player?.currentPosition ?: 0L
+            if (position > 0L) lastPositionMs = position
+            saveProgress(forced = true)
+            // Only the error code is logged: never the URL.
+            Log.w(TAG, "Playback error ${error.errorCodeName}")
+            showError(PlaybackErrors.messageFor(error.errorCode))
+        }
+    }
+
+    private fun onTracks(described: List<TrackInfo>) {
+        tracks = described
+        _state.update {
+            it.copy(
+                qualities = TrackOptions.videoQualities(described),
+                videoHeight = TrackOptions.selectedVideoHeight(described) ?: it.videoHeight,
+                audioOptions = TrackOptions.audioOptions(described),
+                subtitleOptions = TrackOptions.subtitleOptions(described),
+            )
+        }
+    }
+
+    private fun onEnded(player: ExoPlayer) {
+        val duration = player.duration
+        if (PlaybackFormatting.isKnownDuration(duration)) {
+            lastPositionMs = duration
+            lastDurationMs = duration
+        }
+        saveProgress(forced = true)
+        if (preferences.settings.value.autoplayNextEpisode && _state.value.hasNext) startCountdown()
+    }
+
+    private fun startCountdown() {
+        countdownJob?.cancel()
+        countdownJob = viewModelScope.launch {
+            for (seconds in AUTOPLAY_COUNTDOWN_SECONDS downTo 1) {
+                _state.update { it.copy(countdownSeconds = seconds) }
+                delay(1_000)
+            }
+            _state.update { it.copy(countdownSeconds = null) }
+            countdownJob = null
+            changeEpisode(EpisodeDirection.NEXT)
+        }
+    }
+
+    private fun refreshAdjacency(request: PlaybackRequest) {
+        adjacencyJob?.cancel()
+        if (request.episode == null) {
+            _state.update { it.copy(hasPrevious = false, hasNext = false) }
+            return
+        }
+        adjacencyJob = viewModelScope.launch {
+            val previous = continuation.adjacentEpisode(request, EpisodeDirection.PREVIOUS) != null
+            val next = continuation.adjacentEpisode(request, EpisodeDirection.NEXT) != null
+            _state.update { it.copy(hasPrevious = previous, hasNext = next) }
+        }
+    }
+
+    private fun showError(message: String) {
+        val request = _state.value.request
+        val canTryNext = request != null && SourceFallback.hasNext(request, triedSources + request.source.key)
+        _state.update { it.copy(error = PlayerErrorUi(message, canTryNext), isBuffering = false) }
+    }
+
+    private fun showNotice(message: String) {
+        noticeJob?.cancel()
+        _state.update { it.copy(notice = message) }
+        noticeJob = viewModelScope.launch {
+            delay(NOTICE_MS)
+            _state.update { it.copy(notice = null) }
+        }
+    }
+
+    // ------------------------------------------------------------ progress
+
+    /**
+     * Writes the last known position. Runs on the application scope so the write completes even when
+     * the screen (and this view model) goes away right after.
+     */
+    private fun saveProgress(forced: Boolean) {
+        val request = _state.value.request ?: return
+        if (request.source.kind == StreamKind.WEB_EMBED) return
+        val position = lastPositionMs
+        val duration = lastDurationMs
+        if (forced && !savePolicy.shouldSaveForced(position, duration)) return
+        if (!ProgressSavePolicy.isSaveable(position, duration)) return
+        savePolicy.markSaved(clock(), position)
+        applicationScope.launch {
+            try {
+                library.saveProgress(request.media, request.season, request.episode, position, duration)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Progress not saved: ${error::class.java.simpleName}")
+            }
+        }
+    }
+
+    /** Web embeds expose no position: only record that the title was opened. */
+    private fun markEmbedViewed(request: PlaybackRequest) {
+        applicationScope.launch {
+            try {
+                library.markViewed(request.media)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Viewed marker not saved: ${error::class.java.simpleName}")
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "DarkFlixPlayer"
+        private const val TICK_MS = 500L
+        private const val NOTICE_MS = 4_000L
+        private const val STREAM_READ_TIMEOUT_SECONDS = 30L
+        const val AUTOPLAY_COUNTDOWN_SECONDS = 10
+
+        fun factory(context: Context, sessionKey: String, container: AppContainer): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    PlayerViewModel(
+                        appContext = context.applicationContext,
+                        sessionKey = sessionKey,
+                        sessions = container.playbackSessions,
+                        providerManager = container.providerManager,
+                        library = container.library,
+                        preferences = container.playerPreferences,
+                        httpClient = container.httpClient,
+                        applicationScope = container.applicationScope,
+                    )
+                }
+            }
+    }
+}
