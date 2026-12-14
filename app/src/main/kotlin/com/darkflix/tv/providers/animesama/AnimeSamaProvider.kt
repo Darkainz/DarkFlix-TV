@@ -38,7 +38,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 
 /**
- * Anime-Sama adapter (legacy LiliWatch source, disabled by default).
+ * Anime-Sama adapter (LiliWatch anime source, enabled by default as in LiliWatch).
  *
  * It reuses the existing LiliWatch pieces and adds no new scraping capability: Kitsu identification then
  * Anime-Sama verification for search, the HTML connector for details and episodes, and the playback
@@ -56,9 +56,8 @@ class AnimeSamaProvider internal constructor(
         capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.METADATA, ProviderCapability.STREAMS),
         supportedTypes = setOf(MediaType.ANIME),
         metadataPriority = 20,
-        enabledByDefault = false,
-        description = "Connecteur hérité de LiliWatch. Désactivé par défaut : ce site ne publie pas de licence " +
-            "pour les contenus qu’il référence. Ne l’activez que si vous disposez des droits sur ces contenus.",
+        enabledByDefault = true,
+        description = "Source d’animes de LiliWatch (VOSTFR / VF) : recherche, saisons, épisodes et lecteurs.",
     )
 
     // ------------------------------------------------------------------ search

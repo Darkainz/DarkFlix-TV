@@ -93,6 +93,6 @@ Anime-Sama référence des contenus dont la licence n'est pas publiée. Le scrap
 
 Décision :
 
-- le connecteur est conservé comme provider isolé, **désactivé par défaut**, avec un avertissement dans les Réglages ;
+- le connecteur est conservé comme provider isolé, **activé par défaut** comme dans LiliWatch, et désactivable dans les Réglages ;
 - aucune capacité de scraping n'est ajoutée ;
 - les nouveaux providers reposent sur des API officielles (TMDB, Kitsu), sur du contenu du domaine public (Internet Archive) ou sur le serveur personnel de l'utilisateur (Jellyfin).

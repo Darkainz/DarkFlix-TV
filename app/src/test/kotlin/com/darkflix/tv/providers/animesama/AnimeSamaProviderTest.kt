@@ -79,7 +79,7 @@ class AnimeSamaProviderTest {
     @Test
     fun infoIsPreserved() {
         assertEquals("anime-sama", provider.info.id)
-        assertFalse(provider.info.enabledByDefault)
+        assertTrue(provider.info.enabledByDefault)
     }
 
     @Test
