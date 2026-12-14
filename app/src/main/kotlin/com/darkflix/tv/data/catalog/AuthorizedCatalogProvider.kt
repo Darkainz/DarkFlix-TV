@@ -62,9 +62,15 @@ interface AnimeSamaCatalogSearchSource {
     suspend fun getDetails(entry: AnimeSamaSearchEntry): AnimeSamaDetails?
 }
 
+/** What the DarkFlix provider needs from the site: search/details plus episode and language pages. */
+interface AnimeSamaCatalogSource : AnimeSamaCatalogSearchSource {
+    suspend fun getEpisodes(seasonUrl: String): List<AnimeSamaEpisode>
+    suspend fun getSeasonsForLanguage(languageUrl: String): List<AnimeSamaSeason>
+}
+
 class AnimeSamaHtmlConnector(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
-) : AnimeSamaCatalogSearchSource {
+) : AnimeSamaCatalogSource {
     companion object {
         private const val BASE_URL = "https://anime-sama.tv"
     }
@@ -80,21 +86,20 @@ class AnimeSamaHtmlConnector(
             throw IOException("Anime-Sama returned an empty search response.")
         }
         val entries = parseAnimeSamaSearchResults(html, query, BASE_URL)
-        Log.d("AnimeSama", "Search '${query.trim()}': ${entries.size} result(s)")
         return entries
     }
 
     suspend fun getHomepageEntries(): List<AnimeSamaSearchEntry> =
         search("")
 
-    suspend fun getEpisodes(seasonUrl: String): List<AnimeSamaEpisode> {
+    override suspend fun getEpisodes(seasonUrl: String): List<AnimeSamaEpisode> {
         val html = httpClient.get(seasonUrl)
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("Anime-Sama returned an empty season page.")
         return parseAnimeSamaEpisodeReferencesFromHtml(html)
     }
 
-    suspend fun getSeasonsForLanguage(languageUrl: String): List<AnimeSamaSeason> {
+    override suspend fun getSeasonsForLanguage(languageUrl: String): List<AnimeSamaSeason> {
         require(isAnimeSamaCatalogUrl(languageUrl)) {
             "Language page must be an Anime-Sama catalogue URL."
         }
@@ -477,7 +482,7 @@ internal fun parseAnimeSamaSeasonOptions(document: Document): List<AnimeSamaSeas
         .distinctBy { it.url }
         .take(40)
 
-private fun isAnimeSamaCatalogUrl(url: String): Boolean {
+internal fun isAnimeSamaCatalogUrl(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
     return uri.scheme == "https" &&
         uri.host?.lowercase() in setOf("anime-sama.tv", "www.anime-sama.tv") &&

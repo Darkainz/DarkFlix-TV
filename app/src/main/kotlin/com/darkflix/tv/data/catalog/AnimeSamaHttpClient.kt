@@ -15,6 +15,34 @@ import okhttp3.Response
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
+/**
+ * Serializes requests and spaces them by [minIntervalMillis]. One limiter must be shared by every
+ * [AnimeSamaHttpClient] talking to the site, otherwise each client would enforce its own spacing.
+ */
+class AnimeSamaRateLimiter(
+    private val minIntervalMillis: Long = 3_000L,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val mutex = Mutex()
+    private val lastRequestAt = AtomicLong(0L)
+
+    /** Runs [block] alone, after waiting out the spacing since the previous call. */
+    suspend fun <T> serialized(block: suspend () -> T): T = mutex.withLock {
+        val remaining = minIntervalMillis - (clock() - lastRequestAt.get())
+        if (remaining > 0L) delay(remaining)
+        try {
+            block()
+        } finally {
+            lastRequestAt.set(clock())
+        }
+    }
+
+    companion object {
+        /** Process-wide limiter used unless a test injects its own. */
+        val Shared = AnimeSamaRateLimiter()
+    }
+}
+
 class AnimeSamaHttpClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -23,12 +51,9 @@ class AnimeSamaHttpClient(
         .followRedirects(true)
         .followSslRedirects(true)
         .build(),
+    private val limiter: AnimeSamaRateLimiter = AnimeSamaRateLimiter.Shared,
 ) {
-    private val mutex = Mutex()
-    private val lastRequestAt = AtomicLong(0L)
-
-    suspend fun get(url: String): String? = mutex.withLock {
-        awaitRateLimit()
+    suspend fun get(url: String): String? = limiter.serialized {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "text/html,application/xhtml+xml")
@@ -40,8 +65,7 @@ class AnimeSamaHttpClient(
         }
     }
 
-    suspend fun postForm(url: String, fields: Map<String, String>): String? = mutex.withLock {
-        awaitRateLimit()
+    suspend fun postForm(url: String, fields: Map<String, String>): String? = limiter.serialized {
         val form = FormBody.Builder().apply {
             fields.forEach { (key, value) -> add(key, value) }
         }.build()
@@ -66,12 +90,6 @@ class AnimeSamaHttpClient(
         }
         return response.body?.string()
             ?: throw java.io.IOException("Anime-Sama returned an empty response.")
-    }
-
-    private suspend fun awaitRateLimit() {
-        val remaining = 3_000L - (System.currentTimeMillis() - lastRequestAt.get())
-        if (remaining > 0L) delay(remaining)
-        lastRequestAt.set(System.currentTimeMillis())
     }
 
     private suspend fun execute(request: Request): Response =

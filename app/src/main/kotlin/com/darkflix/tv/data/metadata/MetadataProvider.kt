@@ -162,12 +162,12 @@ class KitsuMetadataProvider(
             .header("Accept", "application/vnd.api+json")
             .header("User-Agent", "DarkFlixTV/0.2")
             .build()
-        val results = withContext(Dispatchers.IO) {
+        val results: List<KitsuEpisodeMetadata>? = withContext(Dispatchers.IO) {
             try {
                 client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use emptyList()
+                    if (!response.isSuccessful) return@withContext null
                     val body = response.body?.string().orEmpty()
-                    if (body.isBlank()) return@use emptyList()
+                    if (body.isBlank()) return@withContext null
                     json.decodeFromString<KitsuEpisodePage>(body).data.mapNotNull { item ->
                         val number = item.attributes.number ?: return@mapNotNull null
                         KitsuEpisodeMetadata(
@@ -183,11 +183,13 @@ class KitsuMetadataProvider(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IOException) {
-                emptyList()
+                null
             } catch (_: SerializationException) {
-                emptyList()
+                null
             }
         }
+        // A failed request is not cached: the next call retries instead of staying empty forever.
+        if (results == null) return emptyList()
         episodeCache[kitsuId] = results
         return results
     }
