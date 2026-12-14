@@ -292,7 +292,10 @@ class AnimeSearchRepository(
                 compareBy<com.darkflix.tv.data.metadata.KitsuTitleMatch> {
                     bestTitleScore(entry.title, it.metadata)
                 }.thenBy { it.score }
-                    .thenBy { it.metadata.releaseYear ?: 0 },
+                    // An Anime-Sama entry is a franchise page: on a tie, the TV series and then the
+                    // original (oldest) work own it, not a film or special of the same franchise.
+                    .thenBy { franchiseRank(it.metadata.subtype) }
+                    .thenByDescending { it.metadata.releaseYear ?: Int.MAX_VALUE },
             ) ?: return@mapNotNull null
             val score = bestTitleScore(entry.title, bestMatch.metadata)
             if (score < MIN_CATALOG_MATCH_SCORE) null else RankedCatalogEntry(entry, bestMatch, score)
@@ -515,7 +518,13 @@ class AnimeSearchRepository(
         val verifiedAt: Long,
     )
 
-    private fun mappingKey(kitsuId: String) = "anime-sama:mapping:v1:$kitsuId"
+    private fun mappingKey(kitsuId: String) = "anime-sama:mapping:v2:$kitsuId"
+
+    private fun franchiseRank(subtype: String?): Int = when (subtype?.uppercase()) {
+        "TV" -> 2
+        "ONA", "OVA" -> 1
+        else -> 0
+    }
 
     private companion object {
         const val MAX_KITSU_CANDIDATES = 8

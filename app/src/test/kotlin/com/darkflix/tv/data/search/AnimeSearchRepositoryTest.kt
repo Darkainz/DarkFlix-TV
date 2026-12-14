@@ -253,6 +253,28 @@ class AnimeSearchRepositoryTest {
         assertEquals(1, catalog.queries.size)
     }
 
+    @Test
+    fun franchiseEntryBelongsToTheTvSeriesNotToAFilmWithTheSameScore() = runTest {
+        val series = anime("12", "One Piece", "TV", emptyList()).copy(releaseYear = 1999)
+        val film = anime("421", "One Piece Movie 1", "movie", listOf("One Piece")).copy(releaseYear = 2000)
+        val kitsu = FakeMetadataProvider(mapOf("one piece" to listOf(film, series)))
+        val catalog = FakeCatalogSource(
+            entries = listOf(
+                AnimeSamaSearchEntry(
+                    slug = "one-piece",
+                    title = "One Piece",
+                    detailUrl = "https://anime-sama.tv/catalogue/one-piece/",
+                    posterUrl = null,
+                ),
+            ),
+        )
+
+        val candidates = repository(kitsu, catalog).search("one piece").toList().last().candidates
+
+        val available = candidates.filter { it.availability == AnimeCatalogAvailability.AVAILABLE }
+        assertEquals(listOf("12"), available.map { it.anime.kitsuId })
+    }
+
     private fun repository(
         kitsu: FakeMetadataProvider,
         catalog: FakeCatalogSource,
