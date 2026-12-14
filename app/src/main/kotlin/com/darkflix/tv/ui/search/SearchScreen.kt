@@ -1,361 +1,204 @@
 package com.darkflix.tv.ui.search
 
-import android.database.sqlite.SQLiteException
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.data.search.AnimeCatalogAvailability
-import com.darkflix.tv.data.search.AnimeSearchPhase
-import com.darkflix.tv.data.search.AnimeSearchState
-import com.darkflix.tv.ui.components.AnimePosterCard
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixChip
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
-import com.darkflix.tv.ui.components.RailDestination
-import com.darkflix.tv.ui.components.TvNavigationRail
-import com.darkflix.tv.ui.components.TvScreenHeader
-import com.darkflix.tv.ui.theme.DarkFlixBackground
-import com.darkflix.tv.ui.theme.DarkFlixFocusBorder
-import com.darkflix.tv.ui.theme.DarkFlixPrimary
-import com.darkflix.tv.ui.theme.DarkFlixPrimaryContainer
-import com.darkflix.tv.ui.theme.DarkFlixSubtleBorder
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceElevated
+import com.darkflix.tv.ui.components.DarkFlixTextField
+import com.darkflix.tv.ui.components.MediaPosterCard
+import com.darkflix.tv.ui.components.focusMemory
+import com.darkflix.tv.ui.components.rememberFocusMemory
+import com.darkflix.tv.ui.theme.DarkFlixAccentOrange
+import com.darkflix.tv.ui.theme.DarkFlixSizes
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
 import com.darkflix.tv.ui.theme.DarkFlixTextMuted
 import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
 import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
-import java.io.IOException
-import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.SerializationException
 
+/**
+ * Global search: text field (remote and on-screen keyboard friendly), type filters, recent searches
+ * while the query is empty, then results arriving source by source.
+ */
 @Composable
 fun SearchScreen(
-    onOpenHome: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onBack: () -> Unit,
-    onAnimeSelected: (String) -> Unit,
-    onSearch: (String) -> kotlinx.coroutines.flow.Flow<AnimeSearchState>,
+    viewModel: SearchViewModel,
+    onOpenDetails: (mediaId: String) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var isFieldFocused by remember { mutableStateOf(false) }
-    var searchState by remember { mutableStateOf(AnimeSearchState(AnimeSearchPhase.IDLE)) }
-    var retryAttempt by remember { mutableIntStateOf(0) }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val query by viewModel.queryText.collectAsStateWithLifecycle()
+    val focus = rememberFocusMemory()
 
-    LaunchedEffect(query, retryAttempt) {
-        if (query.trim().length < 2) {
-            searchState = AnimeSearchState(AnimeSearchPhase.IDLE)
-            return@LaunchedEffect
+    // Initial focus on the field; back from a result puts it on that result again.
+    LaunchedEffect(Unit) { focus.restore() }
+
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(DarkFlixSizes.PosterWidth + 8.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = DarkFlixSpacing.ScreenHorizontal,
+            end = DarkFlixSpacing.ScreenHorizontal,
+            top = DarkFlixSpacing.ScreenVertical,
+            bottom = 48.dp,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+        verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+    ) {
+        fullWidth("field") {
+            DarkFlixTextField(
+                value = query,
+                onValueChange = viewModel::onQueryChange,
+                placeholder = "Rechercher un film, une série, un anime…",
+                leadingIcon = Icons.Filled.Search,
+                imeAction = ImeAction.Search,
+                onImeAction = viewModel::submit,
+                modifier = Modifier
+                    .widthIn(max = 900.dp)
+                    .focusMemory(focus, FIELD_KEY, isDefault = true),
+            )
         }
-        searchState = AnimeSearchState(
-            phase = AnimeSearchPhase.SEARCHING_KITSU,
-            message = "Recherche des titres sur Kitsu…",
-        )
-        delay(350)
-        try {
-            onSearch(query.trim()).collect { state ->
-                searchState = state
+        fullWidth("filters") { FilterChips(state.filter, viewModel::onFilterChange) }
+        fullWidth("status") { SearchStatus(state) }
+        if (state.phase == SearchPhase.Idle) {
+            if (state.recentSearches.isNotEmpty()) {
+                fullWidth("recent") {
+                    RecentSearches(state.recentSearches, viewModel::useRecent, viewModel::clearRecentSearches)
+                }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: IOException) {
-            searchState = AnimeSearchState(
-                phase = AnimeSearchPhase.ERROR,
-                message = "La recherche a échoué. Vérifie ta connexion puis réessaie.",
-            )
-        } catch (_: SerializationException) {
-            searchState = AnimeSearchState(
-                phase = AnimeSearchPhase.ERROR,
-                message = "Les résultats reçus n’ont pas pu être lus. Réessaie.",
-            )
-        } catch (_: SQLiteException) {
-            searchState = AnimeSearchState(
-                phase = AnimeSearchPhase.ERROR,
-                message = "Le cache local est indisponible. Réessaie dans un instant.",
-            )
+        } else {
+            items(state.results, key = { it.media.id }) { result ->
+                MediaPosterCard(
+                    media = result.media,
+                    badges = result.sourceNames,
+                    onClick = { viewModel.open(result.media) { onOpenDetails(result.media.id) } },
+                    modifier = Modifier.focusMemory(focus, result.media.id),
+                )
+            }
         }
     }
-    val results = searchState.candidates
-    val isSearching = searchState.phase == AnimeSearchPhase.SEARCHING_KITSU ||
-        searchState.phase == AnimeSearchPhase.VERIFYING_ANIME_SAMA
-    val searchFailed = searchState.phase == AnimeSearchPhase.ERROR
-    val quickFilters = listOf(
-        "Tous" to "",
-        "One Piece" to "One Piece",
-        "Sci-Fi" to "Sci-Fi",
-        "Action" to "Action",
-        "Fantasy" to "Fantasy",
-        "Mystère" to "Mystère",
-    )
+}
 
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DarkFlixBackground),
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.fullWidth(
+    key: String,
+    content: @Composable () -> Unit,
+) = item(key = key, span = { GridItemSpan(maxLineSpan) }) { content() }
+
+@Composable
+private fun FilterChips(selected: SearchFilter, onSelect: (SearchFilter) -> Unit) {
+    LazyRow(
+        modifier = Modifier.focusRestorer(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 6.dp),
     ) {
-        TvNavigationRail(
-            selected = RailDestination.SEARCH,
-            onSelectHome = onOpenHome,
-            onSelectSearch = {},
-            onSelectSettings = onOpenSettings,
-        )
+        items(SearchFilter.entries, key = { it.name }) { filter ->
+            DarkFlixChip(text = filter.label, selected = filter == selected, onClick = { onSelect(filter) })
+        }
+    }
+}
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(DarkFlixBackground)
-                .padding(horizontal = 36.dp, vertical = 28.dp),
-        ) {
-            TvScreenHeader(
-                title = "Rechercher un anime",
-                subtitle = when {
-                    searchState.phase == AnimeSearchPhase.SEARCHING_KITSU -> "Identification des titres sur Kitsu…"
-                    searchState.phase == AnimeSearchPhase.VERIFYING_ANIME_SAMA -> "Vérification réelle sur Anime-Sama…"
-                    searchFailed -> "Recherche indisponible"
-                    else -> "Kitsu identifie · Anime-Sama vérifie la disponibilité"
-                },
-                onBack = onBack,
+/** "Recherche sur N sources…", result count, empty state and per-source failure notes. */
+@Composable
+private fun SearchStatus(state: SearchUiState) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        when (val phase = state.phase) {
+            SearchPhase.Idle -> Text(
+                text = "Saisissez au moins 2 caractères.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = DarkFlixTextMuted,
             )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            is SearchPhase.Searching -> Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DarkFlixSurface)
-                        .border(
-                            width = if (isFieldFocused) 2.dp else 1.dp,
-                            color = if (isFieldFocused) DarkFlixFocusBorder else DarkFlixSubtleBorder,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        .padding(horizontal = 18.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = if (isFieldFocused) DarkFlixPrimary else DarkFlixTextMuted,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Titre ou genre",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = DarkFlixTextMuted,
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = DarkFlixTextPrimary),
-                            cursorBrush = SolidColor(DarkFlixPrimary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { isFieldFocused = it.isFocused },
-                        )
-                    }
-                }
-
-                if (query.isNotEmpty()) {
-                    Button(
-                        onClick = { query = "" },
-                        shape = ButtonDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                        colors = ButtonDefaults.colors(
-                            containerColor = DarkFlixSurfaceElevated,
-                            contentColor = DarkFlixTextPrimary,
-                            focusedContainerColor = DarkFlixPrimaryContainer,
-                            focusedContentColor = DarkFlixTextPrimary,
-                        ),
-                    ) {
-                        Text(text = "Effacer", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(quickFilters) { (label, filterValue) ->
-                    val active = query.equals(filterValue, ignoreCase = true)
-                    Button(
-                        onClick = { query = filterValue },
-                        shape = ButtonDefaults.shape(shape = RoundedCornerShape(10.dp)),
-                        colors = ButtonDefaults.colors(
-                            containerColor = if (active) DarkFlixPrimaryContainer else DarkFlixSurfaceElevated,
-                            contentColor = DarkFlixTextPrimary,
-                            focusedContainerColor = DarkFlixPrimary,
-                            focusedContentColor = DarkFlixBackground,
-                        ),
-                        border = ButtonDefaults.border(
-                            focusedBorder = Border(
-                                border = BorderStroke(2.dp, DarkFlixFocusBorder),
-                                shape = RoundedCornerShape(10.dp),
-                            ),
-                        ),
-                    ) {
-                        Text(text = label, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+                DarkFlixLoadingIndicator(modifier = Modifier.size(24.dp))
                 Text(
-                    text = "${results.size} résultat${if (results.size > 1) "s" else ""}",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = searchingLabel(phase, state.results.size),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = DarkFlixTextSecondary,
                 )
-                if (isSearching) {
-                    DarkFlixLoadingIndicator(modifier = Modifier.size(24.dp))
-                }
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (results.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(DarkFlixSurface)
-                        .padding(28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isSearching) {
-                        DarkFlixLoadingIndicator(
-                            label = "Recherche en cours…",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else if (searchFailed) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = searchState.message
-                                    ?: "La recherche a échoué. Vérifie ta connexion puis réessaie.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = DarkFlixTextSecondary,
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = { retryAttempt++ },
-                                colors = ButtonDefaults.colors(
-                                    containerColor = DarkFlixPrimaryContainer,
-                                    contentColor = DarkFlixTextPrimary,
-                                    focusedContainerColor = DarkFlixPrimary,
-                                    focusedContentColor = DarkFlixBackground,
-                                ),
-                            ) {
-                                Text("Réessayer")
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = when {
-                                query.trim().length < 2 -> "Saisis au moins 2 caractères pour lancer la recherche."
-                                else -> searchState.message ?: "Aucun anime confirmé pour \"$query\"."
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = DarkFlixTextSecondary,
-                        )
-                    }
-                }
-            } else {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                ) {
-                    items(results, key = { it.anime.id }) { result ->
-                        AnimePosterCard(
-                            anime = result.anime,
-                            statusLabel = result.availability.displayLabel(),
-                            onClick = {
-                                if (result.availability == AnimeCatalogAvailability.AVAILABLE) {
-                                    onAnimeSelected(result.anime.id)
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-            if (searchFailed && results.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = searchState.message.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DarkFlixTextSecondary,
-                    )
-                    Button(
-                        onClick = { retryAttempt++ },
-                        colors = ButtonDefaults.colors(
-                            containerColor = DarkFlixPrimaryContainer,
-                            contentColor = DarkFlixTextPrimary,
-                            focusedContainerColor = DarkFlixPrimary,
-                            focusedContentColor = DarkFlixBackground,
-                        ),
-                    ) {
-                        Text("Réessayer")
-                    }
-                }
+            SearchPhase.Done -> Text(
+                text = if (state.isEmpty) "Aucun résultat pour « ${state.query.trim()} »." else resultCount(state.results.size),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (state.isEmpty) DarkFlixTextPrimary else DarkFlixTextSecondary,
+            )
+            SearchPhase.NoProviders -> Text(
+                text = "Aucune source de recherche n’est activée pour ce filtre. Activez-en une dans Réglages.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = DarkFlixTextPrimary,
+            )
+        }
+        state.failureNotes.forEach { note ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = DarkFlixAccentOrange, modifier = Modifier.size(16.dp))
+                Text(text = note, style = MaterialTheme.typography.labelMedium, color = DarkFlixTextMuted)
             }
         }
     }
 }
 
-private fun AnimeCatalogAvailability.displayLabel(): String = when (this) {
-    AnimeCatalogAvailability.VERIFYING -> "Vérification…"
-    AnimeCatalogAvailability.AVAILABLE -> "Disponible"
-    AnimeCatalogAvailability.NO_EPISODES -> "Aucun épisode"
-    AnimeCatalogAvailability.NOT_FOUND -> "Non trouvé"
-    AnimeCatalogAvailability.NOT_VERIFIED -> "À vérifier"
-    AnimeCatalogAvailability.CHECK_FAILED -> "Vérification impossible"
+@Composable
+private fun RecentSearches(recent: List<String>, onUse: (String) -> Unit, onClear: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(text = "Recherches récentes", style = MaterialTheme.typography.headlineSmall, color = DarkFlixTextPrimary)
+        LazyRow(
+            modifier = Modifier.focusRestorer(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+            items(recent, key = { it }) { query ->
+                DarkFlixChip(text = query, selected = false, onClick = { onUse(query) })
+            }
+            item(key = "clear") { DarkFlixButton(text = "Effacer", onClick = onClear) }
+        }
+    }
 }
+
+/** "Recherche sur 3 sources… (12 résultats)". */
+internal fun searchingLabel(phase: SearchPhase.Searching, resultCount: Int): String {
+    val sources = if (phase.total > 1) "${phase.total} sources" else "1 source"
+    val answered = phase.total - phase.pending
+    val progress = if (answered > 0) " ($answered/${phase.total} ont répondu, ${resultCount(resultCount).lowercase()})" else ""
+    return "Recherche sur $sources…$progress"
+}
+
+internal fun resultCount(count: Int): String = when (count) {
+    0 -> "Aucun résultat"
+    1 -> "1 résultat"
+    else -> "$count résultats"
+}
+
+private const val FIELD_KEY = "search-field"

@@ -20,3 +20,8 @@ val DarkFlixFocusBorder = Color(0xFFF5F3F0)
 val DarkFlixSubtleBorder = Color(0xFF34343C)
 val DarkFlixSuccess = Color(0xFF73B99A)
 val DarkFlixError = Color(0xFFE0787F)
+
+/** Translucent black used for gradients over artwork (hero, details backdrop). */
+val DarkFlixScrim = Color(0xE60A0A0D)
+/** Progress-bar track behind the crimson progress fill. */
+val DarkFlixProgressTrack = Color(0x66FFFFFF)

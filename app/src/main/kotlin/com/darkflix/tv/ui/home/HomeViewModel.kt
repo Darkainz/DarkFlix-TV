@@ -1,0 +1,189 @@
+package com.darkflix.tv.ui.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.darkflix.tv.data.library.ContinueWatchingItem
+import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.data.library.WatchProgress
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.provider.CatalogSection
+import com.darkflix.tv.provider.ProviderCapability
+import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.ui.components.GENERIC_ERROR_MESSAGE
+import com.darkflix.tv.ui.components.PlayAction
+import com.darkflix.tv.ui.components.UiState
+import com.darkflix.tv.ui.components.dataOrNull
+import com.darkflix.tv.ui.components.resolvePlayAction
+import com.darkflix.tv.ui.components.toUiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** A home row fed by the providers. */
+data class CatalogRowUi(val section: CatalogSection, val title: String, val state: UiState<List<Media>>)
+
+/** Item shown in the hero banner: the focused title, with its progress when it is being watched. */
+data class HeroItem(val media: Media, val progress: WatchProgress? = null) {
+    /** "Lecture" / "Reprendre" button of the hero. */
+    val playAction: PlayAction get() = resolvePlayAction(media, listOfNotNull(progress))
+}
+
+/** Whole home screen. Rows load independently; [isEverythingEmpty] drives the "configure sources" state. */
+data class HomeUiState(
+    val continueWatching: UiState<List<ContinueWatchingItem>> = UiState.Loading,
+    val catalogRows: List<CatalogRowUi> = emptyList(),
+    val favorites: UiState<List<Media>> = UiState.Loading,
+    val hero: HeroItem? = null,
+    val hasCatalogSources: Boolean = true,
+) {
+    private val allRows: List<UiState<*>> get() = listOf(continueWatching, favorites) + catalogRows.map { it.state }
+
+    val isLoading: Boolean get() = catalogRows.isEmpty() || allRows.any { it is UiState.Loading }
+
+    /** Nothing at all to show: no source answered and the library is empty. */
+    val isEverythingEmpty: Boolean get() = !isLoading && allRows.none { it is UiState.Content }
+}
+
+/**
+ * Home: "Continuer à regarder", one row per [CatalogSection] (each loaded independently, with its own
+ * retry) and "Favoris". Rows reload when the user changes the provider settings.
+ */
+@OptIn(FlowPreview::class)
+class HomeViewModel(
+    private val providerManager: ProviderManager,
+    private val library: LibraryRepository,
+    settingsChanges: Flow<Int>,
+    private val heroDebounceMillis: Long = HERO_DEBOUNCE_MILLIS,
+) : ViewModel() {
+
+    private val rows = MutableStateFlow(HOME_SECTIONS.associateWith<CatalogSection, UiState<List<Media>>> { UiState.Loading })
+    private val sourcesAvailable = MutableStateFlow(hasCatalogSources())
+    private val focused = MutableStateFlow<HeroItem?>(null)
+    private val jobs = mutableMapOf<CatalogSection, Job>()
+
+    private val continueWatching = library.continueWatching
+        .map { it.toUiState() }
+        .catch { emit(UiState.Error(GENERIC_ERROR_MESSAGE)) }
+
+    private val favorites = library.favorites
+        .map { it.toUiState() }
+        .catch { emit(UiState.Error(GENERIC_ERROR_MESSAGE)) }
+
+    private val hero = focused.debounce { if (it == null) 0L else heroDebounceMillis }
+
+    val uiState: StateFlow<HomeUiState> = combine(rows, continueWatching, favorites, hero, sourcesAvailable) {
+            catalog, continuing, favs, focusedHero, available ->
+        val catalogRows = HOME_SECTIONS.map { CatalogRowUi(it, sectionTitle(it), catalog.getValue(it)) }
+        HomeUiState(
+            continueWatching = continuing,
+            catalogRows = catalogRows,
+            favorites = favs,
+            hero = focusedHero ?: defaultHero(continuing, catalogRows, favs),
+            hasCatalogSources = available,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), HomeUiState())
+
+    init {
+        HOME_SECTIONS.forEach { load(it, forceRefresh = false) }
+        viewModelScope.launch {
+            settingsChanges.drop(1).collect {
+                sourcesAvailable.value = hasCatalogSources()
+                HOME_SECTIONS.forEach { load(it, forceRefresh = false) }
+            }
+        }
+    }
+
+    /** Reloads one row from the providers, bypassing the cache. */
+    fun retry(section: CatalogSection) = load(section, forceRefresh = true)
+
+    /** The hero follows the focused card, after a short delay so fast scrolling does not flicker. */
+    fun onItemFocused(media: Media, progress: WatchProgress? = null) {
+        focused.value = HeroItem(media, progress)
+    }
+
+    /** Registers [media] in the library so the destination screen can load it by id, then navigates. */
+    fun open(media: Media, navigate: () -> Unit) {
+        viewModelScope.launch {
+            library.remember(media)
+            navigate()
+        }
+    }
+
+    private fun load(section: CatalogSection, forceRefresh: Boolean) {
+        jobs[section]?.cancel()
+        jobs[section] = viewModelScope.launch {
+            if (forceRefresh || rows.value[section] !is UiState.Content) setRow(section, UiState.Loading)
+            val state = try {
+                val result = providerManager.catalog(section, forceRefresh)
+                when {
+                    result.items.isNotEmpty() -> UiState.Content(result.items)
+                    result.failures.isNotEmpty() -> UiState.Error(failureMessage(result.failures.values.first().message))
+                    else -> UiState.Empty
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                UiState.Error(GENERIC_ERROR_MESSAGE)
+            }
+            setRow(section, state)
+        }
+    }
+
+    private fun setRow(section: CatalogSection, state: UiState<List<Media>>) {
+        rows.update { it + (section to state) }
+    }
+
+    private fun hasCatalogSources(): Boolean =
+        providerManager.statuses().any { it.enabled && ProviderCapability.CATALOG in it.info.capabilities }
+
+    private fun defaultHero(
+        continuing: UiState<List<ContinueWatchingItem>>,
+        catalogRows: List<CatalogRowUi>,
+        favs: UiState<List<Media>>,
+    ): HeroItem? {
+        continuing.dataOrNull?.firstOrNull()?.let { return HeroItem(it.media, it.progress) }
+        catalogRows.firstNotNullOfOrNull { it.state.dataOrNull?.firstOrNull() }?.let { return HeroItem(it) }
+        return favs.dataOrNull?.firstOrNull()?.let { HeroItem(it) }
+    }
+
+    companion object {
+        const val HERO_DEBOUNCE_MILLIS = 300L
+        private const val STOP_TIMEOUT_MILLIS = 5_000L
+
+        /** Catalogue rows, in display order (between "Continuer à regarder" and "Favoris"). */
+        val HOME_SECTIONS = listOf(
+            CatalogSection.TRENDING,
+            CatalogSection.NEW_RELEASES,
+            CatalogSection.MOVIES,
+            CatalogSection.SERIES,
+            CatalogSection.ANIME,
+            CatalogSection.DOCUMENTARIES,
+            CatalogSection.CARTOONS,
+        )
+
+        /** French title of a home section. */
+        fun sectionTitle(section: CatalogSection): String = when (section) {
+            CatalogSection.TRENDING -> "Tendances"
+            CatalogSection.NEW_RELEASES -> "Nouveautés"
+            CatalogSection.MOVIES -> "Films"
+            CatalogSection.SERIES -> "Séries"
+            CatalogSection.ANIME -> "Animes"
+            CatalogSection.DOCUMENTARIES -> "Documentaires"
+            CatalogSection.CARTOONS -> "Dessins animés"
+        }
+
+        private fun failureMessage(providerMessage: String) = "Impossible de charger cette rangée. $providerMessage"
+    }
+}

@@ -55,30 +55,3 @@ enum class LibraryTab(val label: String) {
     HISTORY("Historique"),
     RECENT("Vus récemment"),
 }
-
-// ----- Legacy LiliWatch routes, still used by the old navigation until the UI migration replaces them.
-
-@Serializable
-data class PlayerSelectionRoute(
-    val animeId: String,
-    val seasonId: String,
-    val episodeId: String,
-) : NavKey
-
-@Serializable
-data object MyListRoute : NavKey
-
-@Serializable
-data object HistoryRoute : NavKey
-
-@Serializable
-data class TestPlaybackRoute(
-    val url: String,
-    val directMp4: Boolean,
-    val animeTitle: String? = null,
-    val seasonTitle: String? = null,
-    val episodeNumber: Int? = null,
-    val animeId: String? = null,
-    val seasonId: String? = null,
-    val episodeId: String? = null,
-) : NavKey
