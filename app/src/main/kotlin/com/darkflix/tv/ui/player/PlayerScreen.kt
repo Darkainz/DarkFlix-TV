@@ -1,6 +1,66 @@
 package com.darkflix.tv.ui.player
 
+import android.app.Activity
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.darkflix.tv.core.appContainer
+import com.darkflix.tv.playback.EpisodeDirection
+import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.delay
 
 /**
  * Full-screen player for the session [sessionKey] of [com.darkflix.tv.playback.PlaybackSessionStore].
@@ -15,5 +75,407 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onChooseSource: () -> Unit,
 ) {
-    // Implemented by the player migration.
+    val container = appContainer()
+    val context = LocalContext.current
+    val viewModel: PlayerViewModel = viewModel(
+        key = "player:$sessionKey",
+        factory = PlayerViewModel.factory(context, sessionKey, container),
+    )
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val player by viewModel.player.collectAsStateWithLifecycle()
+
+    // The view model may outlive this screen (navigation without per-entry stores): the player is
+    // released whenever the screen leaves, and rebuilt at the same position if it comes back.
+    DisposableEffect(viewModel) {
+        viewModel.attach()
+        onDispose { viewModel.detach() }
+    }
+    PauseOnStop(viewModel)
+    FullScreenWindow()
+
+    when {
+        state.request == null -> MissingSession(onChooseSource = onChooseSource, onBack = onBack)
+        state.isEmbed -> EmbedContent(state, viewModel, onBack, onChooseSource)
+        else -> NativePlayerContent(state, player, viewModel, onBack, onChooseSource)
+    }
 }
+
+@Composable
+private fun PauseOnStop(viewModel: PlayerViewModel) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.onStop()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+}
+
+/** Keeps the screen on and hides the system bars while the player is shown. */
+@Composable
+private fun FullScreenWindow() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    DisposableEffect(context, view) {
+        val window = (context as? Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
+@Composable
+private fun MissingSession(onChooseSource: () -> Unit, onBack: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().background(DfxBackground), contentAlignment = Alignment.Center) {
+        PlayerDialog(
+            title = "Lecture expirée",
+            message = "Cette session de lecture n’existe plus (l’application a été fermée entre-temps). " +
+                "Choisissez à nouveau une source.",
+            actions = listOf(
+                DialogAction("Choisir une source", primary = true, onClick = onChooseSource),
+                DialogAction("Retour", onClick = onBack),
+            ),
+            firstActionModifier = Modifier.focusRequester(focus),
+        )
+    }
+}
+
+@Composable
+private fun EmbedContent(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    onBack: () -> Unit,
+    onChooseSource: () -> Unit,
+) {
+    val source = state.request?.source ?: return
+    Box(Modifier.fillMaxSize().background(DfxBackground)) {
+        // Keyed by source: "Source suivante" may bring another embed, which needs a fresh WebView.
+        key(source.providerId, source.id, source.url) {
+            if (state.error == null) {
+                EmbeddedWebPlayer(
+                    url = source.url,
+                    headers = source.headers,
+                    onBack = onBack,
+                    onFailure = { failure -> viewModel.reportEmbedFailure(failure.message) },
+                )
+            }
+        }
+        state.error?.let { error ->
+            ErrorOverlay(error = error, onRetry = viewModel::retry, onNextSource = viewModel::nextSource, onChooseSource = onChooseSource)
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun NativePlayerContent(
+    state: PlayerUiState,
+    player: ExoPlayer?,
+    viewModel: PlayerViewModel,
+    onBack: () -> Unit,
+    onChooseSource: () -> Unit,
+) {
+    var controlsVisible by remember { mutableStateOf(true) }
+    var settingsVisible by remember { mutableStateOf(false) }
+    var interaction by remember { mutableIntStateOf(0) }
+    val playFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() }
+    val surfaceFocus = remember { FocusRequester() }
+    val currentOnBack by rememberUpdatedState(onBack)
+    val blockingOverlay = state.error != null || state.isEnded
+
+    fun reveal() {
+        controlsVisible = true
+        interaction++
+    }
+
+    LaunchedEffect(controlsVisible, interaction, settingsVisible, state.isPlaying) {
+        if (controlsVisible && !settingsVisible && state.isPlaying) {
+            delay(CONTROLS_TIMEOUT_MS)
+            controlsVisible = false
+        }
+    }
+    LaunchedEffect(controlsVisible, settingsVisible, blockingOverlay) {
+        if (blockingOverlay) return@LaunchedEffect
+        runCatching {
+            when {
+                settingsVisible -> settingsFocus.requestFocus()
+                controlsVisible -> playFocus.requestFocus()
+                else -> surfaceFocus.requestFocus()
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(DfxBackground)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val keyCode = event.nativeKeyEvent.keyCode
+                when (keyCode) {
+                    KeyEvent.KEYCODE_BACK -> {
+                        when {
+                            settingsVisible -> {
+                                settingsVisible = false
+                                reveal()
+                            }
+                            controlsVisible && !blockingOverlay && state.isPlaying -> controlsVisible = false
+                            else -> currentOnBack()
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        viewModel.togglePlayPause()
+                        reveal()
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        viewModel.seekBy(FORWARD_MS)
+                        reveal()
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        viewModel.seekBy(-REWIND_MS)
+                        reveal()
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                        if (state.hasNext) viewModel.changeEpisode(EpisodeDirection.NEXT)
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                        if (state.hasPrevious) viewModel.changeEpisode(EpisodeDirection.PREVIOUS)
+                        true
+                    }
+                    else -> if (!controlsVisible && !settingsVisible && !blockingOverlay) {
+                        // Hidden controls: OK toggles playback, left/right seek, any other key shows the controls.
+                        when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> viewModel.togglePlayPause()
+                            KeyEvent.KEYCODE_DPAD_LEFT -> viewModel.seekBy(-REWIND_MS)
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> viewModel.seekBy(FORWARD_MS)
+                        }
+                        reveal()
+                        true
+                    } else {
+                        interaction++
+                        false
+                    }
+                }
+            },
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize().focusRequester(surfaceFocus),
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    useController = false
+                    setShutterBackgroundColor(DfxBackground.toArgb())
+                    keepScreenOn = true
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                }
+            },
+            update = { view -> view.player = player },
+            onRelease = { view -> view.player = null },
+        )
+
+        val request = state.request
+        val showChrome = controlsVisible || settingsVisible || blockingOverlay
+        if (showChrome) ChromeGradients()
+
+        if (request != null) {
+            AnimatedVisibility(
+                visible = showChrome || state.isBuffering,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier.align(Alignment.TopStart),
+            ) {
+                PlayerTopBar(
+                    title = request.media.title,
+                    headline = PlaybackFormatting.episodeHeadline(request.season, request.episode),
+                    sourceLabel = sourceLine(request.source),
+                    isPaused = !state.isPlaying && !state.isBuffering && !blockingOverlay,
+                )
+            }
+        }
+
+        if (state.episodeBusy) {
+            LoadingOverlay("Recherche de l’épisode…")
+        } else if (state.isBuffering && !blockingOverlay) {
+            LoadingOverlay("Chargement du flux…")
+        }
+
+        AnimatedVisibility(
+            visible = controlsVisible && !settingsVisible && !blockingOverlay,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 5 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 6 },
+        ) {
+            TransportBar(
+                state = state,
+                actions = TransportActions(
+                    onPlayPause = {
+                        viewModel.togglePlayPause()
+                        reveal()
+                    },
+                    onSeekBy = {
+                        viewModel.seekBy(it)
+                        reveal()
+                    },
+                    onSeekTo = viewModel::seekTo,
+                    onPrevious = if (state.hasPrevious) ({ viewModel.changeEpisode(EpisodeDirection.PREVIOUS) }) else null,
+                    onNext = if (state.hasNext) ({ viewModel.changeEpisode(EpisodeDirection.NEXT) }) else null,
+                    onOpenSettings = { settingsVisible = true },
+                    onInteraction = { interaction++ },
+                ),
+                playFocusRequester = playFocus,
+            )
+        }
+
+        if (settingsVisible) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
+        BoxWithConstraints(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+            val panelWidth = minOf(420.dp, maxWidth * 0.92f)
+            AnimatedVisibility(
+                visible = settingsVisible,
+                enter = slideInHorizontally(tween(220)) { it } + fadeIn(tween(180)),
+                exit = slideOutHorizontally(tween(150)) { it } + fadeOut(tween(120)),
+            ) {
+                TrackSettingsPanel(
+                    state = state,
+                    actions = TrackSettingsActions(
+                        onSpeed = viewModel::setSpeed,
+                        onQuality = viewModel::selectQuality,
+                        onAudio = viewModel::selectAudio,
+                        onSubtitle = viewModel::selectSubtitle,
+                    ),
+                    firstFocus = settingsFocus,
+                    modifier = Modifier.width(panelWidth).fillMaxHeight(),
+                )
+            }
+        }
+
+        state.notice?.let { notice ->
+            NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
+        }
+
+        val error = state.error
+        when {
+            error != null -> ErrorOverlay(
+                error = error,
+                onRetry = viewModel::retry,
+                onNextSource = viewModel::nextSource,
+                onChooseSource = onChooseSource,
+            )
+            state.isEnded -> EndOverlay(
+                countdownSeconds = state.countdownSeconds,
+                hasNext = state.hasNext,
+                onPlayNext = {
+                    viewModel.cancelCountdown()
+                    viewModel.changeEpisode(EpisodeDirection.NEXT)
+                },
+                onCancelCountdown = viewModel::cancelCountdown,
+                onReplay = {
+                    viewModel.replay()
+                    reveal()
+                },
+                onBack = onBack,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChromeGradients() {
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(190.dp).background(
+                Brush.verticalGradient(listOf(DfxBackground.copy(alpha = 0.75f), DfxBackground.copy(alpha = 0.28f), Color.Transparent)),
+            ),
+        )
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(220.dp).background(
+                Brush.verticalGradient(listOf(Color.Transparent, DfxBackground.copy(alpha = 0.3f), DfxBackground.copy(alpha = 0.6f))),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ErrorOverlay(
+    error: PlayerErrorUi,
+    onRetry: () -> Unit,
+    onNextSource: () -> Unit,
+    onChooseSource: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(error.message, error.busy) { if (!error.busy) runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
+        val actions = buildList {
+            if (error.canTryNextSource) add(DialogAction("Source suivante", primary = true, onClick = onNextSource))
+            add(DialogAction("Réessayer", primary = !error.canTryNextSource, onClick = onRetry))
+            add(DialogAction("Choisir une autre source", onClick = onChooseSource))
+        }
+        PlayerDialog(
+            title = "Lecture interrompue",
+            message = error.message,
+            actions = actions,
+            firstActionModifier = Modifier.focusRequester(focus),
+            busyLabel = if (error.busy) "Préparation de la source suivante…" else null,
+        )
+    }
+}
+
+@Composable
+private fun EndOverlay(
+    countdownSeconds: Int?,
+    hasNext: Boolean,
+    onPlayNext: () -> Unit,
+    onCancelCountdown: () -> Unit,
+    onReplay: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    val counting = countdownSeconds != null
+    LaunchedEffect(counting) { runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
+        if (counting) {
+            PlayerDialog(
+                title = "Épisode suivant dans $countdownSeconds s",
+                message = "",
+                actions = listOf(
+                    DialogAction("Lire maintenant", primary = true, onClick = onPlayNext),
+                    DialogAction("Annuler", onClick = onCancelCountdown),
+                ),
+                firstActionModifier = Modifier.focusRequester(focus),
+            )
+        } else {
+            PlayerDialog(
+                title = "Lecture terminée",
+                message = "",
+                actions = buildList {
+                    if (hasNext) add(DialogAction("Épisode suivant", primary = true, onClick = onPlayNext))
+                    add(DialogAction("Rejouer", primary = !hasNext, onClick = onReplay))
+                    add(DialogAction("Retour", onClick = onBack))
+                },
+                firstActionModifier = Modifier.focusRequester(focus),
+            )
+        }
+    }
+}
+
+private fun sourceLine(source: StreamSource): String =
+    listOfNotNull(
+        source.label.takeIf { it.isNotBlank() },
+        source.qualityLabel,
+        PlaybackFormatting.languageLabel(source.language),
+    ).joinToString(" · ")
+
+private const val CONTROLS_TIMEOUT_MS = 6_000L

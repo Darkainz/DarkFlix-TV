@@ -1,0 +1,209 @@
+package com.darkflix.tv.ui.player
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.darkflix.tv.core.AppContainer
+import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.data.library.WatchProgress
+import com.darkflix.tv.playback.PlaybackRequest
+import com.darkflix.tv.playback.PlaybackSessionStore
+import com.darkflix.tv.playback.PlaybackTarget
+import com.darkflix.tv.playback.PlaybackTargetLoader
+import com.darkflix.tv.playback.PlaybackTargetResult
+import com.darkflix.tv.playback.PlayerPreferences
+import com.darkflix.tv.playback.SourceRanking
+import com.darkflix.tv.playback.key
+import com.darkflix.tv.playback.sameAs
+import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Sources of one provider, best first. */
+data class SourceGroup(val providerId: String, val providerName: String, val sources: List<StreamSource>)
+
+/** A provider that failed to answer, for display. */
+data class ProviderFailureUi(val providerName: String, val message: String)
+
+/** Everything the source picker renders. */
+data class SourcesUiState(
+    val loadingTarget: Boolean = true,
+    /** Set when the title or the episode cannot be found. */
+    val targetError: String? = null,
+    val target: PlaybackTarget? = null,
+    val groups: List<SourceGroup> = emptyList(),
+    val pendingProviders: Int = 0,
+    val searching: Boolean = false,
+    val failures: List<ProviderFailureUi> = emptyList(),
+    val progress: WatchProgress? = null,
+    /** True: start at the saved position; false: start over. */
+    val resume: Boolean = true,
+    /** [StreamSource.key] of the source being resolved. */
+    val resolvingKey: String? = null,
+    val resolveError: String? = null,
+    /** Session ready to play; consumed by the screen with [SourcesViewModel.onPlayHandled]. */
+    val playSessionKey: String? = null,
+) {
+    val allSources: List<StreamSource> get() = groups.flatMap { it.sources }
+    val isEmpty: Boolean get() = !loadingTarget && targetError == null && !searching && groups.isEmpty()
+    val resumePositionMs: Long get() = progress?.resumePositionMs ?: 0L
+    val startPositionMs: Long get() = if (resume) resumePositionMs else 0L
+}
+
+/**
+ * Source picker logic: rebuilds the target from navigation ids, collects the streams of every enabled
+ * provider progressively, then resolves the chosen source and prepares a [PlaybackRequest].
+ */
+class SourcesViewModel(
+    private val mediaId: String,
+    private val seasonId: String?,
+    private val episodeId: String?,
+    private val providerManager: ProviderManager,
+    private val library: LibraryRepository,
+    private val sessions: PlaybackSessionStore,
+    private val preferences: PlayerPreferences,
+) : ViewModel() {
+    private val loader = PlaybackTargetLoader(library::media, providerManager)
+    private val _state = MutableStateFlow(SourcesUiState())
+    val state: StateFlow<SourcesUiState> = _state.asStateFlow()
+    private var searchJob: Job? = null
+    private var resolveJob: Job? = null
+
+    init {
+        load()
+    }
+
+    /** Loads the target then searches its sources; also used by "Réessayer". */
+    fun load() {
+        searchJob?.cancel()
+        _state.value = SourcesUiState()
+        searchJob = viewModelScope.launch {
+            when (val result = loader.load(mediaId, seasonId, episodeId)) {
+                PlaybackTargetResult.MediaNotFound -> _state.update {
+                    it.copy(loadingTarget = false, targetError = "Titre introuvable. Revenez à la fiche et réessayez.")
+                }
+                is PlaybackTargetResult.EpisodeNotFound -> _state.update {
+                    it.copy(loadingTarget = false, targetError = result.message)
+                }
+                is PlaybackTargetResult.Found -> {
+                    val target = result.target
+                    _state.update { it.copy(loadingTarget = false, target = target, searching = true) }
+                    refreshProgress()
+                    collectStreams(target)
+                }
+            }
+        }
+    }
+
+    /** Re-reads the saved position (the user may come back from the player). */
+    fun refreshProgress() {
+        val target = _state.value.target ?: return
+        viewModelScope.launch {
+            val seasonNumber = target.season?.number ?: target.episode?.seasonNumber
+            val progress = library.progress(target.media.id, seasonNumber, target.episode?.number)
+            _state.update { it.copy(progress = progress?.takeIf { p -> p.resumePositionMs > 0L }) }
+        }
+    }
+
+    fun setResume(resume: Boolean) = _state.update { it.copy(resume = resume) }
+
+    /** Resolves [source] and opens a playback session with every other source as alternatives. */
+    fun select(source: StreamSource) {
+        val current = _state.value
+        val target = current.target ?: return
+        if (current.resolvingKey != null) return
+        _state.update { it.copy(resolvingKey = source.key, resolveError = null) }
+        resolveJob = viewModelScope.launch {
+            when (val resolved = providerManager.resolve(source)) {
+                is ProviderResult.Success -> {
+                    val latest = _state.value
+                    val request = PlaybackRequest(
+                        media = target.media,
+                        season = target.season,
+                        episode = target.episode,
+                        source = resolved.value,
+                        alternatives = latest.allSources.filterNot { it.sameAs(source) },
+                        startPositionMs = latest.startPositionMs,
+                    )
+                    markViewed(target)
+                    val key = sessions.put(request)
+                    _state.update { it.copy(resolvingKey = null, playSessionKey = key) }
+                }
+                is ProviderResult.Failure -> _state.update {
+                    it.copy(resolvingKey = null, resolveError = "${source.label} : ${resolved.error.message}")
+                }
+                ProviderResult.Unsupported -> _state.update {
+                    it.copy(resolvingKey = null, resolveError = "${source.label} : source non prise en charge.")
+                }
+            }
+        }
+    }
+
+    fun cancelResolve() {
+        resolveJob?.cancel()
+        _state.update { it.copy(resolvingKey = null) }
+    }
+
+    fun onPlayHandled() = _state.update { it.copy(playSessionKey = null) }
+
+    private suspend fun collectStreams(target: PlaybackTarget) {
+        val preferredLanguage = preferences.settings.value.preferredAudioLanguage
+        providerManager.streams(target.media, target.season, target.episode).collect { progress ->
+            val groups = SourceRanking.groupByProvider(progress.sources, preferredLanguage).map { (providerId, sources) ->
+                SourceGroup(providerId, providerName(providerId), sources)
+            }
+            val failures = progress.failures.map { (providerId, error) -> ProviderFailureUi(providerName(providerId), error.message) }
+            _state.update {
+                it.copy(
+                    groups = groups,
+                    failures = failures,
+                    pendingProviders = progress.pendingProviders.size,
+                    searching = !progress.done,
+                )
+            }
+        }
+        _state.update { it.copy(searching = false, pendingProviders = 0) }
+    }
+
+    private suspend fun markViewed(target: PlaybackTarget) {
+        try {
+            library.markViewed(target.media)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // The history is a convenience: playback must start even if it cannot be written.
+        }
+    }
+
+    private fun providerName(id: String): String = providerManager.provider(id)?.info?.displayName ?: id
+
+    companion object {
+        fun factory(
+            mediaId: String,
+            seasonId: String?,
+            episodeId: String?,
+            container: AppContainer,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                SourcesViewModel(
+                    mediaId = mediaId,
+                    seasonId = seasonId,
+                    episodeId = episodeId,
+                    providerManager = container.providerManager,
+                    library = container.library,
+                    sessions = container.playbackSessions,
+                    preferences = container.playerPreferences,
+                )
+            }
+        }
+    }
+}
