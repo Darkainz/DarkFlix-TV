@@ -1,72 +1,237 @@
 package com.darkflix.tv.ui.library
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.darkflix.tv.LibraryTab
+import com.darkflix.tv.data.library.ContinueWatchingItem
 import com.darkflix.tv.domain.model.Media
-import com.darkflix.tv.ui.components.AnimePosterCard
-import com.darkflix.tv.ui.components.RailDestination
-import com.darkflix.tv.ui.components.TvNavigationRail
-import com.darkflix.tv.ui.components.TvScreenHeader
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.components.ConfirmDialog
+import com.darkflix.tv.ui.components.ContinueWatchingCard
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixChip
+import com.darkflix.tv.ui.components.FullScreenMessage
+import com.darkflix.tv.ui.components.LoadingScreen
+import com.darkflix.tv.ui.components.MediaPosterCard
+import com.darkflix.tv.ui.components.PlayTarget
+import com.darkflix.tv.ui.components.UiState
+import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.ui.components.resolvePlayAction
+import com.darkflix.tv.ui.theme.DarkFlixSizes
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
+import com.darkflix.tv.ui.theme.DarkFlixTextMuted
+import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
 
+/** Pending confirmation of the library screen. */
+private enum class PendingConfirm { CLEAR_HISTORY, CLEAR_RECENT }
+
+/**
+ * Bibliothèque: tabs Favoris / Continuer / Historique / Vus récemment. A long press on a favorite
+ * removes it (with confirmation); the history tabs can be cleared.
+ */
 @Composable
 fun LibraryScreen(
-    title: String,
-    destination: RailDestination,
-    items: List<Media>,
-    onOpenHome: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenMyList: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onAnimeSelected: (String) -> Unit,
+    viewModel: LibraryViewModel,
+    onOpenDetails: (mediaId: String) -> Unit,
+    onPlay: (PlayTarget) -> Unit,
 ) {
-    Row(modifier = Modifier.fillMaxSize()) {
-        TvNavigationRail(
-            selected = destination,
-            onSelectHome = onOpenHome,
-            onSelectSearch = onOpenSearch,
-            onSelectSettings = onOpenSettings,
-            onSelectList = onOpenMyList,
-            onSelectHistory = onOpenHistory,
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val tabFocus = remember { FocusRequester() }
+    var pendingRemoval by remember { mutableStateOf<Media?>(null) }
+    var pendingConfirm by rememberSaveable { mutableStateOf<PendingConfirm?>(null) }
+
+    LaunchedEffect(Unit) { tabFocus.requestFocusSafely() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = DarkFlixSpacing.ScreenVertical),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Text(
+            text = "Bibliothèque",
+            style = MaterialTheme.typography.headlineLarge,
+            color = DarkFlixTextPrimary,
+            modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
         )
-        Column(
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
+                .focusRestorer(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvScreenHeader(title = title)
-            if (items.isEmpty()) {
-                Text(
-                    text = "Aucun élément enregistré pour le moment",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = DarkFlixTextSecondary,
+            LibraryTab.entries.forEach { tab ->
+                DarkFlixChip(
+                    text = tab.label,
+                    selected = tab == state.tab,
+                    onClick = { viewModel.selectTab(tab) },
+                    modifier = if (tab == state.tab) Modifier.focusRequester(tabFocus) else Modifier,
                 )
-            } else {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp),
-                ) {
-                    items(items, key = { it.id }) { anime ->
-                        AnimePosterCard(
-                            anime = anime,
-                            onClick = { onAnimeSelected(anime.id) },
-                        )
-                    }
+            }
+            when (state.tab) {
+                LibraryTab.HISTORY -> if (state.history is UiState.Content) {
+                    DarkFlixButton("Effacer l’historique", onClick = { pendingConfirm = PendingConfirm.CLEAR_HISTORY }, icon = Icons.Filled.Delete)
                 }
+                LibraryTab.RECENT -> if (state.recentlyViewed is UiState.Content) {
+                    DarkFlixButton("Effacer", onClick = { pendingConfirm = PendingConfirm.CLEAR_RECENT }, icon = Icons.Filled.Delete)
+                }
+                else -> Unit
             }
         }
+        if (state.tab == LibraryTab.FAVORITES && state.favorites is UiState.Content) {
+            Text(
+                text = "Appui long sur un titre pour le retirer de votre liste.",
+                style = MaterialTheme.typography.labelMedium,
+                color = DarkFlixTextMuted,
+                modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
+            )
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            when (state.tab) {
+                LibraryTab.FAVORITES -> MediaTab(
+                    state = state.favorites,
+                    emptyMessage = "Ajoutez des titres avec « Ma liste » depuis leur fiche.",
+                    onOpen = { media -> viewModel.open(media) { onOpenDetails(media.id) } },
+                    onLongClick = { pendingRemoval = it },
+                )
+                LibraryTab.CONTINUE -> ProgressTab(
+                    state = state.continueWatching,
+                    emptyMessage = "Les titres en cours de lecture apparaîtront ici.",
+                    onOpen = { item ->
+                        val target = resolvePlayAction(item.media, listOf(item.progress)).target
+                        viewModel.open(item.media) { onPlay(target) }
+                    },
+                )
+                LibraryTab.HISTORY -> ProgressTab(
+                    state = state.history,
+                    emptyMessage = "Aucun titre regardé pour l’instant.",
+                    onOpen = { item -> viewModel.open(item.media) { onOpenDetails(item.media.id) } },
+                )
+                LibraryTab.RECENT -> MediaTab(
+                    state = state.recentlyViewed,
+                    emptyMessage = "Les fiches que vous ouvrez apparaîtront ici.",
+                    onOpen = { media -> viewModel.open(media) { onOpenDetails(media.id) } },
+                )
+            }
+        }
+    }
+
+    pendingRemoval?.let { media ->
+        ConfirmDialog(
+            title = "Retirer de ma liste ?",
+            message = "« ${media.title} » sera retiré de vos favoris.",
+            confirmLabel = "Retirer",
+            onConfirm = { viewModel.removeFavorite(media) },
+            onDismiss = { pendingRemoval = null },
+        )
+    }
+    when (pendingConfirm) {
+        PendingConfirm.CLEAR_HISTORY -> ConfirmDialog(
+            title = "Effacer l’historique ?",
+            message = "Toutes les positions de lecture seront supprimées, y compris « Continuer à regarder ». " +
+                "Cette action est définitive.",
+            confirmLabel = "Effacer",
+            onConfirm = viewModel::clearHistory,
+            onDismiss = { pendingConfirm = null },
+        )
+        PendingConfirm.CLEAR_RECENT -> ConfirmDialog(
+            title = "Effacer les titres vus récemment ?",
+            message = "La liste des fiches consultées sera vidée. Cette action est définitive.",
+            confirmLabel = "Effacer",
+            onConfirm = viewModel::clearRecentlyViewed,
+            onDismiss = { pendingConfirm = null },
+        )
+        null -> Unit
+    }
+}
+
+@Composable
+private fun MediaTab(
+    state: UiState<List<Media>>,
+    emptyMessage: String,
+    onOpen: (Media) -> Unit,
+    onLongClick: ((Media) -> Unit)? = null,
+) {
+    TabState(state, emptyMessage) { items ->
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(DarkFlixSizes.PosterWidth + 8.dp),
+            contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+            verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRestorer(),
+        ) {
+            items(items, key = { it.id }) { media ->
+                MediaPosterCard(
+                    media = media,
+                    onClick = { onOpen(media) },
+                    onLongClick = onLongClick?.let { { it(media) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressTab(
+    state: UiState<List<ContinueWatchingItem>>,
+    emptyMessage: String,
+    onOpen: (ContinueWatchingItem) -> Unit,
+) {
+    TabState(state, emptyMessage) { items ->
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(DarkFlixSizes.LandscapeWidth + 8.dp),
+            contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+            verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRestorer(),
+        ) {
+            items(items, key = { it.media.id }) { item ->
+                ContinueWatchingCard(media = item.media, progress = item.progress, onClick = { onOpen(item) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> TabState(
+    state: UiState<List<T>>,
+    emptyMessage: String,
+    content: @Composable (List<T>) -> Unit,
+) {
+    when (state) {
+        UiState.Loading -> LoadingScreen()
+        is UiState.Error -> FullScreenMessage(title = "Bibliothèque indisponible", message = state.message)
+        UiState.Empty -> FullScreenMessage(title = "Rien ici pour l’instant", message = emptyMessage)
+        is UiState.Content -> content(state.data)
     }
 }

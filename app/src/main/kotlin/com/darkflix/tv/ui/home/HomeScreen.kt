@@ -1,365 +1,271 @@
 package com.darkflix.tv.ui.home
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Icon
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.darkflix.tv.data.library.ContinueWatchingItem
 import com.darkflix.tv.domain.model.Media
-import com.darkflix.tv.domain.model.CatalogRow
-import com.darkflix.tv.ui.components.AnimePosterCard
-import com.darkflix.tv.ui.components.RailDestination
-import com.darkflix.tv.ui.components.StylizedPosterArtwork
-import com.darkflix.tv.ui.components.TvNavigationRail
+import com.darkflix.tv.provider.CatalogSection
+import com.darkflix.tv.ui.components.ContinueWatchingCard
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixButtonStyle
+import com.darkflix.tv.ui.components.FallbackImage
+import com.darkflix.tv.ui.components.FocusMemory
+import com.darkflix.tv.ui.components.FullScreenMessage
+import com.darkflix.tv.ui.components.InlineError
+import com.darkflix.tv.ui.components.LoadingScreen
+import com.darkflix.tv.ui.components.MediaFormat
+import com.darkflix.tv.ui.components.MediaPosterCard
+import com.darkflix.tv.ui.components.PlayTarget
+import com.darkflix.tv.ui.components.RowSkeleton
+import com.darkflix.tv.ui.components.SectionHeader
+import com.darkflix.tv.ui.components.SeeAllCard
+import com.darkflix.tv.ui.components.UiState
+import com.darkflix.tv.ui.components.backdropUrls
+import com.darkflix.tv.ui.components.focusMemory
+import com.darkflix.tv.ui.components.rememberFocusMemory
+import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.ui.components.resolvePlayAction
 import com.darkflix.tv.ui.theme.DarkFlixBackground
-import com.darkflix.tv.ui.theme.DarkFlixFocusBorder
-import com.darkflix.tv.ui.theme.DarkFlixPrimary
-import com.darkflix.tv.ui.theme.DarkFlixPrimaryContainer
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceVariant
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
 import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
 import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
 
+/**
+ * Home: hero banner following the focused title, then "Continuer à regarder", the catalogue rows and
+ * "Favoris". Every row loads on its own and hides itself when empty.
+ */
 @Composable
 fun HomeScreen(
-    rows: List<CatalogRow>,
-    onOpenSearch: () -> Unit,
+    viewModel: HomeViewModel,
+    onOpenDetails: (mediaId: String) -> Unit,
+    onPlay: (PlayTarget) -> Unit,
+    onSeeAll: (section: CatalogSection, title: String) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenMyList: () -> Unit = {},
-    onOpenHistory: () -> Unit = {},
-    onOpenCatalog: () -> Unit = {},
-    onAnimeSelected: (String) -> Unit,
 ) {
-    val defaultAnime = remember(rows) { rows.firstOrNull()?.items?.firstOrNull() }
-    val heroAnime = remember(defaultAnime) { mutableStateOf(defaultAnime) }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val focus = rememberFocusMemory()
 
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DarkFlixBackground),
-    ) {
-        TvNavigationRail(
-            selected = RailDestination.HOME,
-            onSelectHome = {},
-            onSelectSearch = onOpenSearch,
-            onSelectSettings = onOpenSettings,
-            onSelectCatalog = onOpenCatalog,
-            onSelectList = onOpenMyList,
-            onSelectHistory = onOpenHistory,
+    when {
+        state.isEverythingEmpty -> EmptyHome(hasCatalogSources = state.hasCatalogSources, onOpenSettings = onOpenSettings)
+        state.hero == null && state.isLoading -> LoadingScreen("Chargement de l’accueil…")
+        else -> HomeContent(
+            state = state,
+            focus = focus,
+            viewModel = viewModel,
+            onOpenDetails = onOpenDetails,
+            onPlay = onPlay,
+            onSeeAll = onSeeAll,
         )
+    }
+}
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            HomeTopBar(onOpenSearch = onOpenSearch)
+/** Nothing to show anywhere: explain how to enable or configure sources. */
+@Composable
+private fun EmptyHome(hasCatalogSources: Boolean, onOpenSettings: () -> Unit) {
+    val settingsFocus = remember { FocusRequester() }
+    FullScreenMessage(
+        title = "Rien à afficher pour l’instant",
+        message = if (hasCatalogSources) {
+            "Aucune source n’a renvoyé de contenu. Vérifiez votre connexion, puis activez ou configurez " +
+                "des sources dans Réglages › Sources."
+        } else {
+            "Aucune source de catalogue n’est activée. Ouvrez Réglages › Sources pour activer et configurer " +
+                "vos sources (TMDB, Internet Archive, votre serveur Jellyfin…)."
+        },
+        primaryLabel = "Ouvrir les réglages",
+        onPrimary = onOpenSettings,
+        primaryFocus = settingsFocus,
+    )
+    LaunchedEffect(Unit) { settingsFocus.requestFocusSafely() }
+}
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                item(key = "hero") {
-                    heroAnime.value?.let { featured ->
-                        HeroBanner(
-                            anime = featured,
-                            onOpenDetails = { onAnimeSelected(featured.id) },
-                        )
-                    }
-                }
+@Composable
+private fun HomeContent(
+    state: HomeUiState,
+    focus: FocusMemory,
+    viewModel: HomeViewModel,
+    onOpenDetails: (String) -> Unit,
+    onPlay: (PlayTarget) -> Unit,
+    onSeeAll: (CatalogSection, String) -> Unit,
+) {
+    val hero = state.hero
+    LaunchedEffect(hero != null) { if (hero != null) focus.restore() }
 
-                if (rows.isEmpty()) {
-                    item(key = "empty-catalog") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 56.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = "Votre catalogue est vide",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = DarkFlixTextPrimary,
-                            )
-                            Text(
-                                text = "Recherchez un anime pour afficher les fiches et les saisons disponibles.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = DarkFlixTextSecondary,
-                            )
-                        }
-                    }
-                } else {
-                    items(rows, key = { it.id }) { row ->
-                        CatalogShelf(
-                            title = row.title,
-                            items = row.items,
-                            onAnimeSelected = onAnimeSelected,
-                            onFocused = { anime ->
-                                if (row.id == "row-featured") heroAnime.value = anime
-                            },
-                        )
-                    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        HeroBackdrop(hero?.media)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
+        ) {
+            item(key = "hero") {
+                if (hero != null) {
+                    HeroBanner(
+                        hero = hero,
+                        focus = focus,
+                        onPlay = { viewModel.open(hero.media) { onPlay(hero.playAction.target) } },
+                        onDetails = { viewModel.open(hero.media) { onOpenDetails(hero.media.id) } },
+                    )
                 }
             }
+            continueWatchingRow(state.continueWatching, focus, viewModel, onPlay)
+            state.catalogRows.forEach { row ->
+                catalogRow(row, focus, viewModel, onOpenDetails, onSeeAll)
+            }
+            mediaRow(
+                key = "favorites",
+                title = "Favoris",
+                state = state.favorites,
+                focus = focus,
+                viewModel = viewModel,
+                onOpenDetails = onOpenDetails,
+            )
         }
     }
 }
 
+/** Full-width artwork of the hero title, faded into the background. */
 @Composable
-private fun HomeTopBar(onOpenSearch: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(72.dp)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Card(
-            onClick = onOpenSearch,
+private fun HeroBackdrop(media: Media?) {
+    Crossfade(targetState = media, label = "hero-backdrop") { current ->
+        Box(
             modifier = Modifier
-                .width(520.dp)
-                .height(48.dp),
-            shape = CardDefaults.shape(shape = RoundedCornerShape(10.dp)),
-            colors = CardDefaults.colors(
-                containerColor = DarkFlixSurface,
-                focusedContainerColor = DarkFlixSurfaceVariant,
-            ),
-            border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = BorderStroke(2.dp, DarkFlixFocusBorder),
-                    shape = RoundedCornerShape(10.dp),
-                ),
-            ),
+                .fillMaxWidth()
+                .height(HERO_HEIGHT),
         ) {
-            Row(
+            if (current != null && backdropUrls(current).isNotEmpty()) {
+                FallbackImage(
+                    urls = backdropUrls(current),
+                    contentDescription = null,
+                    fallbackLabel = "",
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = DarkFlixTextSecondary,
-                    modifier = Modifier.size(22.dp),
-                )
-                Text(
-                    text = "Rechercher un anime",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = DarkFlixTextMuted,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        Card(
-            onClick = {},
-            modifier = Modifier.size(44.dp),
-            shape = CardDefaults.shape(shape = CircleShape),
-            colors = CardDefaults.colors(
-                containerColor = DarkFlixSurface,
-                focusedContainerColor = DarkFlixSurfaceVariant,
-            ),
-        ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Notifications,
-                    contentDescription = "Notifications",
-                    tint = DarkFlixTextPrimary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-
-        Card(
-            onClick = onOpenSearch,
-            modifier = Modifier.size(44.dp),
-            shape = CardDefaults.shape(shape = CircleShape),
-            colors = CardDefaults.colors(
-                containerColor = DarkFlixPrimary,
-                focusedContainerColor = DarkFlixFocusBorder,
-            ),
-        ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "K",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                )
-            }
+                    .background(Brush.horizontalGradient(0f to DarkFlixBackground, 0.65f to DarkFlixBackground.copy(alpha = 0.2f))),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(0.45f to DarkFlixBackground.copy(alpha = 0f), 1f to DarkFlixBackground)),
+            )
         }
     }
 }
 
 @Composable
 private fun HeroBanner(
-    anime: Media,
-    onOpenDetails: () -> Unit,
+    hero: HeroItem,
+    focus: FocusMemory,
+    onPlay: () -> Unit,
+    onDetails: () -> Unit,
 ) {
-    Box(
+    val media = hero.media
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(300.dp),
-        contentAlignment = Alignment.TopStart,
+            .height(HERO_CONTENT_HEIGHT)
+            .padding(start = DarkFlixSpacing.ScreenHorizontal, top = 64.dp, end = 640.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(560.dp)
-                        .background(DarkFlixSurface)
-                        .padding(start = 28.dp, end = 16.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "À la une",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(DarkFlixPrimary)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                        Text(
-                            text = anime.title,
-                            style = MaterialTheme.typography.displaySmall,
-                            color = DarkFlixTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = anime.synopsis,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = DarkFlixTextSecondary,
-                            maxLines = 3,
-                            overflow = TextOverflow.Clip,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Card(
-                                onClick = onOpenDetails,
-                                modifier = Modifier
-                                    .width(150.dp)
-                                    .height(44.dp),
-                                shape = CardDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                colors = CardDefaults.colors(
-                                    containerColor = DarkFlixPrimary,
-                                    focusedContainerColor = DarkFlixFocusBorder,
-                                ),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = "Regarder",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                    )
-                                }
-                            }
-                            Card(
-                                onClick = {},
-                                modifier = Modifier
-                                    .width(150.dp)
-                                    .height(44.dp),
-                                shape = CardDefaults.shape(shape = RoundedCornerShape(8.dp)),
-                                colors = CardDefaults.colors(
-                                    containerColor = DarkFlixSurfaceVariant,
-                                    focusedContainerColor = DarkFlixPrimaryContainer,
-                                ),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Add,
-                                        contentDescription = null,
-                                        tint = DarkFlixTextPrimary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                    Text(
-                                        text = "Ma liste",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = DarkFlixTextPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        Text(
+            text = media.title,
+            style = MaterialTheme.typography.displayLarge,
+            color = DarkFlixTextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val meta = MediaFormat.metadataLine(media)
+        if (meta.isNotBlank()) {
+            Text(text = meta, style = MaterialTheme.typography.labelLarge, color = DarkFlixTextSecondary, maxLines = 1)
+        }
+        if (media.synopsis.isNotBlank()) {
+            Text(
+                text = media.synopsis,
+                style = MaterialTheme.typography.bodyLarge,
+                color = DarkFlixTextSecondary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            val action = hero.playAction
+            DarkFlixButton(
+                text = if (action.isResume) "Reprendre" else "Lecture",
+                onClick = onPlay,
+                icon = Icons.Filled.PlayArrow,
+                style = DarkFlixButtonStyle.Primary,
+                modifier = Modifier.focusMemory(focus, HERO_PLAY_KEY, isDefault = true),
+            )
+            DarkFlixButton(
+                text = "Détails",
+                onClick = onDetails,
+                icon = Icons.Filled.Info,
+                modifier = Modifier.focusMemory(focus, "hero-details"),
+            )
+        }
+    }
+}
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .weight(1f)
-                        .border(
-                            width = 1.dp,
-                            color = DarkFlixPrimary.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
-                        ),
-                ) {
-                    StylizedPosterArtwork(
-                        anime = anime,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)),
+private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
+    state: UiState<List<ContinueWatchingItem>>,
+    focus: FocusMemory,
+    viewModel: HomeViewModel,
+    onPlay: (PlayTarget) -> Unit,
+) {
+    val items = (state as? UiState.Content)?.data ?: return
+    item(key = "continue") {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeader("Continuer à regarder")
+            LazyRow(
+                modifier = Modifier.focusRestorer(),
+                contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+            ) {
+                items(items, key = { it.media.id }) { item ->
+                    ContinueWatchingCard(
+                        media = item.media,
+                        progress = item.progress,
+                        onClick = {
+                            val target = resolvePlayAction(item.media, listOf(item.progress)).target
+                            viewModel.open(item.media) { onPlay(target) }
+                        },
+                        onFocused = { viewModel.onItemFocused(item.media, item.progress) },
+                        modifier = Modifier.focusMemory(focus, "continue:${item.media.id}"),
                     )
                 }
             }
@@ -367,52 +273,77 @@ private fun HeroBanner(
     }
 }
 
-@Composable
-private fun CatalogShelf(
-    title: String,
-    items: List<Media>,
-    onAnimeSelected: (String) -> Unit,
-    onFocused: (Media) -> Unit,
+private fun androidx.compose.foundation.lazy.LazyListScope.catalogRow(
+    row: CatalogRowUi,
+    focus: FocusMemory,
+    viewModel: HomeViewModel,
+    onOpenDetails: (String) -> Unit,
+    onSeeAll: (CatalogSection, String) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(20.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(DarkFlixPrimary),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = DarkFlixTextPrimary,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "Voir tout",
-                style = MaterialTheme.typography.bodyMedium,
-                color = DarkFlixTextMuted,
-            )
-        }
+    mediaRow(
+        key = "row:${row.section.name}",
+        title = row.title,
+        state = row.state,
+        focus = focus,
+        viewModel = viewModel,
+        onOpenDetails = onOpenDetails,
+        onRetry = { viewModel.retry(row.section) },
+        onSeeAll = { onSeeAll(row.section, row.title) },
+    )
+}
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-        ) {
-            items(items, key = { it.id }) { anime ->
-                AnimePosterCard(
-                    anime = anime,
-                    onClick = { onAnimeSelected(anime.id) },
-                    onFocused = { onFocused(anime) },
-                )
+/** A poster row with its skeleton, its inline error, and nothing at all when empty. */
+private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
+    key: String,
+    title: String,
+    state: UiState<List<Media>>,
+    focus: FocusMemory,
+    viewModel: HomeViewModel,
+    onOpenDetails: (String) -> Unit,
+    onRetry: (() -> Unit)? = null,
+    onSeeAll: (() -> Unit)? = null,
+) {
+    if (state is UiState.Empty) return
+    item(key = key) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeader(title)
+            when (state) {
+                UiState.Loading -> RowSkeleton(modifier = Modifier.padding(vertical = 8.dp))
+                is UiState.Error -> if (onRetry != null) {
+                    InlineError(message = state.message, onRetry = onRetry)
+                } else {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DarkFlixTextSecondary,
+                        modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
+                    )
+                }
+                is UiState.Content -> LazyRow(
+                    modifier = Modifier.focusRestorer(),
+                    contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+                ) {
+                    items(state.data, key = { it.id }) { media ->
+                        MediaPosterCard(
+                            media = media,
+                            onClick = { viewModel.open(media) { onOpenDetails(media.id) } },
+                            onFocused = { viewModel.onItemFocused(media) },
+                            modifier = Modifier.focusMemory(focus, "$key:${media.id}"),
+                        )
+                    }
+                    if (onSeeAll != null) {
+                        item(key = "see-all") {
+                            SeeAllCard(onClick = onSeeAll, modifier = Modifier.focusMemory(focus, "$key:see-all"))
+                        }
+                    }
+                }
+                UiState.Empty -> Unit
             }
         }
     }
 }
+
+private const val HERO_PLAY_KEY = "hero-play"
+private val HERO_HEIGHT = 520.dp
+private val HERO_CONTENT_HEIGHT = 380.dp

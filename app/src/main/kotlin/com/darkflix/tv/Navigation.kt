@@ -2,621 +2,257 @@ package com.darkflix.tv
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import com.darkflix.tv.playback.PlaybackSessionManager
-import com.darkflix.tv.data.metadata.KitsuMetadataProvider
-import com.darkflix.tv.data.metadata.KitsuMetadata
-import com.darkflix.tv.data.metadata.TmdbMetadataProvider
-import com.darkflix.tv.data.metadata.matchKitsuMetadata
-import com.darkflix.tv.data.metadata.matchKitsuSeasonMetadata
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
+import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.core.appContainer
-import kotlinx.coroutines.flow.map
-import com.darkflix.tv.ui.library.LibraryScreen
-import com.darkflix.tv.ui.components.RailDestination
-import com.darkflix.tv.ui.player.Media3PlayerScreen
-import com.darkflix.tv.ui.player.AnimeSamaWebViewScreen
-import com.darkflix.tv.data.catalog.AnimeSamaPlaybackProvider
-import com.darkflix.tv.data.catalog.filterAnimeSamaSeasonsForLanguage
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import com.darkflix.tv.data.catalog.AnimeSamaHtmlConnector
-import com.darkflix.tv.data.catalog.AnimeSamaSeason
-import com.darkflix.tv.data.catalog.AnimeSamaEpisode
-import com.darkflix.tv.data.search.AnimeCatalogAvailability
-import com.darkflix.tv.data.search.AnimeSearchRepository
-import com.darkflix.tv.data.search.RoomAnimeSearchCache
-import com.darkflix.tv.domain.model.Media
-import com.darkflix.tv.domain.model.Season
-import com.darkflix.tv.domain.model.Episode
-import com.darkflix.tv.domain.model.catalogVersionOption
-import java.util.concurrent.CancellationException
+import com.darkflix.tv.provider.CatalogSection
+import com.darkflix.tv.ui.browse.BrowseScreen
+import com.darkflix.tv.ui.browse.BrowseViewModel
+import com.darkflix.tv.ui.components.PlayTarget
+import com.darkflix.tv.ui.components.TopLevelDestination
+import com.darkflix.tv.ui.components.TopLevelScaffold
 import com.darkflix.tv.ui.details.DetailsScreen
+import com.darkflix.tv.ui.details.DetailsViewModel
 import com.darkflix.tv.ui.episodes.EpisodesScreen
+import com.darkflix.tv.ui.episodes.EpisodesViewModel
 import com.darkflix.tv.ui.home.HomeScreen
-import com.darkflix.tv.ui.player.PlayerSelectionScreen
+import com.darkflix.tv.ui.home.HomeViewModel
+import com.darkflix.tv.ui.library.LibraryScreen
+import com.darkflix.tv.ui.library.LibraryViewModel
+import com.darkflix.tv.ui.player.PlayerScreen
+import com.darkflix.tv.ui.player.SourcesScreen
 import com.darkflix.tv.ui.search.SearchScreen
+import com.darkflix.tv.ui.search.SearchViewModel
 import com.darkflix.tv.ui.settings.SettingsScreen
+import com.darkflix.tv.ui.settings.SettingsViewModel
 
+/**
+ * The whole app navigation: one back stack of [NavKey] routes (ids only), one ViewModel per entry
+ * (scoped to the entry by the view-model decorator) and saveable state that survives back navigation.
+ * Dependencies come from the [AppContainer]; nothing is constructed here.
+ */
 @Composable
 fun DarkFlixNavigation() {
-    val context = LocalContext.current
-    val sessionManager = remember { PlaybackSessionManager() }
-    val metadataProvider = remember { KitsuMetadataProvider() }
-    val tmdbMetadataProvider = remember {
-        TmdbMetadataProvider(BuildConfig.TMDB_READ_ACCESS_TOKEN)
-    }
-    val animeSamaConnector = remember { AnimeSamaHtmlConnector() }
-    val animeSamaPlaybackProvider = remember { AnimeSamaPlaybackProvider() }
     val container = appContainer()
-    val library = container.library
-    val searchRepository = remember(metadataProvider, animeSamaConnector) {
-        AnimeSearchRepository(
-            metadataProvider = metadataProvider,
-            catalogProvider = animeSamaConnector,
-            cache = RoomAnimeSearchCache(container.database.cacheDao()),
-        )
-    }
-    val favoriteIds by library.favoriteIds.collectAsState(initial = emptySet())
-    val historyIds by remember(library) { library.recentlyViewed().map { list -> list.map { it.id } } }
-        .collectAsState(initial = emptyList())
     val backStack = rememberNavBackStack(HomeRoute)
-    var realCatalog by remember { mutableStateOf(emptyMap<String, Media>()) }
-    var realEntries by remember {
-        mutableStateOf(emptyMap<String, com.darkflix.tv.data.catalog.AnimeSamaSearchEntry>())
-    }
-
-    fun switchTopLevel(target: NavKey) {
-        if (backStack.lastOrNull() == target) return
-        while (backStack.size > 1) {
-            backStack.removeLastOrNull()
-        }
-        if (target != HomeRoute) {
-            backStack.add(target)
-        }
-    }
+    val navigator = remember(backStack) { Navigator(backStack) }
 
     NavDisplay(
         backStack = backStack,
-        onBack = {
-            if (backStack.size > 1) {
-                backStack.removeLastOrNull()
-            }
-        },
+        onBack = navigator::pop,
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator(),
+        ),
         entryProvider = entryProvider {
-            entry<HomeRoute> {
-                HomeScreen(
-                    rows = emptyList(),
-                    onOpenSearch = { switchTopLevel(SearchRoute) },
-                    onOpenSettings = { switchTopLevel(SettingsRoute) },
-                    onOpenMyList = { switchTopLevel(MyListRoute) },
-                    onOpenHistory = { switchTopLevel(HistoryRoute) },
-                    onAnimeSelected = { animeId -> backStack.add(DetailsRoute(animeId)) },
-                )
-            }
-
-            entry<SearchRoute> {
-                SearchScreen(
-                    onOpenHome = { switchTopLevel(HomeRoute) },
-                    onOpenSettings = { switchTopLevel(SettingsRoute) },
-                    onBack = { backStack.removeLastOrNull() },
-                    onAnimeSelected = { animeId -> backStack.add(DetailsRoute(animeId)) },
-                    onSearch = { query ->
-                        searchRepository.search(query).onEach { state ->
-                            val confirmed = state.candidates.filter {
-                                it.availability == AnimeCatalogAvailability.AVAILABLE &&
-                                    it.catalogEntry != null
-                            }
-                            if (confirmed.isNotEmpty()) {
-                                realCatalog = realCatalog + confirmed.associate { it.anime.id to it.anime }
-                                realEntries = realEntries + confirmed.associate {
-                                    it.anime.id to requireNotNull(it.catalogEntry)
-                                }
-                            }
-                        }
+            entry<HomeRoute> { HomeEntry(container, navigator) }
+            entry<SearchRoute> { SearchEntry(container, navigator) }
+            entry<BrowseRoute> { route -> BrowseEntry(route, container, navigator) }
+            entry<LibraryRoute> { route -> LibraryEntry(route, container, navigator) }
+            entry<SettingsRoute> { SettingsEntry(container, navigator) }
+            entry<DetailsRoute> { route -> DetailsEntry(route, container, navigator) }
+            entry<EpisodesRoute> { route -> EpisodesEntry(route, container, navigator) }
+            entry<SourcesRoute> { route ->
+                SourcesScreen(
+                    mediaId = route.mediaId,
+                    seasonId = route.seasonId,
+                    episodeId = route.episodeId,
+                    onBack = navigator::pop,
+                    onPlay = { sessionKey ->
+                        navigator.push(PlayerRoute(sessionKey, route.mediaId, route.seasonId, route.episodeId))
                     },
                 )
             }
-            entry<DetailsRoute> { route ->
-                val anime = remember(route.mediaId, realCatalog) {
-                    realCatalog[route.mediaId]
-                }
-                var detailsStatus by remember(route.mediaId) { mutableStateOf<String?>(null) }
-                val detailsScope = rememberCoroutineScope()
-                var languageLoadJob by remember(route.mediaId) { mutableStateOf<Job?>(null) }
-                LaunchedEffect(route.mediaId) {
-                    val entry = realEntries[route.mediaId]
-                    val current = realCatalog[route.mediaId]
-                    if (entry != null && current != null && current.seasons.isEmpty()) {
-                        detailsStatus = "Chargement des saisons et des épisodes…"
-                        try {
-                            val details = withContext(Dispatchers.IO) {
-                                animeSamaConnector.getDetails(entry)
-                            }
-                            if (details == null) {
-                                detailsStatus = "La fiche n’a pas pu être chargée. Réessaie plus tard."
-                                return@LaunchedEffect
-                            }
-                            val sourceSeasons = details.seasons.filter { it.contentType != "Scan" }
-                            val kitsuMatches = withContext(Dispatchers.IO) {
-                                metadataProvider.searchAll(current.title)
-                            }
-                            val mainKitsu = matchKitsuMetadata(current.title, kitsuMatches)
-                            val episodesBySeason = sourceSeasons.mapIndexed { seasonIndex, season ->
-                                val kitsu = resolveKitsuSeason(
-                                    animeTitle = current.title,
-                                    season = season,
-                                    candidates = kitsuMatches,
-                                    metadataProvider = metadataProvider,
-                                )
-                                val episodeData = if (seasonIndex == 0) {
-                                    withContext(Dispatchers.IO) {
-                                        animeSamaConnector.getEpisodes(season.url)
-                                    }
-                                } else {
-                                    emptyList()
-                                }
-                                val catalogEpisodes = if (seasonIndex == 0) {
-                                    withContext(Dispatchers.IO) {
-                                        buildEpisodeArtwork(
-                                            title = current.title,
-                                            alternativeTitles = current.alternativeTitles +
-                                                mainKitsu?.alternativeTitles.orEmpty(),
-                                            season = season,
-                                            episodes = episodeData,
-                                            kitsuId = kitsu?.kitsuId,
-                                            catalogPosterUrl = current.catalogPosterUrl,
-                                            seasonNumber = season.seasonNumber,
-                                            metadataProvider = metadataProvider,
-                                            tmdbMetadataProvider = tmdbMetadataProvider,
-                                        )
-                                    }
-                                } else {
-                                    emptyList()
-                                }
-                                val seasonId = catalogSeasonId(route.mediaId, season.url)
-                                Season(
-                                    id = seasonId,
-                                    number = season.seasonNumber ?: seasonIndex + 1,
-                                    title = season.name,
-                                    episodes = catalogEpisodes.map { episode ->
-                                        episode.copy(id = "$seasonId:e${episode.number}")
-                                    },
-                                    sourceUrl = season.url,
-                                    language = season.language,
-                                    contentType = season.contentType,
-                                    kitsuId = kitsu?.kitsuId,
-                                    sourceSeasonNumber = season.seasonNumber,
-                                )
-                            }
-                            realCatalog = realCatalog + (route.mediaId to current.copy(
-                                title = details.title,
-                                synopsis = details.synopsis ?: current.synopsis,
-                                alternativeTitles = current.alternativeTitles.ifEmpty {
-                                    mainKitsu?.alternativeTitles.orEmpty()
-                                },
-                                genres = current.genres.ifEmpty { mainKitsu?.genres.orEmpty() },
-                                seasons = episodesBySeason,
-                                posterUrl = mainKitsu?.posterUrl ?: details.posterUrl ?: current.posterUrl,
-                                catalogPosterUrl = details.posterUrl ?: current.catalogPosterUrl,
-                                availableLanguages = details.availableLanguages,
-                                languageSeasonUrls = details.languageSeasonUrls,
-                                isFilm = details.isFilm,
-                                externalIds = current.externalIds.copy(
-                                    kitsuId = mainKitsu?.kitsuId ?: current.kitsuId,
-                                ),
-                            ))
-                            detailsStatus = null
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            detailsStatus = "Une erreur est survenue pendant le chargement de la fiche."
-                        }
-                    }
-                }
-                val isFavorite = route.mediaId in favoriteIds
-                DetailsScreen(
-                    anime = anime,
-                    onBack = { backStack.removeLastOrNull() },
-                    metadataProvider = metadataProvider,
-                    isFavorite = isFavorite,
-                    detailsStatus = detailsStatus,
-                    onToggleFavorite = {
-                        val current = anime ?: return@DetailsScreen
-                        detailsScope.launch { library.toggleFavorite(current) }
-                    },
-                    onViewed = {
-                        val current = anime ?: return@DetailsScreen
-                        detailsScope.launch { library.markViewed(current) }
-                    },
-                    onLanguageChanged = { language ->
-                        val current = realCatalog[route.mediaId] ?: return@DetailsScreen
-                        val requestedVersion = language.uppercase()
-                        val languageUrl = current.languageSeasonUrls[requestedVersion]
-                        if (languageUrl == null) {
-                            detailsStatus = "Aucune URL de catalogue confirmée pour $requestedVersion."
-                            return@DetailsScreen
-                        }
-                        languageLoadJob?.cancel()
-                        languageLoadJob = null
-                        val currentVersion = current.seasons.firstOrNull()
-                            ?.language
-                            ?.let(::catalogVersionOption)
-                        if (currentVersion == requestedVersion) {
-                            detailsStatus = null
-                            return@DetailsScreen
-                        }
-
-                        detailsStatus = "Chargement de la version $requestedVersion…"
-                        languageLoadJob = detailsScope.launch {
-                            try {
-                                val seasons = withContext(Dispatchers.IO) {
-                                    animeSamaConnector.getSeasonsForLanguage(languageUrl)
-                                }
-                                val matchingSeasons = filterAnimeSamaSeasonsForLanguage(
-                                    seasons,
-                                    requestedVersion,
-                                )
-                                if (matchingSeasons.isEmpty()) {
-                                    detailsStatus = "Aucune saison confirmée pour la version $requestedVersion."
-                                    return@launch
-                                }
-                                val updatedSeasons = matchingSeasons.mapIndexed { seasonIndex, season ->
-                                    val seasonNumber = season.seasonNumber ?: seasonIndex + 1
-                                    val kitsuId = current.seasons.firstOrNull {
-                                        it.number == seasonNumber && it.contentType == season.contentType
-                                    }?.kitsuId
-                                    val episodeData = if (seasonIndex == 0) {
-                                        withContext(Dispatchers.IO) {
-                                            animeSamaConnector.getEpisodes(season.url)
-                                        }
-                                    } else {
-                                        emptyList()
-                                    }
-                                    val catalogEpisodes = if (seasonIndex == 0) {
-                                        withContext(Dispatchers.IO) {
-                                            buildEpisodeArtwork(
-                                                title = current.title,
-                                                alternativeTitles = current.alternativeTitles,
-                                                season = season,
-                                                episodes = episodeData,
-                                                kitsuId = kitsuId,
-                                                catalogPosterUrl = current.catalogPosterUrl,
-                                                seasonNumber = season.seasonNumber,
-                                                metadataProvider = metadataProvider,
-                                                tmdbMetadataProvider = tmdbMetadataProvider,
-                                            )
-                                        }
-                                    } else {
-                                        emptyList()
-                                    }
-                                    val seasonId = catalogSeasonId(route.mediaId, season.url)
-                                    Season(
-                                        id = seasonId,
-                                        number = seasonNumber,
-                                        title = season.name,
-                                        episodes = catalogEpisodes.map { episode ->
-                                            episode.copy(id = "$seasonId:e${episode.number}")
-                                        },
-                                        sourceUrl = season.url,
-                                        language = season.language,
-                                        contentType = season.contentType,
-                                        kitsuId = kitsuId,
-                                        sourceSeasonNumber = season.seasonNumber,
-                                    )
-                                }
-                                realCatalog = realCatalog + (
-                                    route.mediaId to current.copy(
-                                        seasons = updatedSeasons,
-                                        isFilm = updatedSeasons.any { it.contentType == "Film" } &&
-                                            updatedSeasons.none { it.contentType == "Série" },
-                                    )
-                                )
-                                detailsStatus = null
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                detailsStatus = "Impossible de charger la version $requestedVersion."
-                            }
-                        }
-                    },
-                    onSelectSeason = { seasonId ->
-                        backStack.add(
-                            EpisodesRoute(
-                                mediaId = route.mediaId,
-                                initialSeasonId = seasonId,
-                            ),
-                        )
-                    },
-                )
-            }
-            entry<EpisodesRoute> { route ->
-                val anime = remember(route.mediaId, realCatalog) {
-                    realCatalog[route.mediaId]
-                }
-                EpisodesScreen(
-                    anime = anime,
-                    initialSeasonId = route.initialSeasonId,
-                    onBack = { backStack.removeLastOrNull() },
-                    onEpisodeSelected = { seasonId, episodeId ->
-                        backStack.add(
-                            PlayerSelectionRoute(
-                                animeId = route.mediaId,
-                                seasonId = seasonId,
-                                episodeId = episodeId,
-                            ),
-                        )
-                    },
-                    onLoadSeason = { season ->
-                        val current = realCatalog[route.mediaId]
-                        val sourceUrl = season.sourceUrl
-                        if (current != null && sourceUrl != null) {
-                            val episodeData = withContext(Dispatchers.IO) {
-                                animeSamaConnector.getEpisodes(sourceUrl)
-                            }
-                            val episodes = withContext(Dispatchers.IO) {
-                                buildEpisodeArtwork(
-                                    title = current.title,
-                                    alternativeTitles = current.alternativeTitles,
-                                    season = AnimeSamaSeason(
-                                        name = season.title,
-                                        url = sourceUrl,
-                                        language = season.language,
-                                        contentType = season.contentType,
-                                        seasonNumber = season.sourceSeasonNumber,
-                                    ),
-                                    episodes = episodeData,
-                                    kitsuId = season.kitsuId,
-                                    catalogPosterUrl = current.catalogPosterUrl,
-                                    seasonNumber = season.sourceSeasonNumber,
-                                    metadataProvider = metadataProvider,
-                                    tmdbMetadataProvider = tmdbMetadataProvider,
-                                ).map { it.copy(id = "${season.id}:e${it.number}") }
-                            }
-                            val updatedSeasons = current.seasons.map {
-                                if (it.id == season.id) it.copy(episodes = episodes) else it
-                            }
-                            realCatalog = realCatalog + (
-                                route.mediaId to current.copy(seasons = updatedSeasons)
-                                )
-                        }
-                    },
-                )
-            }
-            entry<PlayerSelectionRoute> { route ->
-                val anime = remember(route.animeId, realCatalog) {
-                    realCatalog[route.animeId]
-                }
-                val season = remember(anime, route.seasonId) {
-                    anime?.seasons?.firstOrNull { it.id == route.seasonId }
-                }
-                val episode = remember(season, route.episodeId) {
-                    season?.episodes?.firstOrNull { it.id == route.episodeId }
-                }
-                val options = emptyList<com.darkflix.tv.domain.model.PlayerOption>()
-                PlayerSelectionScreen(
-                    animeTitle = anime?.title ?: "Anime inconnu",
-                    seasonTitle = season?.title ?: "Saison",
-                    episodeTitle = episode?.title ?: "Épisode",
-                    options = options,
-                    sessionManager = sessionManager,
-                    onBack = { backStack.removeLastOrNull() },
-                    onOpenTestPlayback = {
-                        backStack.add(
-                            TestPlaybackRoute(
-                                url = "https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-                                directMp4 = true,
-                            ),
-                        )
-                    },
-                    seasonUrl = season?.sourceUrl,
-                    episodeNumber = episode?.number ?: 1,
-                    playbackProvider = animeSamaPlaybackProvider,
-                    onPlaybackResolved = { url, directMp4 ->
-                        backStack.add(
-                            TestPlaybackRoute(
-                                url = url,
-                                directMp4 = directMp4,
-                                animeTitle = anime?.title,
-                                seasonTitle = season?.title,
-                                episodeNumber = episode?.number,
-                                animeId = route.animeId,
-                                seasonId = route.seasonId,
-                                episodeId = episode?.id,
-                            ),
-                        )
-                    },
-                )
-            }
-            entry<TestPlaybackRoute> { route ->
-                if (route.directMp4) {
-                    val playerAnime = route.animeId?.let(realCatalog::get)
-                    val playerSeason = playerAnime?.seasons?.firstOrNull {
-                        it.id == route.seasonId
-                    }
-                    val playerEpisode = playerSeason?.episodes?.firstOrNull {
-                        it.id == route.episodeId
-                    }
-                    val episodeIndex = playerSeason?.episodes?.indexOfFirst {
-                        it.id == playerEpisode?.id
-                    } ?: -1
-                    fun openAdjacentEpisode(target: Episode?) {
-                        val animeId = route.animeId ?: return
-                        val seasonId = route.seasonId ?: return
-                        if (target == null) return
-                        backStack.removeLastOrNull()
-                        backStack.removeLastOrNull()
-                        backStack.add(
-                            PlayerSelectionRoute(
-                                animeId = animeId,
-                                seasonId = seasonId,
-                                episodeId = target.id,
-                            ),
-                        )
-                    }
-                    Media3PlayerScreen(
-                        onBack = { backStack.removeLastOrNull() },
-                        streamUrl = route.url,
-                        animeTitle = route.animeTitle,
-                        seasonTitle = route.seasonTitle,
-                        episodeNumber = route.episodeNumber,
-                        onPreviousEpisode = if (episodeIndex > 0) {
-                            { openAdjacentEpisode(playerSeason?.episodes?.getOrNull(episodeIndex - 1)) }
-                        } else {
-                            null
-                        },
-                        onNextEpisode = if (episodeIndex >= 0 &&
-                            episodeIndex < (playerSeason?.episodes?.lastIndex ?: -1)
-                        ) {
-                            { openAdjacentEpisode(playerSeason?.episodes?.getOrNull(episodeIndex + 1)) }
-                        } else {
-                            null
-                        },
-                    )
-                } else {
-                    AnimeSamaWebViewScreen(
-                        url = route.url,
-                        onBack = { backStack.removeLastOrNull() },
-                    )
-                }
-            }
-            entry<SettingsRoute> {
-                SettingsScreen(
-                    onOpenHome = { switchTopLevel(HomeRoute) },
-                    onOpenSearch = { switchTopLevel(SearchRoute) },
-                    onBack = { backStack.removeLastOrNull() },
-                )
-            }
-            entry<MyListRoute> {
-                LibraryScreen(
-                    title = "Ma liste",
-                    destination = RailDestination.LIST,
-                    items = favoriteIds.mapNotNull { realCatalog[it] },
-                    onOpenHome = { switchTopLevel(HomeRoute) },
-                    onOpenSearch = { switchTopLevel(SearchRoute) },
-                    onOpenSettings = { switchTopLevel(SettingsRoute) },
-                    onOpenMyList = {},
-                    onOpenHistory = { switchTopLevel(HistoryRoute) },
-                    onAnimeSelected = { animeId -> backStack.add(DetailsRoute(animeId)) },
-                )
-            }
-            entry<HistoryRoute> {
-                LibraryScreen(
-                    title = "Historique",
-                    destination = RailDestination.HISTORY,
-                    items = historyIds.mapNotNull { realCatalog[it] },
-                    onOpenHome = { switchTopLevel(HomeRoute) },
-                    onOpenSearch = { switchTopLevel(SearchRoute) },
-                    onOpenSettings = { switchTopLevel(SettingsRoute) },
-                    onOpenMyList = { switchTopLevel(MyListRoute) },
-                    onOpenHistory = {},
-                    onAnimeSelected = { animeId -> backStack.add(DetailsRoute(animeId)) },
+            entry<PlayerRoute> { route ->
+                PlayerScreen(
+                    sessionKey = route.sessionKey,
+                    onBack = navigator::pop,
+                    onChooseSource = { navigator.replaceTop(SourcesRoute(route.mediaId, route.seasonId, route.episodeId)) },
                 )
             }
         },
     )
 }
 
-private suspend fun resolveKitsuSeason(
-    animeTitle: String,
-    season: AnimeSamaSeason,
-    candidates: List<KitsuMetadata>,
-    metadataProvider: KitsuMetadataProvider,
-): KitsuMetadata? {
-    matchKitsuSeasonMetadata(
-        animeTitle = animeTitle,
-        seasonNumber = season.seasonNumber,
-        seasonTitle = season.name,
-        contentType = season.contentType,
-        candidates = candidates,
-    )?.let { return it }
+/** Back-stack operations shared by every entry. */
+private class Navigator(private val backStack: NavBackStack<NavKey>) {
 
-    val seasonQuery = when {
-        season.contentType == "Film" -> {
-            val filmNumber = Regex("\\d+").find(season.name)?.value
-            if (filmNumber != null) "$animeTitle $filmNumber" else "$animeTitle ${season.name}"
-        }
-        season.seasonNumber != null -> "$animeTitle Season ${season.seasonNumber}"
-        else -> "$animeTitle ${season.name}"
+    fun push(key: NavKey) {
+        backStack.add(key)
     }
-    val directMatches = withContext(Dispatchers.IO) {
-        metadataProvider.searchAll(seasonQuery)
+
+    /** Back: pops the top entry; on the root the system handles it (the app closes). */
+    fun pop() {
+        if (backStack.size > 1) backStack.removeLastOrNull()
     }
-    return matchKitsuSeasonMetadata(
-        animeTitle = animeTitle,
-        seasonNumber = season.seasonNumber,
-        seasonTitle = season.name,
-        contentType = season.contentType,
-        candidates = directMatches,
-        directSeasonSearch = true,
+
+    /**
+     * Top-level switch from the rail: the stack becomes Home (+ [target]), so Back from any top-level
+     * screen returns to Home and Back from Home leaves the app.
+     */
+    fun switchTopLevel(target: NavKey) {
+        if (backStack.lastOrNull() == target) return
+        while (backStack.size > 1) backStack.removeLastOrNull()
+        if (target != HomeRoute) backStack.add(target)
+    }
+
+    fun switchTopLevel(destination: TopLevelDestination) = switchTopLevel(destination.route())
+
+    /** Replaces the top entry by [key], without stacking a duplicate of the entry below. */
+    fun replaceTop(key: NavKey) {
+        if (backStack.size > 1) backStack.removeLastOrNull()
+        if (backStack.lastOrNull() != key) backStack.add(key)
+    }
+
+    fun play(target: PlayTarget) = when (target) {
+        is PlayTarget.Sources -> push(SourcesRoute(target.mediaId, target.seasonId, target.episodeId))
+        is PlayTarget.Episodes -> push(EpisodesRoute(target.mediaId, target.seasonId))
+    }
+
+    fun openDetails(mediaId: String) = push(DetailsRoute(mediaId))
+}
+
+/** Route of a rail destination. */
+private fun TopLevelDestination.route(): NavKey = when (this) {
+    TopLevelDestination.HOME -> HomeRoute
+    TopLevelDestination.SEARCH -> SearchRoute
+    TopLevelDestination.MOVIES -> BrowseRoute(CatalogSection.MOVIES.name, label)
+    TopLevelDestination.SERIES -> BrowseRoute(CatalogSection.SERIES.name, label)
+    TopLevelDestination.ANIME -> BrowseRoute(CatalogSection.ANIME.name, label)
+    TopLevelDestination.LIBRARY -> LibraryRoute()
+    TopLevelDestination.SETTINGS -> SettingsRoute
+}
+
+/** Rail item highlighted for a browse section (none for sections without a rail entry). */
+private fun browseDestination(section: String): TopLevelDestination? = when (section) {
+    CatalogSection.MOVIES.name -> TopLevelDestination.MOVIES
+    CatalogSection.SERIES.name -> TopLevelDestination.SERIES
+    CatalogSection.ANIME.name -> TopLevelDestination.ANIME
+    else -> null
+}
+
+@Composable
+private fun HomeEntry(container: AppContainer, navigator: Navigator) {
+    val viewModel: HomeViewModel = viewModel(
+        key = "home",
+        factory = viewModelFactory {
+            initializer {
+                HomeViewModel(container.providerManager, container.library, container.providerSettings.changes)
+            }
+        },
+    )
+    TopLevelScaffold(TopLevelDestination.HOME, navigator::switchTopLevel) {
+        HomeScreen(
+            viewModel = viewModel,
+            onOpenDetails = navigator::openDetails,
+            onPlay = navigator::play,
+            onSeeAll = { section, title -> navigator.push(BrowseRoute(section.name, title)) },
+            onOpenSettings = { navigator.switchTopLevel(SettingsRoute) },
+        )
+    }
+}
+
+@Composable
+private fun SearchEntry(container: AppContainer, navigator: Navigator) {
+    val viewModel: SearchViewModel = viewModel(
+        key = "search",
+        factory = viewModelFactory { initializer { SearchViewModel(container.providerManager, container.library) } },
+    )
+    TopLevelScaffold(TopLevelDestination.SEARCH, navigator::switchTopLevel) {
+        SearchScreen(viewModel = viewModel, onOpenDetails = navigator::openDetails)
+    }
+}
+
+@Composable
+private fun BrowseEntry(route: BrowseRoute, container: AppContainer, navigator: Navigator) {
+    val viewModel: BrowseViewModel = viewModel(
+        key = "browse:${route.section}",
+        factory = viewModelFactory {
+            initializer { BrowseViewModel(route.section, container.providerManager, container.library) }
+        },
+    )
+    TopLevelScaffold(browseDestination(route.section), navigator::switchTopLevel) {
+        BrowseScreen(
+            title = route.title,
+            viewModel = viewModel,
+            onOpenDetails = navigator::openDetails,
+            onOpenSettings = { navigator.switchTopLevel(SettingsRoute) },
+        )
+    }
+}
+
+@Composable
+private fun LibraryEntry(route: LibraryRoute, container: AppContainer, navigator: Navigator) {
+    val initialTab = LibraryTab.entries.firstOrNull { it.name == route.tab } ?: LibraryTab.FAVORITES
+    val viewModel: LibraryViewModel = viewModel(
+        key = "library",
+        factory = viewModelFactory { initializer { LibraryViewModel(initialTab, container.library) } },
+    )
+    TopLevelScaffold(TopLevelDestination.LIBRARY, navigator::switchTopLevel) {
+        LibraryScreen(viewModel = viewModel, onOpenDetails = navigator::openDetails, onPlay = navigator::play)
+    }
+}
+
+@Composable
+private fun SettingsEntry(container: AppContainer, navigator: Navigator) {
+    val viewModel: SettingsViewModel = viewModel(
+        key = "settings",
+        factory = viewModelFactory {
+            initializer {
+                SettingsViewModel(
+                    providerManager = container.providerManager,
+                    library = container.library,
+                    providerChanges = container.providerSettings.changes,
+                    playerSettings = container.playerPreferences.settings,
+                    updatePlayer = container.playerPreferences::update,
+                    versionName = BuildConfig.VERSION_NAME,
+                )
+            }
+        },
+    )
+    TopLevelScaffold(TopLevelDestination.SETTINGS, navigator::switchTopLevel) {
+        SettingsScreen(viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun DetailsEntry(route: DetailsRoute, container: AppContainer, navigator: Navigator) {
+    val viewModel: DetailsViewModel = viewModel(
+        key = "details:${route.mediaId}",
+        factory = viewModelFactory {
+            initializer { DetailsViewModel(route.mediaId, container.providerManager, container.library) }
+        },
+    )
+    DetailsScreen(
+        viewModel = viewModel,
+        onBack = navigator::pop,
+        onPlay = navigator::play,
+        onOpenEpisodes = { seasonId -> navigator.push(EpisodesRoute(route.mediaId, seasonId)) },
     )
 }
 
-private suspend fun buildEpisodeArtwork(
-    title: String,
-    alternativeTitles: List<String>,
-    season: AnimeSamaSeason,
-    episodes: List<AnimeSamaEpisode>,
-    kitsuId: String?,
-    catalogPosterUrl: String?,
-    seasonNumber: Int?,
-    metadataProvider: KitsuMetadataProvider,
-    tmdbMetadataProvider: TmdbMetadataProvider,
-): List<Episode> {
-    if (episodes.isEmpty()) return emptyList()
-
-    val kitsuThumbnails = kitsuId?.let { id ->
-        withContext(Dispatchers.IO) {
-            metadataProvider.episodes(id)
-        }.mapNotNull { item ->
-            item.thumbnailUrl?.let { item.number to it }
-        }.toMap()
-    }.orEmpty()
-    val tmdbThumbnails = if (season.contentType == "Série" &&
-        seasonNumber != null &&
-        episodes.any { it.number !in kitsuThumbnails }
-    ) {
-        tmdbMetadataProvider.episodeThumbnails(
-            title = title,
-            alternativeTitles = alternativeTitles,
-            seasonNumber = seasonNumber,
-        )
-    } else {
-        emptyMap()
-    }
-
-    return episodes.map { episode ->
-        val kitsuThumbnail = kitsuThumbnails[episode.number]
-        val tmdbThumbnail = tmdbThumbnails[episode.number]
-        val primaryThumbnail = kitsuThumbnail ?: tmdbThumbnail
-        val fallbackThumbnails = buildList {
-            if (kitsuThumbnail != null) tmdbThumbnail?.let(::add)
-            catalogPosterUrl?.let(::add)
-        }.filterNot { it == primaryThumbnail }.distinct()
-
-        Episode(
-            id = "episode:${episode.number}",
-            number = episode.number,
-            title = "Épisode ${episode.number}",
-            sourceReference = episode.reference,
-            posterUrl = primaryThumbnail,
-            fallbackPosterUrls = fallbackThumbnails,
-        )
-    }
+@Composable
+private fun EpisodesEntry(route: EpisodesRoute, container: AppContainer, navigator: Navigator) {
+    val viewModel: EpisodesViewModel = viewModel(
+        key = "episodes:${route.mediaId}:${route.initialSeasonId}",
+        factory = viewModelFactory {
+            initializer {
+                EpisodesViewModel(route.mediaId, route.initialSeasonId, container.providerManager, container.library)
+            }
+        },
+    )
+    EpisodesScreen(
+        viewModel = viewModel,
+        onBack = navigator::pop,
+        onPlayEpisode = { seasonId, episodeId -> navigator.push(SourcesRoute(route.mediaId, seasonId, episodeId)) },
+    )
 }
-
-private fun catalogSeasonId(animeId: String, seasonUrl: String): String =
-    "$animeId:${seasonUrl.substringAfter("/catalogue/").trim('/').replace('/', '-')}"

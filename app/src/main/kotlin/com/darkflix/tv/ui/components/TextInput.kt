@@ -1,0 +1,125 @@
+package com.darkflix.tv.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.darkflix.tv.ui.theme.DarkFlixFocus
+import com.darkflix.tv.ui.theme.DarkFlixPrimary
+import com.darkflix.tv.ui.theme.DarkFlixShapes
+import com.darkflix.tv.ui.theme.DarkFlixSurfaceElevated
+import com.darkflix.tv.ui.theme.DarkFlixTextMuted
+import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
+
+/**
+ * Text field that behaves well with a remote and the on-screen keyboard.
+ *
+ * The visible box is a normal focusable card: moving through it with the D-pad does not pop up the
+ * keyboard. Pressing OK starts editing (focus goes to the inner field and the keyboard opens); the
+ * keyboard action (Rechercher / OK) ends editing and gives the focus back to the box, so the user can
+ * continue with the D-pad. [startEditing] opens the keyboard immediately (used by dialogs).
+ */
+@Composable
+fun DarkFlixTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    secret: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeAction: () -> Unit = {},
+    boxFocusRequester: FocusRequester = remember { FocusRequester() },
+    startEditing: Boolean = false,
+) {
+    var editing by remember { mutableStateOf(startEditing) }
+    val fieldFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    fun finishEditing() {
+        onImeAction()
+        keyboard?.hide()
+        boxFocusRequester.requestFocusSafely()
+        editing = false
+    }
+
+    LaunchedEffect(editing) {
+        if (editing) {
+            fieldFocus.requestFocusSafely()
+            keyboard?.show()
+        }
+    }
+
+    DarkFlixCard(
+        onClick = { editing = true },
+        modifier = modifier.focusRequester(boxFocusRequester),
+        shape = DarkFlixShapes.Button,
+        focusedScale = DarkFlixFocus.ListItemScale,
+        containerColor = DarkFlixSurfaceElevated,
+        focusedContainerColor = DarkFlixSurfaceElevated,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(leadingIcon, contentDescription = null, tint = DarkFlixTextMuted, modifier = Modifier.size(24.dp))
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                if (value.isEmpty()) {
+                    Text(text = placeholder, style = MaterialTheme.typography.bodyLarge, color = DarkFlixTextMuted)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = DarkFlixTextPrimary),
+                    cursorBrush = SolidColor(DarkFlixPrimary),
+                    visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = imeAction,
+                        keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+                        autoCorrectEnabled = false,
+                    ),
+                    keyboardActions = KeyboardActions(onAny = { finishEditing() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(fieldFocus)
+                        .focusProperties { canFocus = editing }
+                        .onFocusChanged { state -> if (!state.isFocused && editing) editing = false },
+                )
+            }
+        }
+    }
+}
