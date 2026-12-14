@@ -1,0 +1,266 @@
+# Architecture de DarkFlix TV
+
+DarkFlix TV est une application Android TV de découverte et de lecture. L'utilisateur cherche un film, une série, un anime, un documentaire ou un dessin animé depuis une seule interface, et DarkFlix interroge en parallèle toutes les sources actives.
+
+Ce document décrit l'architecture cible et le rôle de chaque composant. L'analyse de la base d'origine est dans [ANALYSE_LILIWATCH.md](ANALYSE_LILIWATCH.md). Le plan d'étapes est dans [ROADMAP.md](ROADMAP.md).
+
+## 1. Principes
+
+1. **Une seule porte d'entrée vers les contenus.** L'UI ne connaît que le `ProviderManager` et la bibliothèque, jamais un provider concret.
+2. **Un provider = une classe + une ligne.** Ajouter une source ne modifie ni l'UI, ni la recherche, ni le lecteur (voir §5).
+3. **Aucune donnée inventée.** Une information inconnue reste `null` ou vide, et l'écran l'omet.
+4. **Résilience.** Chaque source a son propre délai maximal. Une source lente ou en panne n'empêche jamais les autres de répondre, et les erreurs sont typées (`ProviderError`).
+5. **Hors-ligne d'abord pour la bibliothèque.** Favoris, progression et historique vivent dans Room, avec un instantané de chaque titre.
+6. **Sources légales.** API officielles, domaine public, serveur personnel. Les sources à risque sont désactivées par défaut.
+
+## 2. Vue d'ensemble
+
+```mermaid
+flowchart TB
+    subgraph UI["UI — Compose for TV"]
+        NAV[DarkFlixNavigation<br/>Navigation 3]
+        HOME[Accueil] --- SEARCH[Recherche] --- DETAILS[Fiche] --- EPS[Épisodes]
+        LIB[Bibliothèque] --- SET[Réglages] --- SRC[Choix de source] --- PLAYER[Lecteur]
+        VM[ViewModels<br/>StateFlow&lt;UiState&gt;]
+    end
+
+    subgraph CORE["Cœur"]
+        PM[ProviderManager]
+        MERGE[MediaMerger]
+        LIBR[LibraryRepository]
+        SESS[PlaybackSessionStore]
+        PREFS[PlayerPreferences]
+    end
+
+    subgraph PROV["Providers (MediaProvider)"]
+        TMDB[TMDB<br/>catalogue · métadonnées]
+        KITSU[Kitsu<br/>animes]
+        IA[Internet Archive<br/>domaine public · flux]
+        JF[Jellyfin<br/>serveur personnel · flux]
+        AS[Anime-Sama<br/>hérité · désactivé]
+        NEXT[Futur provider…]
+    end
+
+    subgraph DATA["Données"]
+        ROOM[(Room<br/>darkflix-library)]
+        CACHE[TwoLevelProviderCache<br/>mémoire + Room]
+        HTTP[OkHttp partagé<br/>cache disque 50 Mo]
+    end
+
+    UI --> VM --> PM & LIBR & SESS
+    PLAYER --> PREFS
+    PM --> MERGE
+    PM --> TMDB & KITSU & IA & JF & AS & NEXT
+    PM --> CACHE --> ROOM
+    LIBR --> ROOM
+    TMDB & KITSU & IA & JF & AS --> HTTP
+```
+
+`AppContainer` (créé par `DarkFlixApplication`) construit une seule fois chaque objet de longue durée. Les écrans y accèdent par `appContainer()`.
+
+## 3. Arborescence
+
+```text
+app/src/main/kotlin/com/darkflix/tv/
+├── MainActivity.kt                 Thème + navigation
+├── Navigation.kt                   NavDisplay, routes → écrans, aucune logique métier
+├── NavigationKeys.kt               Routes @Serializable (ids uniquement)
+├── core/
+│   └── AppContainer.kt             DI manuelle, DarkFlixApplication, appContainer()
+├── domain/model/
+│   ├── MediaModels.kt              Media, Season, Episode, CatalogRow
+│   └── MediaIdentity.kt            MediaType, ProviderRef, ExternalIds, CastMember
+├── provider/                       Système de providers (indépendant des sources)
+│   ├── MediaProvider.kt            Contrat, ProviderInfo, ProviderResult, StreamSource…
+│   ├── ProviderManager.kt          Orchestration, fusion, cache, timeouts
+│   ├── MediaMerger.kt              Fusion des résultats identiques
+│   ├── ProviderRegistry.kt         Liste des sources + ProviderContext
+│   ├── ProviderSettings.kt         Activation et configuration par source
+│   └── ProviderCache.kt            Cache à deux niveaux
+├── providers/                      Une sous-package par source
+│   ├── tmdb/  kitsu/  archive/  jellyfin/  animesama/
+├── data/
+│   ├── local/                      DarkFlixDatabase (Room), DAOs, RoomCacheStore
+│   ├── library/                    LibraryRepository (favoris, progression, historique)
+│   ├── catalog/ search/ metadata/  Code Anime-Sama/Kitsu hérité, utilisé par providers/animesama
+├── playback/                       PlaybackSessionStore, PlayerPreferences, contrôleur Media3
+└── ui/
+    ├── theme/                      Palette, typographie, tokens de focus
+    ├── components/                 Rail, cartes, artwork, indicateurs
+    ├── home/ search/ browse/ details/ episodes/ library/ settings/
+    └── player/                     SourcesScreen, PlayerScreen, lecteur Web
+```
+
+## 4. Modèle de domaine
+
+```mermaid
+classDiagram
+    class Media {
+        id: String
+        title: String
+        type: MediaType
+        releaseYear: Int?
+        posterUrl / backdropUrl
+        rating: Double?
+        cast: List~CastMember~
+        seasons: List~Season~
+        externalIds: ExternalIds
+        sources: List~ProviderRef~
+    }
+    class Season { id; number; title; providerId; episodes }
+    class Episode { id; number; title; durationMinutes?; posterUrl? }
+    class ProviderRef { providerId; itemId; locator? }
+    class ExternalIds { tmdbId?; imdbId?; kitsuId? }
+    class MediaType { <<enum>> MOVIE SERIES ANIME DOCUMENTARY CARTOON }
+    Media "1" --> "*" Season
+    Season "1" --> "*" Episode
+    Media "1" --> "*" ProviderRef
+    Media --> ExternalIds
+    Media --> MediaType
+```
+
+- `Media.id` est stable. On prend la clé d'un identifiant externe (`tmdb:movie:603`, `imdb:tt0133093`, `kitsu:42765`) ; à défaut, `providerId:itemId`. Le même titre garde donc le même id dans la recherche, l'accueil et la bibliothèque.
+- `sources` liste tous les providers qui connaissent le titre : la fiche et le lecteur interrogent chacun d'eux.
+
+## 5. Système de providers
+
+### Contrat
+
+```kotlin
+interface MediaProvider {
+    val info: ProviderInfo                       // id, nom, capacités, types, priorité, config
+    suspend fun search(query, types): ProviderResult<List<Media>>
+    suspend fun catalog(section, page): ProviderResult<List<Media>>
+    suspend fun details(ref): ProviderResult<Media>
+    suspend fun episodes(ref, season): ProviderResult<List<Episode>>
+    suspend fun streams(request): ProviderResult<List<StreamSource>>
+}
+```
+
+Chaque opération a une implémentation par défaut qui renvoie `Unsupported`. Un provider n'implémente que ce qu'il sait faire et le déclare dans `capabilities` (`SEARCH`, `CATALOG`, `METADATA`, `STREAMS`). Les flux dont l'URL expire implémentent en plus `ResolvableStreams.resolve`, appelé juste avant la lecture.
+
+### Rôle du ProviderManager
+
+| Opération | Comportement |
+|---|---|
+| `search(query, types)` | Interroge en parallèle les sources actives. Émet un `SearchProgress` à chaque réponse (affichage progressif), fusionne et classe par pertinence. Met en cache 30 min les recherches complètes. |
+| `catalog(section)` | Une rangée d'accueil. Les sources sont entrelacées puis fusionnées, avec un cache de 6 h. |
+| `details(media)` | Interroge chaque source du titre. Les sources de métadonnées qui ne le connaissent pas encore peuvent l'identifier par le titre (casting, backdrop, note). L'id d'origine est conservé. |
+| `episodes(media, season)` | S'adresse au provider propriétaire de la saison. |
+| `streams(media, season, episode)` | Interroge toutes les sources de flux en parallèle et émet les résultats progressivement. |
+| `resolve(source)` | Résolution tardive des URL éphémères. |
+
+Chaque appel est protégé par un délai maximal (15 s, ou 45 s pour les flux). Une exception levée par un provider est contenue et convertie en `ProviderError.Unknown`. L'annulation (`CancellationException`) est toujours propagée.
+
+### Fusion des résultats identiques (`MediaMerger`)
+
+Deux résultats décrivent le même titre :
+
+1. s'ils partagent un id IMDb ou Kitsu, ou bien un id TMDB pour le même genre de contenu (les ids de films et de séries TMDB sont des espaces distincts) ;
+2. sinon, si un titre normalisé (accents, casse et ponctuation ignorés, titres alternatifs inclus) est commun, que les types sont compatibles et que les années sont égales ou que l'une est inconnue ;
+3. jamais si les deux côtés ont des ids différents dans le même catalogue.
+
+Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la source de plus haute `metadataPriority` qui les connaît (TMDB 100 > Kitsu 80 > Jellyfin 50 > Anime-Sama 20 > Internet Archive 10).
+
+### Sources livrées
+
+| Source | Capacités | Types | Configuration | Activée par défaut |
+|---|---|---|---|---|
+| TMDB | recherche, catalogue, métadonnées | tous | jeton de lecture TMDB (Réglages ou build) | oui |
+| Kitsu | recherche, catalogue, métadonnées | animes | aucune | oui |
+| Internet Archive | recherche, catalogue, métadonnées, flux | films, documentaires, dessins animés du domaine public | aucune | oui |
+| Jellyfin | recherche, catalogue, métadonnées, flux | tous | adresse du serveur + clé d'API | oui (inactive tant que non configurée) |
+| Anime-Sama | recherche, métadonnées, flux | animes | aucune | **non** (voir l'analyse, §5) |
+
+### Ajouter une source
+
+1. Créer `providers/<nom>/<Nom>Provider.kt` :
+
+    ```kotlin
+    class MonProvider(private val context: ProviderContext) : MediaProvider {
+        override val info = ProviderInfo(
+            id = "mon-provider",                       // stable : stocké en base
+            displayName = "Mon provider",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            supportedTypes = setOf(MediaType.MOVIE, MediaType.SERIES),
+            configFields = listOf(ProviderConfigField("apiKey", "Clé d’API", secret = true)),
+        )
+
+        override suspend fun search(query: String, types: Set<MediaType>) = withContext(Dispatchers.IO) {
+            val key = context.config(info.id, "apiKey") ?: return@withContext ProviderResult.Unsupported
+            // appel avec context.httpClient, conversion en Media(sources = listOf(ProviderRef(info.id, …)))
+        }
+    }
+    ```
+
+2. Ajouter `MonProvider(context)` dans `ProviderRegistry.create`.
+
+C'est tout. La recherche, les rangées, la fiche, le choix de source, le lecteur et les Réglages (activation et champs de configuration) prennent la nouvelle source en compte automatiquement.
+
+## 6. Navigation et état
+
+- **Navigation 3.** Les routes ne transportent que des identifiants (`DetailsRoute(mediaId)`, `PlayerRoute(sessionKey, …)`). Aucune URL de flux n'est enregistrée dans la pile sauvegardée.
+- **Restauration après la mort du processus.** Avant d'ouvrir une fiche, l'écran appelle `library.remember(media)`. La destination retrouve le titre en mémoire, puis dans l'instantané Room.
+- **Un ViewModel par entrée**, avec un `StateFlow` d'états `Loading`/`Content`/`Error`/`Empty`. Les décorateurs Navigation 3 donnent à chaque entrée son propre état.
+- **Lecture.** Le choix de source prépare une `PlaybackRequest` (titre, épisode, source résolue, alternatives, position de départ) dans `PlaybackSessionStore`, puis navigue avec sa clé.
+
+```mermaid
+sequenceDiagram
+    actor U as Utilisateur
+    participant S as Recherche
+    participant PM as ProviderManager
+    participant P as Providers
+    participant D as Fiche
+    participant SRC as Choix de source
+    participant PL as Lecteur
+    participant L as Bibliothèque
+
+    U->>S: saisit « dune »
+    S->>PM: search("dune")
+    PM->>P: search() en parallèle
+    P-->>PM: résultats (au fil de l'eau)
+    PM-->>S: SearchProgress fusionné
+    U->>D: ouvre « Dune (2021) »
+    D->>L: remember(media) + markViewed
+    D->>PM: details(media)
+    U->>SRC: Lecture
+    SRC->>PM: streams(media)
+    SRC->>L: progress() → « Reprendre à 42:10 »
+    U->>PL: choisit une source
+    PL->>PM: resolve(source)
+    PL->>L: saveProgress() toutes les 10 s
+```
+
+## 7. Persistance (Room, version 1, schéma exporté dans `app/schemas`)
+
+| Table | Contenu |
+|---|---|
+| `media_snapshots` | Dernier état connu de chaque titre ouvert (JSON, sans les saisons) |
+| `favorites` | Ma liste |
+| `recently_viewed` | Fiches consultées |
+| `watch_progress` | Position par film ou par épisode (clé `mediaId\|S<n>\|E<n>`), terminé à 92 % |
+| `search_history` | Recherches récentes |
+| `cache_entries` | Cache persistant des réponses (avec expiration) |
+
+Les préférences de lecture (`darkflix_player`) et la bibliothèque sont sauvegardées par Android Backup. Les réglages des sources (`darkflix_providers`, qui contiennent les clés d'API) ne le sont jamais.
+
+## 8. Lecture
+
+- **Media3 ExoPlayer**, piloté hors de la composition. Il passe par `OkHttpDataSource` (en-têtes HTTP de la source) et choisit le type MIME selon `StreamKind` (HLS, DASH, progressif). Les sous-titres externes sont fournis par `SubtitleConfiguration`.
+- **Reprise automatique** à la position enregistrée, sauvegarde périodique, et pause quand l'application passe en arrière-plan.
+- **Pistes.** Qualité, audio et sous-titres (dont « désactivés »), avec langues préférées mémorisées. Vitesse de lecture.
+- **Robustesse.** « Source suivante » en cas d'erreur, et reprise à la dernière position.
+- **Épisodes.** Épisode suivant automatique, avec compte à rebours annulable.
+- **Sources `WEB_EMBED`.** WebView isolée, détruite à la sortie.
+
+## 9. Performances
+
+- Client OkHttp unique : pool de connexions partagé et cache disque de 50 Mo.
+- Cache à deux niveaux : LRU mémoire de 200 entrées devant Room, avec purge périodique des entrées expirées.
+- Chargement progressif : résultats de recherche et sources au fil des réponses, rangées d'accueil indépendantes, épisodes chargés à la demande par saison.
+- Images Coil aux tailles TV (affiches w342, backdrops w1280), sans charger les originaux.
+
+## 10. Qualité
+
+- Tests unitaires JVM : fusion, orchestration (timeouts, erreurs, cache), providers (MockWebServer), logique des ViewModels et du lecteur.
+- Commande de vérification : `./gradlew :app:testDebugUnitTest :app:assembleDebug`.
