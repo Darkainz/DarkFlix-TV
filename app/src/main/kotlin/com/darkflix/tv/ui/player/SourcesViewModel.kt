@@ -13,7 +13,6 @@ import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlaybackTarget
 import com.darkflix.tv.playback.PlaybackTargetLoader
 import com.darkflix.tv.playback.PlaybackTargetResult
-import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.playback.sameAs
@@ -70,7 +69,8 @@ class SourcesViewModel(
     private val providerManager: ProviderManager,
     private val library: LibraryRepository,
     private val sessions: PlaybackSessionStore,
-    private val preferences: PlayerPreferences,
+    /** Preferred audio language, used to rank sources ("fr", "ja"...). */
+    private val preferredLanguage: () -> String?,
 ) : ViewModel() {
     private val loader = PlaybackTargetLoader(library::media, providerManager)
     private val _state = MutableStateFlow(SourcesUiState())
@@ -156,9 +156,9 @@ class SourcesViewModel(
     fun onPlayHandled() = _state.update { it.copy(playSessionKey = null) }
 
     private suspend fun collectStreams(target: PlaybackTarget) {
-        val preferredLanguage = preferences.settings.value.preferredAudioLanguage
+        val language = preferredLanguage()
         providerManager.streams(target.media, target.season, target.episode).collect { progress ->
-            val groups = SourceRanking.groupByProvider(progress.sources, preferredLanguage).map { (providerId, sources) ->
+            val groups = SourceRanking.groupByProvider(progress.sources, language).map { (providerId, sources) ->
                 SourceGroup(providerId, providerName(providerId), sources)
             }
             val failures = progress.failures.map { (providerId, error) -> ProviderFailureUi(providerName(providerId), error.message) }
@@ -201,7 +201,7 @@ class SourcesViewModel(
                     providerManager = container.providerManager,
                     library = container.library,
                     sessions = container.playbackSessions,
-                    preferences = container.playerPreferences,
+                    preferredLanguage = { container.playerPreferences.settings.value.preferredAudioLanguage },
                 )
             }
         }
