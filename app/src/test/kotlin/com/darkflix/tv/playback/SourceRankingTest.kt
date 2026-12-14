@@ -1,0 +1,78 @@
+package com.darkflix.tv.playback
+
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.SubtitleTrack
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SourceRankingTest {
+
+    @Test
+    fun `parses quality labels`() {
+        assertEquals(1080, SourceRanking.qualityHeight("1080p"))
+        assertEquals(720, SourceRanking.qualityHeight("HD 720"))
+        assertEquals(2160, SourceRanking.qualityHeight("4K HDR"))
+        assertEquals(720, SourceRanking.qualityHeight("HD"))
+        assertEquals(1080, SourceRanking.qualityHeight("Full HD"))
+        assertEquals(0, SourceRanking.qualityHeight(null))
+        assertEquals(0, SourceRanking.qualityHeight("Auto"))
+    }
+
+    @Test
+    fun `french dub tags match the french preference but VOSTFR does not`() {
+        assertTrue(SourceRanking.matchesLanguage(source("a", "1", language = "VF"), "fr"))
+        assertTrue(SourceRanking.matchesLanguage(source("a", "1", language = "fra"), "fr"))
+        assertFalse(SourceRanking.matchesLanguage(source("a", "1", language = "VOSTFR"), "fr"))
+        assertFalse(SourceRanking.matchesLanguage(source("a", "1", language = null), "fr"))
+    }
+
+    @Test
+    fun `native sources first, then language, then quality, then original order`() {
+        val embed = source("a", "embed", language = "fr", quality = "1080p", kind = StreamKind.WEB_EMBED)
+        val vost = source("b", "vost", language = "VOSTFR", quality = "1080p")
+        val vf720 = source("b", "vf720", language = "VF", quality = "720p")
+        val vf1080 = source("c", "vf1080", language = "VF", quality = "1080p")
+        val vf1080bis = source("c", "vf1080bis", language = "VF", quality = "1080p")
+
+        val ranked = SourceRanking.rank(listOf(embed, vost, vf720, vf1080, vf1080bis), "fr")
+
+        assertEquals(listOf("vf1080", "vf1080bis", "vf720", "vost", "embed"), ranked.map { it.id })
+    }
+
+    @Test
+    fun `groups are ordered by their best source`() {
+        val groups = SourceRanking.groupByProvider(
+            listOf(source("a", "a1", quality = "480p"), source("b", "b1", quality = "1080p"), source("a", "a2", quality = "720p")),
+            preferredLanguage = null,
+        )
+        assertEquals(listOf("b", "a"), groups.map { it.first })
+        assertEquals(listOf("a2", "a1"), groups[1].second.map { it.id })
+    }
+
+    @Test
+    fun `stream media maps kinds, subtitles and url schemes`() {
+        assertEquals(StreamMedia.MIME_HLS, StreamMedia.mimeTypeFor(StreamKind.HLS))
+        assertEquals(StreamMedia.MIME_DASH, StreamMedia.mimeTypeFor(StreamKind.DASH))
+        assertEquals(null, StreamMedia.mimeTypeFor(StreamKind.PROGRESSIVE))
+
+        assertEquals(StreamMedia.MIME_SRT, StreamMedia.subtitleMimeType(SubtitleTrack("https://x.example/fr.srt", "fr", "Français")))
+        assertEquals(StreamMedia.MIME_VTT, StreamMedia.subtitleMimeType(SubtitleTrack("https://x.example/sub?id=1", "fr", "Français")))
+        assertEquals(
+            StreamMedia.MIME_SSA,
+            StreamMedia.subtitleMimeType(SubtitleTrack("https://x.example/sub?id=1", "fr", "Français", mimeType = "text/x-ssa")),
+        )
+
+        assertTrue(StreamMedia.isAllowedUrl("http://192.168.1.10:8096/video.mkv", StreamKind.PROGRESSIVE))
+        assertFalse(StreamMedia.isAllowedUrl("http://player.example/embed/1", StreamKind.WEB_EMBED))
+        assertFalse(StreamMedia.isAllowedUrl("file:///sdcard/video.mp4", StreamKind.PROGRESSIVE))
+        assertFalse(StreamMedia.isAllowedUrl("javascript:alert(1)", StreamKind.WEB_EMBED))
+
+        assertTrue(StreamMedia.isEmbedNavigationAllowed("player.example", "https://cdn.player.example/v/1"))
+        assertTrue(StreamMedia.isEmbedNavigationAllowed("www.player.example", "https://player.example/v/1"))
+        assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "https://ads.example/click"))
+        assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "http://player.example/v/1"))
+        assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "https://evilplayer.example/"))
+    }
+}

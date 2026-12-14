@@ -1,0 +1,161 @@
+package com.darkflix.tv.playback
+
+import com.darkflix.tv.domain.model.Episode
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.provider.ProviderError
+import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.StreamProgress
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.transformWhile
+
+/** Outcome of a move to the previous or next episode. */
+sealed interface ContinuationResult {
+    /** Ready to play: replaces the current session. */
+    data class Ready(val request: PlaybackRequest) : ContinuationResult
+
+    /** No episode in that direction inside the season (or the title is a movie). */
+    data object NoEpisode : ContinuationResult
+
+    /** The episode exists but no source could be found or resolved. */
+    data class Unavailable(val message: String) : ContinuationResult
+}
+
+/**
+ * Finds and prepares the adjacent episode of the one being played, inside the same season:
+ * loads the season's episodes when needed, searches its streams with [ProviderManager.streams]
+ * (preferring the current provider and language, see [EpisodeNavigation.decide]), then resolves the
+ * chosen source with [ProviderManager.resolve], falling back to the other candidates.
+ */
+class EpisodeContinuation(
+    private val providerManager: ProviderManager,
+    /** Saved resume position of an episode (0 when none). */
+    private val resumePositionMs: suspend (Media, Season, Episode) -> Long = { _, _, _ -> 0L },
+    private val maxResolveAttempts: Int = DEFAULT_MAX_RESOLVE_ATTEMPTS,
+) {
+    /** The adjacent episode itself, or null; loads the season's episodes when they are missing. */
+    suspend fun adjacentEpisode(current: PlaybackRequest, direction: EpisodeDirection): Pair<Season, Episode>? {
+        val season = current.season ?: return null
+        val episode = current.episode ?: return null
+        val episodes = episodesOf(current.media, season)
+        val target = EpisodeNavigation.adjacent(episodes, episode, direction) ?: return null
+        return season.copy(episodes = episodes) to target
+    }
+
+    suspend fun resolve(current: PlaybackRequest, direction: EpisodeDirection): ContinuationResult {
+        val (season, target) = adjacentEpisode(current, direction) ?: return ContinuationResult.NoEpisode
+        val media = current.media.copy(
+            seasons = current.media.seasons.map { if (it.id == season.id) season else it },
+        )
+        val found = searchSources(providerManager.streams(media, season, target), current.source)
+            ?: return ContinuationResult.Unavailable("Aucune source trouvée pour l’épisode ${target.number}.")
+        val (chosen, others) = found
+        val candidates = listOf(chosen) + others.filterNot { it.sameAs(chosen) }
+        var lastError: ProviderError? = null
+        for (candidate in candidates.take(maxResolveAttempts)) {
+            when (val resolved = providerManager.resolve(candidate)) {
+                is ProviderResult.Success -> return ContinuationResult.Ready(
+                    PlaybackRequest(
+                        media = media,
+                        season = season,
+                        episode = target,
+                        source = resolved.value,
+                        alternatives = candidates.filterNot { it.sameAs(candidate) },
+                        startPositionMs = resumePositionMs(media, season, target),
+                    ),
+                )
+                is ProviderResult.Failure -> lastError = resolved.error
+                ProviderResult.Unsupported -> Unit
+            }
+        }
+        return ContinuationResult.Unavailable(
+            lastError?.message ?: "Aucune source trouvée pour l’épisode ${target.number}.",
+        )
+    }
+
+    private suspend fun episodesOf(media: Media, season: Season): List<Episode> {
+        if (season.episodes.isNotEmpty()) return season.episodes
+        return (providerManager.episodes(media, season) as? ProviderResult.Success)?.value.orEmpty()
+    }
+
+    companion object {
+        const val DEFAULT_MAX_RESOLVE_ATTEMPTS = 3
+
+        /**
+         * Collects [progress] until [EpisodeNavigation.decide] picks a source, and returns it with every
+         * source seen so far (the alternatives), or null when no provider has any.
+         */
+        suspend fun searchSources(
+            progress: Flow<StreamProgress>,
+            current: StreamSource,
+        ): Pair<StreamSource, List<StreamSource>>? {
+            var result: Pair<StreamSource, List<StreamSource>>? = null
+            progress
+                .transformWhile<StreamProgress, Unit> { step ->
+                    when (val decision = EpisodeNavigation.decide(step.sources, step.pendingProviders, step.done, current)) {
+                        is ContinuationDecision.Pick -> {
+                            result = decision.source to step.sources
+                            false
+                        }
+                        ContinuationDecision.NoneAvailable -> false
+                        ContinuationDecision.Wait -> !step.done
+                    }
+                }
+                .collect { }
+            return result
+        }
+    }
+}
+
+/** Identity of a source across a search: its provider and its provider-local id. */
+fun StreamSource.sameAs(other: StreamSource): Boolean = providerId == other.providerId && id == other.id
+
+/** Stable key of a source, for "already tried" bookkeeping and list keys in the UI. */
+val StreamSource.key: String get() = "$providerId/$id"
+
+/** Outcome of [SourceFallback.next]. */
+sealed interface FallbackResult {
+    /** [source] is resolved and playable; [tried] now includes every source attempted. */
+    data class Found(val source: StreamSource, val tried: Set<String>) : FallbackResult
+
+    data class Exhausted(val tried: Set<String>, val lastError: String?) : FallbackResult
+}
+
+/** "Source suivante": walks [PlaybackRequest.alternatives] in order, skipping the sources already tried. */
+object SourceFallback {
+
+    fun remaining(request: PlaybackRequest, tried: Set<String>): List<StreamSource> =
+        request.alternatives.filter { it.key !in tried && !it.sameAs(request.source) }
+
+    fun hasNext(request: PlaybackRequest, tried: Set<String>): Boolean = remaining(request, tried).isNotEmpty()
+
+    suspend fun next(
+        request: PlaybackRequest,
+        tried: Set<String>,
+        resolve: suspend (StreamSource) -> ProviderResult<StreamSource>,
+    ): FallbackResult {
+        val attempted = tried.toMutableSet().apply { add(request.source.key) }
+        var lastError: String? = null
+        for (candidate in remaining(request, attempted)) {
+            attempted += candidate.key
+            when (val resolved = resolve(candidate)) {
+                is ProviderResult.Success -> return FallbackResult.Found(resolved.value, attempted)
+                is ProviderResult.Failure -> lastError = resolved.error.message
+                ProviderResult.Unsupported -> Unit
+            }
+        }
+        return FallbackResult.Exhausted(attempted, lastError)
+    }
+
+    /** The request after switching to [source]: every other known source stays an alternative. */
+    fun switchTo(request: PlaybackRequest, source: StreamSource, startPositionMs: Long): PlaybackRequest {
+        val all = listOf(request.source) + request.alternatives
+        return request.copy(
+            source = source,
+            alternatives = all.filterNot { it.sameAs(source) }.distinctBy { it.key },
+            startPositionMs = startPositionMs,
+        )
+    }
+}
