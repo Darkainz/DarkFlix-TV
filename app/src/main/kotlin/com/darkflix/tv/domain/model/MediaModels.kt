@@ -95,9 +95,10 @@ enum class PlayerMode {
 }
 
 /** Maps an Anime-Sama season language to the version option shown in the UI. */
-fun catalogVersionOption(language: String): String? = when {
-    language.equals("VOSTFR", ignoreCase = true) -> "VOSTFR"
-    language.startsWith("VF", ignoreCase = true) -> "VF"
+fun catalogVersionOption(language: String): String? = when (language.trim().uppercase()) {
+    "VOSTFR" -> "VOSTFR"
+    "VF", "VF1", "VF2" -> "VF"
+    "VA", "VJ", "VAR", "VKR", "VCN", "VQC" -> language.trim().uppercase()
     else -> null
 }
 

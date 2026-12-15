@@ -343,10 +343,15 @@ class AnimeSamaHtmlConnectorTest {
     }
 
     @Test
-    fun versionOptionsNormalizeOnlyKnownFrenchVersions() {
+    fun versionOptionsNormalizeKnownVersionsAndRejectOthers() {
         assertEquals("VF", catalogVersionOption("vf2"))
+        assertEquals("VF", catalogVersionOption(" VF1 "))
         assertEquals("VOSTFR", catalogVersionOption("Vostfr"))
-        assertNull(catalogVersionOption("VA"))
+        listOf("VA", "VJ", "VAR", "VKR", "VCN", "VQC").forEach { version ->
+            assertEquals(version, catalogVersionOption(version.lowercase()))
+        }
+        assertNull(catalogVersionOption("VX"))
+        assertNull(catalogVersionOption(""))
     }
 
     @Test

@@ -14,12 +14,14 @@ Le commit `df45fbb` (« feat: improve multi-type search and playback routing »,
 | Erreur d'authentification TMDB distincte | `ProviderError.Unauthorized` | La recherche affiche « TMDB : jeton refusé ou invalide » sans masquer les résultats des autres sources. |
 | Annulation et dédoublonnage (`MultiSearchRepositoryTest`) | Tests sur `SearchViewModel` et `ProviderManager.search` | Ces comportements existaient déjà : seuls les tests ont été ajoutés. |
 | Durcissement d'`AnimeSamaHttpClient` | `data/catalog/AnimeSamaHttpClient`, `core/HostClassifier`, `core/SafeDns` | Alias officiels ramenés à l'hôte actif, redirections suivies seulement vers l'allow-list, HTTPS exigé, protection DNS. L'espacement de 3 s est conservé. |
+| `ExternalPlayerAdBlocker` (hôtes de pubs) | `playback/AdBlocker`, `EmbeddedWebPlayer`, interrupteur dans Réglages › Lecture | Liste explicite d'une trentaine de racines (hôtes exacts et sous-domaines), réponse vide pour toute requête bloquée, nouvelles fenêtres refusées, compteur discret. Activé par défaut. |
+| Commit LiliWatch `363a7d9` (domaine et fiabilité d'Anime-Sama) | `data/catalog/AnimeSamaDomain`, `AnimeSamaHttpClient`, `AnimeSearchRepository`, erreurs typées | Domaine actif résolu à la demande depuis la page relais officielle et mémorisé 30 jours, une nouvelle tentative sur échec passager (`Retry-After` respecté), erreurs de connexion typées. |
 | `PlaybackInteraction` (touches du lecteur) | `ui/player/PlaybackInteraction` | Avance de 10 s accélérée à la touche maintenue, OK = pause, haut/bas = commandes, Retour ferme le panneau puis quitte. |
 
 ## Ce qui n'a pas été repris
 
-- **StreamBert** : la liste de dix sites tiers de lecture intégrée (VidSrc, Vidfast, Vidlove, Aether, Vidrift, Vidnest, DeVideoSrc, Frembed, KinoHub, HiAnime) et l'écran WebView associé. Ces sites diffusent films et séries sans licence ; DarkFlix n'en fait pas une source.
-- `ExternalPlayerAdBlocker`, `AniListIdentityProvider` et `KinopoiskIdentityProvider`, qui ne servent qu'à ces sources.
+- **StreamBert** (provider et liste de routes de lecture intégrée) : non repris par ce portage. Le propriétaire du dépôt le maintient séparément ; le système de providers accepte tout provider supplémentaire sans changer le reste de l'application.
+- `AniListIdentityProvider` et `KinopoiskIdentityProvider` : ils ne servent qu'à StreamBert, donc non repris non plus.
 - La liste fixe d'hôtes de lecteurs d'Anime-Sama : l'allow-list est calculée à partir de l'hôte d'embed renvoyé par le site, de ses sous-domaines et des hôtes officiels, en HTTPS, sans hôte local. Elle est donc moins stricte qu'une liste figée.
 - Les anciens écrans (accueil, fiche, épisodes, Media3) : DarkFlix a ses propres écrans, déjà remplacés par ViewModels.
 
