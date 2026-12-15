@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -194,9 +195,11 @@ private fun HeroBanner(
     val media = hero.media
     Column(
         modifier = Modifier
-            .fillMaxWidth()
+            // Width in dp, not an end margin: a fixed 640 dp margin left only ~190 dp on a 960 dp wide
+            // (1080p at xhdpi) screen, which squeezed the synopsis and cut the "Détails" button.
+            .widthIn(max = HERO_TEXT_MAX_WIDTH)
             .height(HERO_CONTENT_HEIGHT)
-            .padding(start = DarkFlixSpacing.ScreenHorizontal, top = 64.dp, end = 640.dp),
+            .padding(start = DarkFlixSpacing.ScreenHorizontal, top = 64.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
@@ -347,3 +350,5 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
 private const val HERO_PLAY_KEY = "hero-play"
 private val HERO_HEIGHT = 520.dp
 private val HERO_CONTENT_HEIGHT = 380.dp
+/** Text column of the hero banner: wide enough for the synopsis and both buttons, narrow enough to show the backdrop. */
+private val HERO_TEXT_MAX_WIDTH = 560.dp
