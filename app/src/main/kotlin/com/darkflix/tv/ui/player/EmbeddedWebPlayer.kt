@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -138,7 +140,7 @@ fun EmbeddedWebPlayer(
                 factory = { context ->
                     WebView(context).apply {
                         holder.webView = this
-                        configure()
+                        configure(cleanOverlays = currentAdBlockEnabled)
                         isFocusable = true
                         setOnKeyListener { _, keyCode, event ->
                             if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
@@ -226,7 +228,7 @@ private class WebViewHolder {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun WebView.configure() {
+private fun WebView.configure(cleanOverlays: Boolean) {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.mediaPlaybackRequiresUserGesture = false
@@ -242,6 +244,12 @@ private fun WebView.configure() {
     CookieManager.getInstance().apply {
         setAcceptCookie(true)
         setAcceptThirdPartyCookies(this@configure, true)
+    }
+    // The pop-up guard and the overlay cleaner also have to run inside the player's nested frames.
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        val scripts = if (cleanOverlays) listOf(EmbedHardening.POPUP_GUARD_SCRIPT, EmbedHardening.FRAME_OVERLAY_SCRIPT)
+        else listOf(EmbedHardening.POPUP_GUARD_SCRIPT)
+        scripts.forEach { WebViewCompat.addDocumentStartJavaScript(this, it, setOf("*")) }
     }
 }
 

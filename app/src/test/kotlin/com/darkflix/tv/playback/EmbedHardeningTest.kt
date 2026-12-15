@@ -58,6 +58,17 @@ class EmbedHardeningTest {
     }
 
     @Test
+    fun `the frame overlay cleaner targets blank fixed iframes and robot checks, never a video holder`() {
+        val script = EmbedHardening.FRAME_OVERLAY_SCRIPT
+
+        assertTrue(script.contains("about:blank"))
+        assertTrue(script.contains("1000000000"))
+        assertTrue(script.contains("not a robot"))
+        assertTrue(script.contains("el.querySelector('video')"))
+        assertTrue(script.contains("__dfxFrameClean"))
+    }
+
+    @Test
     fun `the newly listed ad networks are blocked, look-alikes are not`() {
         assertTrue(AdBlocker.shouldBlock("https://ads.mgid.com/x"))
         assertTrue(AdBlocker.shouldBlock("https://syndication.adcash.com/x"))
