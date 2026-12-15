@@ -1,0 +1,84 @@
+package com.darkflix.tv.playback
+
+/**
+ * What the embedded web player does, on top of [AdBlocker], so that video embeds behave like they
+ * do in a normal browser and their pop-ups and click-jacking layers stay out of the way.
+ * Everything here is pure text so it can be unit-tested; the WebView only evaluates the scripts.
+ */
+object EmbedHardening {
+
+    /**
+     * The user agent a browser would send: the Android WebView marker "; wv)" and the "Version/x.y"
+     * token are removed, because several embeds refuse or degrade for a WebView. Anything else is kept.
+     */
+    fun browserUserAgent(webViewUserAgent: String): String =
+        webViewUserAgent
+            .replace("; wv)", ")")
+            .replace(Regex("""\sVersion/\d+(\.\d+)*"""), "")
+
+    /**
+     * Stops pop-ups without breaking pages that test for them: `window.open` returns a stand-in window
+     * (so "pop-up blocked" checks pass) and opens nothing. Clicks on links that would leave the page in a
+     * new tab are neutralised the same way.
+     */
+    val POPUP_GUARD_SCRIPT: String = """
+        (() => {
+          if (window.__dfxGuard) return;
+          window.__dfxGuard = true;
+          const stub = () => ({
+            closed: false, focus() {}, blur() {}, close() { this.closed = true; },
+            postMessage() {}, document: { write() {}, close() {} }, location: { href: '' },
+          });
+          window.open = () => stub();
+          document.addEventListener('click', e => {
+            const a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+            if (a) { e.preventDefault(); e.stopPropagation(); }
+          }, true);
+        })();
+    """.trimIndent()
+
+    /**
+     * Removes the invisible full-screen layers that turn the first click into an ad: fixed elements
+     * covering most of the page, without any video, frame or canvas inside, that are transparent or
+     * are a bare link. Runs a few times while the page settles; the player's own elements are kept.
+     */
+    val OVERLAY_CLEANER_SCRIPT: String = """
+        (() => {
+          if (window.__dfxClean) return;
+          window.__dfxClean = true;
+          const sweep = () => {
+            const w = window.innerWidth, h = window.innerHeight;
+            document.querySelectorAll('body *').forEach(el => {
+              const cs = getComputedStyle(el);
+              if (cs.position !== 'fixed' && cs.position !== 'absolute') return;
+              const r = el.getBoundingClientRect();
+              if (r.width < w * 0.6 || r.height < h * 0.6) return;
+              if (el.querySelector('video,iframe,canvas,audio') || /player|video|controls/i.test(el.id + ' ' + el.className)) return;
+              const clear = parseFloat(cs.opacity) < 0.1 || cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent';
+              if (clear || el.tagName === 'A') el.remove();
+            });
+          };
+          [500, 1500, 3000, 6000, 10000].forEach(ms => setTimeout(sweep, ms));
+        })();
+    """.trimIndent()
+
+    /**
+     * CSS rules for sites whose pages are known to put their own pop-up layers over the video, keyed by
+     * host (subdomains match). Only selectors of overlays are listed, never the player itself.
+     */
+    val SITE_HIDE_SELECTORS: Map<String, List<String>> = mapOf(
+        "vidnest.fun" to listOf(".popup-selector", "#overlay-id"),
+        "frembed.uno" to listOf(".popup-selector"),
+    )
+
+    /** `<style>` injection script for [host], or null when no site rule applies. */
+    fun siteCssScript(host: String): String? {
+        val normalized = host.lowercase().trimEnd('.')
+        val selectors = SITE_HIDE_SELECTORS.entries
+            .filter { (site, _) -> normalized == site || normalized.endsWith(".$site") }
+            .flatMap { it.value }
+        if (selectors.isEmpty()) return null
+        val css = selectors.joinToString(",") + "{display:none!important}"
+        return "(() => { const s = document.createElement('style'); s.textContent = '$css'; document.documentElement.appendChild(s); })();"
+    }
+}

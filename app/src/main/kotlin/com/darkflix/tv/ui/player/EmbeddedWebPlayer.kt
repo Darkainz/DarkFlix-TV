@@ -35,6 +35,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.playback.AdBlockCounter
 import com.darkflix.tv.playback.AdBlocker
+import com.darkflix.tv.playback.EmbedHardening
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
 import com.darkflix.tv.ui.theme.DarkFlixTextMuted
@@ -219,6 +220,8 @@ private fun WebView.configure() {
     settings.allowContentAccess = false
     settings.setSupportMultipleWindows(false)
     settings.javaScriptCanOpenWindowsAutomatically = false
+    // Embeds refuse or degrade for the "; wv" WebView marker: send what a browser would.
+    settings.userAgentString = EmbedHardening.browserUserAgent(settings.userAgentString)
 }
 
 /** Refuses every window the page tries to open (pop-ups and pop-unders). */
@@ -239,7 +242,10 @@ private class RestrictedClient(
     override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
         if (url != "about:blank" && !StreamMedia.isEmbedNavigationAllowed(allowedHosts, url)) {
             view.stopLoading()
+            return
         }
+        // As early as the page allows: pages that test window.open run their check right away.
+        if (url != "about:blank") view.evaluateJavascript(EmbedHardening.POPUP_GUARD_SCRIPT, null)
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -251,6 +257,11 @@ private class RestrictedClient(
     override fun onPageFinished(view: WebView, url: String) {
         if (url == "about:blank") return
         onLoaded()
+        view.evaluateJavascript(EmbedHardening.POPUP_GUARD_SCRIPT, null)
+        if (adBlockEnabled()) {
+            view.evaluateJavascript(EmbedHardening.OVERLAY_CLEANER_SCRIPT, null)
+            AdBlocker.hostOf(url)?.let(EmbedHardening::siteCssScript)?.let { view.evaluateJavascript(it, null) }
+        }
         // Starts the page's own <video> when it exposes one; harmless otherwise.
         view.evaluateJavascript(AUTOPLAY_SCRIPT, null)
     }

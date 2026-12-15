@@ -1,0 +1,66 @@
+package com.darkflix.tv.playback
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EmbedHardeningTest {
+
+    @Test
+    fun `the webview marker and the Version token are removed from the user agent`() {
+        val webView = "Mozilla/5.0 (Linux; Android 11; TCL TV Build/RP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Version/4.0 Chrome/120.0.0.0 Safari/537.36"
+
+        val result = EmbedHardening.browserUserAgent(webView)
+
+        assertFalse(result.contains("; wv"))
+        assertFalse(result.contains("Version/"))
+        assertEquals(
+            "Mozilla/5.0 (Linux; Android 11; TCL TV Build/RP1A) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            result,
+        )
+    }
+
+    @Test
+    fun `a user agent without a webview marker is left alone`() {
+        val ua = "Mozilla/5.0 (Linux; Android 11) Chrome/120.0.0.0 Safari/537.36"
+
+        assertEquals(ua, EmbedHardening.browserUserAgent(ua))
+    }
+
+    @Test
+    fun `site css applies to the host and its subdomains only`() {
+        assertNotNull(EmbedHardening.siteCssScript("vidnest.fun"))
+        assertNotNull(EmbedHardening.siteCssScript("player.VidNest.fun."))
+        assertNull(EmbedHardening.siteCssScript("notvidnest.fun"))
+        assertNull(EmbedHardening.siteCssScript("example.org"))
+    }
+
+    @Test
+    fun `site css hides the listed selectors and nothing else`() {
+        val script = EmbedHardening.siteCssScript("vidnest.fun")!!
+
+        assertTrue(script.contains(".popup-selector,#overlay-id{display:none!important}"))
+    }
+
+    @Test
+    fun `the popup guard replaces window open and is idempotent`() {
+        assertTrue(EmbedHardening.POPUP_GUARD_SCRIPT.contains("window.open ="))
+        assertTrue(EmbedHardening.POPUP_GUARD_SCRIPT.contains("__dfxGuard"))
+    }
+
+    @Test
+    fun `the overlay cleaner keeps anything holding a video, frame or canvas`() {
+        assertTrue(EmbedHardening.OVERLAY_CLEANER_SCRIPT.contains("video,iframe,canvas,audio"))
+    }
+
+    @Test
+    fun `the newly listed ad networks are blocked, look-alikes are not`() {
+        assertTrue(AdBlocker.shouldBlock("https://ads.mgid.com/x"))
+        assertTrue(AdBlocker.shouldBlock("https://syndication.adcash.com/x"))
+        assertFalse(AdBlocker.shouldBlock("https://notmgid.com/"))
+    }
+}
