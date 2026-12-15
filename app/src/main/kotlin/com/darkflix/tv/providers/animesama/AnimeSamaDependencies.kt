@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.animesama
 
+import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSource
 import com.darkflix.tv.data.catalog.AnimeSamaHtmlConnector
 import com.darkflix.tv.data.catalog.AnimeSamaHttpClient
@@ -28,14 +29,15 @@ internal class AnimeSamaDependencies(
 
         fun create(context: ProviderContext): AnimeSamaDependencies {
             // One client, hence one rate limiter, for the connector and the playback provider.
+            // Redirects are not configured here: AnimeSamaHttpClient follows them only through its own
+            // allow-list interceptor. SafeDns is installed on this client only, never on the shared one.
             val siteHttp = AnimeSamaHttpClient(
                 client = context.httpClient.newBuilder()
                     .cache(null) // playback tokens must never come from a disk cache
+                    .dns(SafeDns(context.httpClient.dns))
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(10, TimeUnit.SECONDS)
                     .callTimeout(15, TimeUnit.SECONDS)
-                    .followRedirects(true)
-                    .followSslRedirects(true)
                     .build(),
             )
             val site = AnimeSamaHtmlConnector(siteHttp)
