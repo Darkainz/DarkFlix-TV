@@ -2,7 +2,7 @@
 
 DarkFlix TV est une application Android TV de découverte et de lecture. L'utilisateur cherche un film, une série, un anime, un documentaire ou un dessin animé depuis une seule interface, et DarkFlix interroge en parallèle toutes les sources actives.
 
-Ce document décrit l'architecture cible et le rôle de chaque composant. L'analyse de la base d'origine est dans [ANALYSE_LILIWATCH.md](ANALYSE_LILIWATCH.md). Le plan d'étapes est dans [ROADMAP.md](ROADMAP.md).
+Ce document décrit l'architecture cible et le rôle de chaque composant. L'analyse de la base d'origine est dans [ANALYSE_LILIWATCH.md](ANALYSE_LILIWATCH.md). Le plan d'étapes est dans [ROADMAP.md](ROADMAP.md). Le portage du commit `df45fbb` (nouvelles fonctions écrites sur la base LiliWatch) est décrit dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md).
 
 ## 1. Principes
 
@@ -66,7 +66,12 @@ app/src/main/kotlin/com/darkflix/tv/
 ├── Navigation.kt                   NavDisplay, routes → écrans, aucune logique métier
 ├── NavigationKeys.kt               Routes @Serializable (ids uniquement)
 ├── core/
-│   └── AppContainer.kt             DI manuelle, DarkFlixApplication, appContainer()
+│   ├── AppContainer.kt             DI manuelle, DarkFlixApplication, appContainer()
+│   ├── SecretCipher.kt             AES-GCM pur (testable sur JVM)
+│   ├── SecretBox.kt / KeystoreSecretBox.kt   chiffrement des secrets, clé Android Keystore
+│   ├── SetupState.kt               drapeau « configuration TMDB terminée »
+│   ├── HostClassifier.kt           hôte privé / local ? (une seule règle pour toute l'app)
+│   └── SafeDns.kt                  DNS OkHttp qui refuse les adresses privées (anti DNS-rebinding)
 ├── domain/model/
 │   ├── MediaModels.kt              Media, Season, Episode, CatalogRow
 │   └── MediaIdentity.kt            MediaType, ProviderRef, ExternalIds, CastMember
@@ -75,7 +80,8 @@ app/src/main/kotlin/com/darkflix/tv/
 │   ├── ProviderManager.kt          Orchestration, fusion, cache, timeouts
 │   ├── MediaMerger.kt              Fusion des résultats identiques
 │   ├── ProviderRegistry.kt         Liste des sources + ProviderContext
-│   ├── ProviderSettings.kt         Activation et configuration par source
+│   ├── SynopsisSelector.kt         Choix du meilleur synopsis entre plusieurs sources
+│   ├── ProviderSettings.kt         Activation et configuration par source (secrets chiffrés)
 │   └── ProviderCache.kt            Cache à deux niveaux
 ├── providers/                      Une sous-package par source
 │   ├── tmdb/  kitsu/  archive/  jellyfin/  animesama/
@@ -87,8 +93,8 @@ app/src/main/kotlin/com/darkflix/tv/
 └── ui/
     ├── theme/                      Palette, typographie, tokens de focus
     ├── components/                 Rail, cartes, artwork, indicateurs
-    ├── home/ search/ browse/ details/ episodes/ library/ settings/
-    └── player/                     SourcesScreen, PlayerScreen, lecteur Web
+    ├── home/ search/ browse/ details/ episodes/ library/ settings/ setup/
+    └── player/                     SourcesScreen, PlayerScreen, PlaybackInteraction, lecteur Web
 ```
 
 ## 4. Modèle de domaine
@@ -160,6 +166,8 @@ Deux résultats décrivent le même titre :
 2. sinon, si un titre normalisé (accents, casse et ponctuation ignorés, titres alternatifs inclus) est commun, que les types sont compatibles et que les années sont égales ou que l'une est inconnue ;
 3. jamais si les deux côtés ont des ids différents dans le même catalogue.
 
+Le synopsis du titre fusionné n'est plus « le premier non vide par priorité » : `SynopsisSelector` écarte les textes vides ou génériques, préfère le français à qualité comparable (`Media.synopsisLanguage`), et ne renvoie rien si aucun texte n'est utilisable. TMDB demande l'aperçu anglais en repli, une seule fois et uniquement dans `details()`, quand l'aperçu français est vide.
+
 Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la source de plus haute `metadataPriority` qui les connaît (TMDB 100 > Kitsu 80 > Jellyfin 50 > Anime-Sama 20 > Internet Archive 10).
 
 ### Sources livrées
@@ -196,6 +204,17 @@ Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la sou
 2. Ajouter `MonProvider(context)` dans `ProviderRegistry.create`.
 
 C'est tout. La recherche, les rangées, la fiche, le choix de source, le lecteur et les Réglages (activation et champs de configuration) prennent la nouvelle source en compte automatiquement.
+
+### Erreurs typées
+
+`ProviderError` distingue `Network`, `Http`, `Parsing`, `NotConfigured`, `NotFound`, `Timeout`, `Unauthorized` et `Unknown`. Un 401/403 de TMDB ou de Jellyfin devient `Unauthorized` : la recherche affiche une note séparée (« TMDB : jeton refusé ou invalide — vérifiez la configuration dans Réglages ») pendant que les résultats des autres sources restent visibles.
+
+### Secrets et sécurité réseau
+
+- **Secrets chiffrés.** Les champs `secret = true` d'une source (jeton TMDB, clé d'API Jellyfin) sont stockés chiffrés en AES-GCM avec une clé de l'Android Keystore (`enc:v1:…`). Une valeur illisible (clé perdue, restauration sur un autre appareil) est considérée comme absente : jamais de plantage. Une valeur en clair héritée est rechiffrée à la première lecture.
+- **Jeton TMDB hors de l'APK.** Il est saisi dans l'application (écran de premier lancement ou Réglages) et n'est plus compilé. L'écran de premier lancement n'apparaît qu'une fois, et « Continuer sans TMDB » reste possible.
+- **Hôtes privés.** `HostClassifier` est la règle unique : Jellyfin n'accepte le HTTP en clair que vers un hôte local (adresse privée, `.local`, nom sans point, Tailscale `100.64/10`), et le connecteur Anime-Sama refuse de se connecter à un hôte local.
+- **Client Anime-Sama.** Redirections suivies seulement vers l'allow-list (hôtes officiels pour le catalogue, hôte du lecteur pour les lecteurs), alias officiels ramenés à l'hôte actif, HTTPS exigé, et `SafeDns` contre le DNS-rebinding. L'espacement de 3 s entre requêtes est conservé.
 
 ## 6. Navigation et état
 
@@ -242,7 +261,7 @@ sequenceDiagram
 | `search_history` | Recherches récentes |
 | `cache_entries` (base `darkflix-cache`) | Cache persistant des réponses (avec expiration) |
 
-`darkflix-library` (version 2) contient les données de l'utilisateur ; la migration 1→2 en a retiré le cache, déplacé dans `darkflix-cache` (version 1) pour qu'il ne soit pas sauvegardé. Les préférences de lecture (`darkflix_player`) et la bibliothèque `darkflix-library` sont sauvegardées par Android Backup. Le cache provider `darkflix-cache` et les réglages des sources (`darkflix_providers`, qui contiennent les clés d'API) ne le sont jamais.
+`darkflix-library` (version 2) contient les données de l'utilisateur ; la migration 1→2 en a retiré le cache, déplacé dans `darkflix-cache` (version 1) pour qu'il ne soit pas sauvegardé. Le drapeau de configuration TMDB est dans `darkflix_setup`. Les préférences de lecture (`darkflix_player`) et la bibliothèque `darkflix-library` sont sauvegardées par Android Backup. Le cache provider `darkflix-cache` et les réglages des sources (`darkflix_providers`, qui contiennent les clés d'API) ne le sont jamais.
 
 ## 8. Lecture
 
@@ -250,7 +269,8 @@ sequenceDiagram
 - **Reprise automatique** à la position enregistrée, sauvegarde périodique, et pause quand l'application passe en arrière-plan.
 - **Pistes.** Qualité, audio et sous-titres (dont « désactivés »), avec langues préférées mémorisées. Vitesse de lecture.
 - **Robustesse.** « Source suivante » en cas d'erreur, et reprise à la dernière position.
-- **Épisodes.** Épisode suivant automatique, avec compte à rebours annulable.
+- **Épisodes.** Épisode suivant automatique, avec compte à rebours annulable. Au changement d'épisode sur place, la session est remise au nouveau `PlayerViewModel` sans double chargement.
+- **Télécommande** (`PlaybackInteraction`). Sur la vidéo nue : gauche/droite avancent de 10 s, avec accélération quand la touche reste enfoncée (jusqu'à ×6), OK met en pause, haut/bas affichent les commandes. Sur la timeline, gauche/droite avancent. Retour ferme d'abord le panneau de réglages, puis quitte le lecteur. Les commandes ne se masquent que pendant la lecture.
 - **Sources `WEB_EMBED`.** WebView isolée, détruite à la sortie.
 
 ## 9. Performances
