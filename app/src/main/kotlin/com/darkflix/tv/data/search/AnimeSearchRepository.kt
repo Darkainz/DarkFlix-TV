@@ -281,7 +281,8 @@ class AnimeSearchRepository(
                 preferredCatalogQuery(userQuery, canonicalQuery, pendingMatches.first().metadata),
             )
             if (fallbackQuery.length >= MIN_QUERY_LENGTH &&
-                catalogSearchKey(fallbackQuery) != catalogSearchKey(userQuery)
+                catalogSearchKey(fallbackQuery) != catalogSearchKey(userQuery) &&
+                catalogError?.isConnectionFailure() != true
             ) {
                 when (val fallback = captureSearchAttempt { loadCatalogResults(fallbackQuery) }) {
                     is SearchAttempt.Success -> {
@@ -429,8 +430,11 @@ class AnimeSearchRepository(
             catalogProvider.findBySlug(animeSamaSearchQuery(userQuery))
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
-            null // the text search below will report a real outage
+        } catch (failure: IOException) {
+            // A server error on one page does not say the search endpoint is down: try it. A connection
+            // that cannot be made would fail again, minutes of timeouts later: report it right away.
+            if (failure.isConnectionFailure()) return CatalogLookup(null, SearchAttempt.Failure(failure))
+            null
         }
         if (direct != null) return CatalogLookup(direct, SearchAttempt.Success(listOf(direct.entry)))
         return CatalogLookup(null, captureSearchAttempt { loadCatalogResults(userQuery) })
@@ -666,3 +670,6 @@ class AnimeSearchRepository(
 /** `Beast Tamer` becomes `beast-tamer`, the form of a catalogue slug and of a hyphenated site search. */
 internal fun animeSamaSearchQuery(title: String): String =
     normalizeAnimeTitle(title).replace(' ', '-').trim('-')
+
+/** True when no HTTP answer came back at all (DNS, connection, TLS, timeout): asking again is pointless. */
+private fun Throwable.isConnectionFailure(): Boolean = this is IOException && this !is AnimeSamaHttpException

@@ -3,6 +3,7 @@ package com.darkflix.tv.providers.animesama
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSource
 import com.darkflix.tv.data.catalog.AnimeSamaDetails
 import com.darkflix.tv.data.catalog.AnimeSamaEpisode
+import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaPlayback
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
@@ -22,6 +23,7 @@ import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.provider.InMemoryProviderSettings
 import com.darkflix.tv.provider.ProviderContext
+import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamRequest
@@ -35,6 +37,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.io.InterruptedIOException
 
 class AnimeSamaProviderTest {
     private val base = "https://anime-sama.tv/catalogue/demo/"
@@ -201,6 +205,48 @@ class AnimeSamaProviderTest {
     }
 
     @Test
+    fun aFailedCatalogueConnectionBecomesATypedProviderErrorWithAFrenchMessage() = runTest {
+        val kitsu = KitsuMetadata("42", "Demo", emptyList(), null, emptyList(), subtype = "TV")
+        suspend fun searchWith(failure: IOException): ProviderError {
+            val failing = FakeSite(site.details, searchFailure = failure)
+            val result = provider(failing, playback, metadata = FakeMetadata(listOf(kitsu)))
+                .search("Demo", setOf(MediaType.ANIME))
+            return (result as ProviderResult.Failure).error
+        }
+
+        val network = searchWith(IOException("offline"))
+        assertTrue(network is ProviderError.Network)
+        assertTrue(network.message.contains("Connexion impossible"))
+
+        val timeout = searchWith(InterruptedIOException("timeout"))
+        assertTrue(timeout is ProviderError.Timeout)
+        assertTrue(timeout.message.contains("trop de temps"))
+
+        val http = searchWith(AnimeSamaHttpException(503))
+        assertEquals(503, (http as ProviderError.Http).code)
+        assertTrue(http.message.contains("503"))
+    }
+
+    @Test
+    fun aFailedDetailsRequestIsTypedToo() = runTest {
+        val failing = FakeSite(site.details, detailFailure = AnimeSamaHttpException(429))
+        val result = provider(failing, playback)
+            .details(ProviderRef("anime-sama", "demo", base)) as ProviderResult.Failure
+
+        assertEquals(429, (result.error as ProviderError.Http).code)
+        assertTrue(result.error.message.contains("Trop de requêtes"))
+    }
+
+    @Test
+    fun aMissingPageStaysNotFoundAndNotAnHttpError() = runTest {
+        val failing = FakeSite(site.details, detailFailure = AnimeSamaHttpException(404))
+        val result = provider(failing, playback)
+            .details(ProviderRef("anime-sama", "demo", base)) as ProviderResult.Failure
+
+        assertTrue(result.error is ProviderError.NotFound)
+    }
+
+    @Test
     fun searchIgnoresNonAnimeTypes() = runTest {
         assertEquals(ProviderResult.Success(emptyList<Media>()), provider.search("Demo", setOf(MediaType.MOVIE)))
     }
@@ -254,13 +300,19 @@ class AnimeSamaProviderTest {
         val details: AnimeSamaDetails,
         private val languageSeasons: Map<String, List<AnimeSamaSeason>> = emptyMap(),
         private val entries: List<AnimeSamaSearchEntry> = emptyList(),
+        private val searchFailure: IOException? = null,
+        private val detailFailure: IOException? = null,
     ) : AnimeSamaCatalogSource {
         var detailCalls = 0
 
-        override suspend fun search(query: String) = entries
+        override suspend fun search(query: String): List<AnimeSamaSearchEntry> {
+            searchFailure?.let { throw it }
+            return entries
+        }
 
         override suspend fun getDetails(entry: AnimeSamaSearchEntry): AnimeSamaDetails {
             detailCalls++
+            detailFailure?.let { throw it }
             return details
         }
 
