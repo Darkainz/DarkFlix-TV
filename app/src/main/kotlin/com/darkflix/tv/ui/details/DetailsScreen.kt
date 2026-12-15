@@ -219,8 +219,7 @@ private fun DetailsHeader(
         )
         Column(
             modifier = Modifier
-                .weight(1f)
-                .padding(end = 160.dp),
+                .weight(1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(

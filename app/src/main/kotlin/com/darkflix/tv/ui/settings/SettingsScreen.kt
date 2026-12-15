@@ -43,7 +43,11 @@ private data class EditingField(val providerId: String, val field: ConfigFieldUi
 
 /** Data action waiting for confirmation. */
 private enum class DataAction(val title: String, val message: String, val confirm: String) {
-    CACHE("Vider le cache ?", "Les rangées et recherches en cache seront rechargées depuis les sources.", "Vider"),
+    CACHE(
+        "Vider le cache ?",
+        "Les données mises en cache seront supprimées et récupérées lors de leur prochaine consultation.",
+        "Vider",
+    ),
     HISTORY(
         "Effacer l’historique ?",
         "Les positions de lecture, « Continuer à regarder » et les titres vus récemment seront supprimés. " +
@@ -72,7 +76,7 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = DarkFlixSpacing.ScreenHorizontal,
-            end = DarkFlixSpacing.ScreenHorizontal * 4,
+            end = DarkFlixSpacing.ScreenHorizontal,
             top = DarkFlixSpacing.ScreenVertical,
             bottom = 64.dp,
         ),

@@ -68,6 +68,19 @@ fun LibraryScreen(
     // Initial focus on the selected tab; back from a title puts it on that title again.
     LaunchedEffect(Unit) { focus.restore() }
 
+    val selectedState = when (state.tab) {
+        LibraryTab.FAVORITES -> state.favorites
+        LibraryTab.CONTINUE -> state.continueWatching
+        LibraryTab.HISTORY -> state.history
+        LibraryTab.RECENT -> state.recentlyViewed
+    }
+    LaunchedEffect(state.tab, selectedState) {
+        if (selectedState is UiState.Empty || selectedState is UiState.Error) {
+            // An emptied grid removes its focused card. Return D-pad focus to the selected tab.
+            focus.restore()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
