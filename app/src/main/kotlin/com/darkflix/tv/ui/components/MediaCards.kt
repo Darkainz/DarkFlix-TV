@@ -33,11 +33,12 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.DarkFlixCardTitleStyle
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSizes
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.Void
 
 /**
  * Image that walks a list of candidate URLs: when one fails, the next one is tried; when all fail (or
@@ -87,14 +88,18 @@ fun MediaPosterCard(
     subtitle: String? = media.releaseYear?.let { "$it · ${media.badgeLabel}" } ?: media.badgeLabel,
     width: Dp = DarkFlixSizes.PosterWidth,
 ) {
+    var focused by remember(media.id) { mutableStateOf(false) }
     Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DarkFlixCard(
             onClick = onClick,
             onLongClick = onLongClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(width * 1.5f)
-                .onFocusChanged { if (it.isFocused) onFocused?.invoke() },
+                .height(width * (DarkFlixSizes.PosterHeight / DarkFlixSizes.PosterWidth))
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocused?.invoke()
+                },
         ) {
             FallbackImage(
                 urls = posterUrls(media),
@@ -117,16 +122,16 @@ fun MediaPosterCard(
         Column {
             Text(
                 text = media.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = DarkFlixTextPrimary,
+                style = DarkFlixCardTitleStyle,
+                color = Bone,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DarkFlixTextMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (focused) Bone else Mist,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -149,14 +154,18 @@ fun ContinueWatchingCard(
     onLongClick: (() -> Unit)? = null,
     width: Dp = DarkFlixSizes.LandscapeWidth,
 ) {
+    var focused by remember(media.id) { mutableStateOf(false) }
     Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DarkFlixCard(
             onClick = onClick,
             onLongClick = onLongClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(width * 9f / 16f)
-                .onFocusChanged { if (it.isFocused) onFocused?.invoke() },
+                .height(width * (DarkFlixSizes.LandscapeHeight / DarkFlixSizes.LandscapeWidth))
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocused?.invoke()
+                },
         ) {
             FallbackImage(
                 urls = backdropUrls(media),
@@ -167,34 +176,37 @@ fun ContinueWatchingCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(64.dp)
                     .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))),
-            )
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Void.copy(alpha = 0.95f)))),
+            ) {
+                Text(
+                    text = media.title,
+                    style = DarkFlixCardTitleStyle,
+                    color = Bone,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
+                )
+            }
             WatchProgressBar(
                 fraction = progress.fraction,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
-        Column {
-            Text(
-                text = media.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = DarkFlixTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = MediaFormat.progressLabel(progress),
-                style = MaterialTheme.typography.labelSmall,
-                color = DarkFlixTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = MediaFormat.progressLabel(progress),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (focused) Bone else Mist,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -210,7 +222,7 @@ fun SeeAllCard(
             onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(width * 1.5f),
+                .height(width * (DarkFlixSizes.PosterHeight / DarkFlixSizes.PosterWidth)),
             shape = DarkFlixShapes.Card,
         ) {
             Column(

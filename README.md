@@ -53,3 +53,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance
 ## License
 
 The LiliWatch source code is licensed under the MIT License; see [LICENSE](LICENSE). Third-party services, trademarks, artwork, and media remain subject to their respective owners' terms and rights.
+
+The bundled [Inter](https://github.com/google/fonts/tree/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/inter) font by Rasmus Andersson and [Cormorant Garamond](https://github.com/google/fonts/tree/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/cormorantgaramond) by Christian Thalmann are licensed under the SIL Open Font License 1.1; see [the font licenses](app/src/main/assets/licenses/).

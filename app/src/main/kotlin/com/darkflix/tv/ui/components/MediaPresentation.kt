@@ -3,12 +3,13 @@ package com.darkflix.tv.ui.components
 import androidx.compose.ui.graphics.Color
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.ui.theme.Ember
 
 // Presentation-only facts derived from a Media. They used to live in the domain model (a Compose Color
 // in the domain); keeping them here leaves the domain serializable and UI-free.
 
 private val ACCENTS = listOf(
-    Color(0xFFD7263D),
+    Ember,
     Color(0xFF6366F1),
     Color(0xFF14B8A6),
     Color(0xFFF59E0B),

@@ -383,7 +383,7 @@ private fun CastRow(cast: List<CastMember>, focus: FocusMemory) {
                         )
                         Text(
                             text = member.role.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = DarkFlixTextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

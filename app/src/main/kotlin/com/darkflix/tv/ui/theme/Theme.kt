@@ -5,20 +5,20 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
 
 private val DarkFlixDarkColorScheme = darkColorScheme(
-    primary = DarkFlixPrimary,
-    onPrimary = DarkFlixOnPrimary,
-    primaryContainer = DarkFlixPrimaryContainer,
-    onPrimaryContainer = DarkFlixTextPrimary,
-    secondary = DarkFlixSecondary,
-    onSecondary = DarkFlixTextPrimary,
-    background = DarkFlixBackground,
-    onBackground = DarkFlixTextPrimary,
-    surface = DarkFlixSurface,
-    onSurface = DarkFlixTextPrimary,
-    surfaceVariant = DarkFlixSurfaceVariant,
-    onSurfaceVariant = DarkFlixTextSecondary,
-    error = DarkFlixError,
-    onError = DarkFlixBackground,
+    primary = Ember,
+    onPrimary = OnEmber,
+    primaryContainer = Ember,
+    onPrimaryContainer = OnEmber,
+    secondary = Mist,
+    onSecondary = Void,
+    background = Void,
+    onBackground = Bone,
+    surface = Umbra,
+    onSurface = Bone,
+    surfaceVariant = Glass15,
+    onSurfaceVariant = BoneSoft,
+    error = Error,
+    onError = Void,
 )
 
 @Composable

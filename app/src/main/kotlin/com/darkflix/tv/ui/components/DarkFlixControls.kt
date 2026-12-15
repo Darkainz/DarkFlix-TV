@@ -1,5 +1,9 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,13 +19,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -31,26 +53,112 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import com.darkflix.tv.ui.theme.DarkFlixBackground
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
 import com.darkflix.tv.ui.theme.DarkFlixFocus
-import com.darkflix.tv.ui.theme.DarkFlixFocusBorder
-import com.darkflix.tv.ui.theme.DarkFlixPrimary
-import com.darkflix.tv.ui.theme.DarkFlixPrimaryContainer
+import com.darkflix.tv.ui.theme.DarkFlixPrimaryButtonStyle
+import com.darkflix.tv.ui.theme.DarkFlixSettingsRowTitleStyle
 import com.darkflix.tv.ui.theme.DarkFlixShapes
-import com.darkflix.tv.ui.theme.DarkFlixSubtleBorder
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceElevated
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceVariant
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Glass10
+import com.darkflix.tv.ui.theme.Glass15
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.OnEmber
+import com.darkflix.tv.ui.theme.Umbra
+import com.darkflix.tv.ui.theme.Void
 
-/** Border drawn around every focused DarkFlix element. */
-private fun focusBorder(shape: Shape) = Border(BorderStroke(DarkFlixFocus.BorderWidth, DarkFlixFocusBorder), shape = shape)
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShapeOutline(
+    outline: Outline,
+    brush: Brush,
+    style: DrawStyle = Fill,
+) {
+    when (outline) {
+        is Outline.Rectangle -> drawRect(brush, topLeft = outline.rect.topLeft, size = outline.rect.size, style = style)
+        is Outline.Rounded -> drawRoundRect(
+            brush,
+            topLeft = Offset(outline.roundRect.left, outline.roundRect.top),
+            size = Size(outline.roundRect.width, outline.roundRect.height),
+            cornerRadius = outline.roundRect.topLeftCornerRadius,
+            style = style,
+        )
+        is Outline.Generic -> drawPath(outline.path, brush, style = style)
+    }
+}
+
+private const val GLOW_LAYERS = 8
+private const val GLOW_LAYER_ALPHA = 0.35f
+
+/** Draws the shared focus halo and ring used by interactive base components. */
+@Composable
+internal fun Modifier.darkFlixFocusTreatment(
+    shape: Shape,
+    focused: Boolean,
+    glowAlpha: Float = 0.45f,
+    ringWidth: Dp = 1.5.dp,
+    ringAlpha: Float = 1f,
+    baseRingWidth: Dp = 1.dp,
+    doubleRing: Boolean = false,
+): Modifier {
+    val progress by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "darkflix-focus",
+    )
+
+    return drawBehind {
+        if (progress > 0f) {
+            // Soft halo without blur: stacked outlines, each wider and fainter than the previous one,
+            // so the glow fades to nothing at its outer edge instead of ending on a hard border.
+            val spread = 30.dp.toPx()
+            val offsetY = 6.dp.toPx()
+            for (layer in 1..GLOW_LAYERS) {
+                val grow = spread * layer / GLOW_LAYERS
+                val layerSize = Size(size.width + grow * 2, size.height + grow * 2)
+                val outline = shape.createOutline(layerSize, layoutDirection, this)
+                val fade = 1f - (layer - 1f) / GLOW_LAYERS
+                val brush = SolidColor(Ember.copy(alpha = glowAlpha * progress * GLOW_LAYER_ALPHA * fade * fade))
+                withTransform({
+                    translate(left = -grow, top = -grow + offsetY)
+                }) {
+                    drawShapeOutline(outline, brush)
+                }
+            }
+        }
+    }.drawWithContent {
+        drawContent()
+        val outline = shape.createOutline(size, layoutDirection, this)
+        if (progress > 0f) {
+            if (doubleRing) {
+                drawShapeOutline(outline, SolidColor(Void), style = Stroke(width = 2.dp.toPx()))
+                inset(2.dp.toPx(), 2.dp.toPx()) {
+                    val innerOutline = shape.createOutline(size, layoutDirection, this)
+                    drawShapeOutline(
+                        innerOutline,
+                        SolidColor(Bone.copy(alpha = progress)),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            } else {
+                drawShapeOutline(
+                    outline,
+                    SolidColor(Ember.copy(alpha = ringAlpha * progress)),
+                    style = Stroke(width = ringWidth.toPx()),
+                )
+            }
+        } else if (baseRingWidth > 0.dp) {
+            drawShapeOutline(
+                outline,
+                SolidColor(Bone.copy(alpha = 0.1f)),
+                style = Stroke(width = baseRingWidth.toPx()),
+            )
+        }
+    }
+}
 
 /**
- * Focusable card: the single place that defines how a focused card looks (bright border + scale-up).
- * Every card of the app (posters, landscape cards, episodes, settings rows) is built on it.
+ * Focusable card: the shared card focus treatment used by posters, landscape cards, episodes and settings.
  */
 @Composable
 fun DarkFlixCard(
@@ -59,28 +167,42 @@ fun DarkFlixCard(
     onLongClick: (() -> Unit)? = null,
     shape: Shape = DarkFlixShapes.Card,
     focusedScale: Float = DarkFlixFocus.CardScale,
-    containerColor: Color = DarkFlixSurface,
-    focusedContainerColor: Color = DarkFlixSurfaceVariant,
+    containerColor: Color = Umbra,
+    focusedContainerColor: Color = Glass15,
+    focusedGlowAlpha: Float = 0.45f,
+    focusedRingAlpha: Float = 1f,
+    baseRingWidth: Dp = 1.dp,
+    focusOverride: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = modifier,
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .darkFlixFocusTreatment(
+                shape = shape,
+                focused = focused || focusOverride,
+                glowAlpha = focusedGlowAlpha,
+                ringAlpha = focusedRingAlpha,
+                baseRingWidth = baseRingWidth,
+            ),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = containerColor,
-            contentColor = DarkFlixTextPrimary,
+            contentColor = Bone,
             focusedContainerColor = focusedContainerColor,
-            focusedContentColor = DarkFlixTextPrimary,
+            focusedContentColor = Bone,
             pressedContainerColor = focusedContainerColor,
-            pressedContentColor = DarkFlixTextPrimary,
+            pressedContentColor = Bone,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusedScale),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, DarkFlixSubtleBorder.copy(alpha = 0.5f)), shape = shape),
-            focusedBorder = focusBorder(shape),
-            pressedBorder = focusBorder(shape),
+            border = transparentBorder,
+            focusedBorder = transparentBorder,
+            pressedBorder = transparentBorder,
         ),
         content = content,
     )
@@ -89,11 +211,7 @@ fun DarkFlixCard(
 /** Visual weight of a [DarkFlixButton]. */
 enum class DarkFlixButtonStyle { Primary, Secondary }
 
-/**
- * TV button with the DarkFlix focus treatment. Primary is the crimson call to action ("Lecture"),
- * Secondary the translucent one ("Détails", "Ma liste"). A focused secondary button turns light, so the
- * focus position is obvious even on a busy backdrop.
- */
+/** TV button with a single shared focus ring and glow treatment. */
 @Composable
 fun DarkFlixButton(
     text: String,
@@ -103,47 +221,75 @@ fun DarkFlixButton(
     style: DarkFlixButtonStyle = DarkFlixButtonStyle.Secondary,
     enabled: Boolean = true,
 ) {
-    val colors = when (style) {
-        DarkFlixButtonStyle.Primary -> ButtonDefaults.colors(
-            containerColor = DarkFlixPrimary,
-            contentColor = Color.White,
-            focusedContainerColor = DarkFlixPrimary,
-            focusedContentColor = Color.White,
-            pressedContainerColor = DarkFlixPrimaryContainer,
-            pressedContentColor = Color.White,
-            disabledContainerColor = DarkFlixSurfaceVariant,
-            disabledContentColor = DarkFlixTextMuted,
-        )
-        DarkFlixButtonStyle.Secondary -> ButtonDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.12f),
-            contentColor = DarkFlixTextPrimary,
-            focusedContainerColor = DarkFlixTextPrimary,
-            focusedContentColor = DarkFlixBackground,
-            pressedContainerColor = DarkFlixTextSecondary,
-            pressedContentColor = DarkFlixBackground,
-            disabledContainerColor = DarkFlixSurfaceVariant,
-            disabledContentColor = DarkFlixTextMuted,
-        )
+    var focused by remember { mutableStateOf(false) }
+    val emberState = style == DarkFlixButtonStyle.Primary || focused
+    val targetContainer = when {
+        !enabled -> Glass15
+        emberState -> Ember
+        else -> Glass10
     }
+    val targetContent = when {
+        !enabled -> Mist
+        emberState -> OnEmber
+        else -> Bone
+    }
+    val containerColor by animateColorAsState(
+        targetValue = targetContainer,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "darkflix-button-container",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = targetContent,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "darkflix-button-content",
+    )
+    val shape = DarkFlixShapes.Button
+    val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .darkFlixFocusTreatment(
+                shape = shape,
+                focused = focused,
+                glowAlpha = 0.55f,
+                doubleRing = true,
+                baseRingWidth = 0.dp,
+            ),
         enabled = enabled,
-        scale = ButtonDefaults.scale(focusedScale = DarkFlixFocus.ButtonScale),
-        shape = ButtonDefaults.shape(shape = DarkFlixShapes.Button),
-        colors = colors,
-        border = ButtonDefaults.border(focusedBorder = focusBorder(DarkFlixShapes.Button)),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
+        shape = ButtonDefaults.shape(shape = shape),
+        colors = ButtonDefaults.colors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            focusedContainerColor = containerColor,
+            focusedContentColor = contentColor,
+            pressedContainerColor = containerColor,
+            pressedContentColor = contentColor,
+            disabledContainerColor = containerColor,
+            disabledContentColor = contentColor,
+        ),
+        border = ButtonDefaults.border(
+            border = transparentBorder,
+            focusedBorder = transparentBorder,
+            pressedBorder = transparentBorder,
+        ),
         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
     ) {
         if (icon != null) {
             Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Box(Modifier.width(8.dp))
+            Box(Modifier.width(DarkFlixSpacing.ButtonGap))
         }
-        Text(text = text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Text(
+            text = text,
+            style = if (emberState) DarkFlixPrimaryButtonStyle else MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1,
+        )
     }
 }
 
-/** Selectable chip used for filters and tabs. Selected = crimson; focused = border + scale. */
+/** Selectable chip used for filters and season choices. */
 @Composable
 fun DarkFlixChip(
     text: String,
@@ -151,24 +297,45 @@ fun DarkFlixChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val emberState = selected || focused
+    val containerColor by animateColorAsState(
+        targetValue = if (emberState) Ember else Glass08,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "darkflix-chip-container",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (emberState) OnEmber else Mist,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "darkflix-chip-content",
+    )
+    val shape = DarkFlixShapes.Chip
+    val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape = DarkFlixShapes.Chip),
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .darkFlixFocusTreatment(shape = shape, focused = focused, baseRingWidth = 0.dp),
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) DarkFlixPrimary else DarkFlixSurfaceElevated,
-            contentColor = if (selected) Color.White else DarkFlixTextSecondary,
-            focusedContainerColor = if (selected) DarkFlixPrimary else DarkFlixSurfaceVariant,
-            focusedContentColor = Color.White,
-            pressedContainerColor = DarkFlixPrimaryContainer,
-            pressedContentColor = Color.White,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            focusedContainerColor = containerColor,
+            focusedContentColor = contentColor,
+            pressedContainerColor = Ember,
+            pressedContentColor = OnEmber,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = DarkFlixFocus.ChipScale),
-        border = ClickableSurfaceDefaults.border(focusedBorder = focusBorder(DarkFlixShapes.Chip)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        border = ClickableSurfaceDefaults.border(
+            border = transparentBorder,
+            focusedBorder = transparentBorder,
+            pressedBorder = transparentBorder,
+        ),
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
         )
@@ -203,21 +370,18 @@ fun WatchProgressBar(fraction: Float, modifier: Modifier = Modifier) {
         modifier = modifier
             .height(4.dp)
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.25f)),
+            .background(Bone.copy(alpha = 0.2f)),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .height(4.dp)
-                .background(DarkFlixPrimary),
+                .background(Ember),
         )
     }
 }
 
-/**
- * Focusable settings row with a title, an optional description and a trailing value or switch.
- * The whole row is the click target, which is what a D-pad user expects.
- */
+/** Focusable settings row with a title, optional description, and a trailing value or switch. */
 @Composable
 fun SettingsRow(
     title: String,
@@ -230,23 +394,27 @@ fun SettingsRow(
     DarkFlixCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        focusedScale = DarkFlixFocus.ListItemScale,
-        containerColor = DarkFlixSurface,
+        shape = DarkFlixShapes.SettingsRow,
+        focusedScale = 1f,
+        containerColor = Glass08,
+        focusedContainerColor = Glass15,
+        focusedGlowAlpha = 0.35f,
+        baseRingWidth = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall, color = DarkFlixTextPrimary)
+                Text(text = title, style = DarkFlixSettingsRowTitleStyle, color = Bone)
                 if (!description.isNullOrBlank()) {
                     Text(
                         text = description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = DarkFlixTextSecondary,
+                        color = Mist,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -256,7 +424,7 @@ fun SettingsRow(
                 Text(
                     text = value,
                     style = MaterialTheme.typography.labelLarge,
-                    color = DarkFlixTextSecondary,
+                    color = BoneSoft,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 8.dp),
@@ -275,7 +443,7 @@ fun SwitchIndicator(checked: Boolean, modifier: Modifier = Modifier) {
             .width(46.dp)
             .height(26.dp)
             .clip(CircleShape)
-            .background(if (checked) DarkFlixPrimary else DarkFlixSurfaceVariant)
+            .background(if (checked) Ember else Glass15)
             .padding(3.dp),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
@@ -283,7 +451,7 @@ fun SwitchIndicator(checked: Boolean, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .size(20.dp)
                 .clip(CircleShape)
-                .background(if (checked) Color.White else DarkFlixTextMuted),
+                .background(Bone),
         )
     }
 }

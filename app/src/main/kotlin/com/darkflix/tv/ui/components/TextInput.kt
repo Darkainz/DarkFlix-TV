@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
@@ -39,12 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.ui.theme.DarkFlixFocus
-import com.darkflix.tv.ui.theme.DarkFlixPrimary
 import com.darkflix.tv.ui.theme.DarkFlixShapes
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceElevated
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Mist
 
 /**
  * Text field that behaves well with a remote and the on-screen keyboard.
@@ -99,31 +100,36 @@ fun DarkFlixTextField(
     DarkFlixCard(
         onClick = { editing = true },
         modifier = modifier.focusRequester(boxFocusRequester),
-        shape = DarkFlixShapes.Button,
-        focusedScale = DarkFlixFocus.ListItemScale,
-        containerColor = DarkFlixSurfaceElevated,
-        focusedContainerColor = DarkFlixSurfaceElevated,
+        shape = DarkFlixShapes.SearchField,
+        focusedScale = 1f,
+        containerColor = Glass08,
+        focusedContainerColor = Glass08,
+        focusedGlowAlpha = 0.25f,
+        focusedRingAlpha = 0.5f,
+        baseRingWidth = 0.dp,
+        focusOverride = editing,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 54.dp)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap),
         ) {
             if (leadingIcon != null) {
-                Icon(leadingIcon, contentDescription = null, tint = DarkFlixTextMuted, modifier = Modifier.size(24.dp))
+                Icon(leadingIcon, contentDescription = null, tint = Mist, modifier = Modifier.size(24.dp))
             }
             Box(modifier = Modifier.weight(1f)) {
                 if (value.isEmpty()) {
-                    Text(text = placeholder, style = MaterialTheme.typography.bodyLarge, color = DarkFlixTextMuted)
+                    Text(text = placeholder, style = MaterialTheme.typography.bodyLarge, color = Mist)
                 }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = DarkFlixTextPrimary),
-                    cursorBrush = SolidColor(DarkFlixPrimary),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Bone),
+                    cursorBrush = SolidColor(Ember),
                     visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(
                         imeAction = imeAction,

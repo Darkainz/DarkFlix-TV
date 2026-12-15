@@ -27,14 +27,14 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.ui.theme.DarkFlixError
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.Error
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.Umbra
 
 /** Title of a horizontal row, aligned with the screen's safe margin. */
 @Composable
@@ -44,11 +44,11 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: String
             .fillMaxWidth()
             .padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
     ) {
-        Text(text = title, style = MaterialTheme.typography.headlineSmall, color = DarkFlixTextPrimary)
+        Text(text = title, style = MaterialTheme.typography.headlineSmall, color = Bone)
         if (trailing != null) {
-            Text(text = trailing, style = MaterialTheme.typography.labelMedium, color = DarkFlixTextMuted)
+            Text(text = trailing, style = MaterialTheme.typography.labelMedium, color = Mist)
         }
     }
 }
@@ -63,7 +63,7 @@ fun RowSkeleton(
 ) {
     Row(
         modifier = modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
-        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
     ) {
         repeat(count) {
             ArtworkLoadingPlaceholder(
@@ -86,16 +86,16 @@ fun InlineError(
         modifier = modifier
             .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
             .clip(DarkFlixShapes.Card)
-            .background(DarkFlixSurface)
+            .background(Umbra)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Icon(Icons.Filled.Warning, contentDescription = null, tint = DarkFlixError, modifier = Modifier.size(22.dp))
+        Icon(Icons.Filled.Warning, contentDescription = null, tint = Error, modifier = Modifier.size(22.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = DarkFlixTextSecondary,
+            color = BoneSoft,
             modifier = Modifier.widthIn(max = 520.dp),
         )
         DarkFlixButton(text = "Réessayer", onClick = onRetry, icon = Icons.Filled.Refresh)
@@ -126,18 +126,18 @@ fun FullScreenMessage(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
-                color = DarkFlixTextPrimary,
+                color = Bone,
                 textAlign = TextAlign.Center,
             )
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
-                color = DarkFlixTextSecondary,
+                color = BoneSoft,
                 textAlign = TextAlign.Center,
             )
             Row(
                 modifier = Modifier.padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap),
             ) {
                 if (primaryLabel != null && onPrimary != null) {
                     DarkFlixButton(

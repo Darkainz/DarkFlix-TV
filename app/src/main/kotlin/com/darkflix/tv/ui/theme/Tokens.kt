@@ -3,23 +3,30 @@ package com.darkflix.tv.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
-/** Shapes shared by every DarkFlix surface, so cards, buttons and chips look like one family. */
+/** Shapes shared by DarkFlix surfaces. */
 object DarkFlixShapes {
-    val Card = RoundedCornerShape(12.dp)
-    val Button = RoundedCornerShape(10.dp)
-    val Chip = RoundedCornerShape(50)
-    val Badge = RoundedCornerShape(6.dp)
-    val Dialog = RoundedCornerShape(18.dp)
-    val Rail = RoundedCornerShape(10.dp)
+    val Pill = RoundedCornerShape(50)
+    val Card = RoundedCornerShape(8.dp)
+    val SettingsRow = RoundedCornerShape(10.dp)
+    val Panel = RoundedCornerShape(10.dp)
+    val SearchField = RoundedCornerShape(12.dp)
+    val Dialog = RoundedCornerShape(14.dp)
+    val Badge = RoundedCornerShape(4.dp)
+
+    // Legacy aliases retained until their call sites migrate.
+    val Button = Pill
+    val Tab = Pill
+    val Chip = Pill
+    val SettingsValue = Pill
+    val Rail = Panel
 }
 
 /**
- * Focus feedback tokens. At ten feet the focused element must stand out without ambiguity:
- * a bright border plus a slight scale-up, identical across cards and buttons.
+ * Focus feedback tokens. The focus treatment itself is migrated with the base components in step 3.
  */
 object DarkFlixFocus {
-    val BorderWidth = 3.dp
-    const val CardScale = 1.06f
+    val BorderWidth = 1.5.dp
+    const val CardScale = 1.08f
     const val ListItemScale = 1.02f
     const val ButtonScale = 1.05f
     const val ChipScale = 1.04f
@@ -31,20 +38,26 @@ object DarkFlixSpacing {
     val ScreenHorizontal = 48.dp
     /** Vertical safe margin (5 % of 540 dp). */
     val ScreenVertical = 27.dp
+    val CardGap = 12.dp
+    val ButtonGap = 10.dp
     val RowGap = 28.dp
+    val TopBarHeight = 36.dp
+    val TopBarTop = 20.dp
+
+    /** Legacy spacing retained until existing screens migrate to CardGap or ButtonGap. */
     val ItemGap = 18.dp
-    /** Width of the collapsed navigation rail; content starts after it. */
+    /** Width of the collapsed navigation rail; replaced with the top bar at step 4. */
     val RailCollapsed = 84.dp
     val RailExpanded = 260.dp
 }
 
 /** Sizes of the recurring artwork formats. */
 object DarkFlixSizes {
-    val PosterWidth = 150.dp
-    val PosterHeight = 225.dp
-    val LandscapeWidth = 300.dp
-    val LandscapeHeight = 169.dp
-    val EpisodeThumbWidth = 192.dp
-    val EpisodeThumbHeight = 108.dp
+    val PosterWidth = 130.dp
+    val PosterHeight = 171.dp
+    val LandscapeWidth = 150.dp
+    val LandscapeHeight = 85.dp
+    val EpisodeThumbWidth = 205.dp
+    val EpisodeThumbHeight = 115.dp
     val CastPhoto = 96.dp
 }

@@ -20,7 +20,7 @@
 ### P0 — avant de distribuer l'application
 
 1. **Test de migration Room 1 → 2** sur appareil : les schémas sont exportés dans `app/schemas`, mais aucun test instrumenté ne les exerce.
-2. **Intégration continue** : un workflow GitHub Actions qui lance `:app:testDebugUnitTest :app:assembleDebug` à chaque push et à chaque pull request.
+2. **Intégration continue (en place)** : `.github/workflows/android-ci.yml` lance `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` sur les pull requests vers `main` et les push sur `main`.
 3. **Build de release** : signature, minification R8 et `proguard-rules.pro` (le fichier est référencé mais absent, `isMinifyEnabled` est à `false`).
 4. **Essai de Jellyfin sur un vrai serveur** : l'adaptateur n'a été testé qu'avec des réponses simulées. Il faut aussi tester un épisode suivant sur une série à flux direct.
 5. **Textes dans `strings.xml`** : tous les libellés sont aujourd'hui dans le code.

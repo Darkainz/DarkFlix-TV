@@ -183,7 +183,7 @@ private fun AdBlockHint(count: Int, modifier: Modifier = Modifier) {
     if (visible && text != null) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodySmall,
             color = DarkFlixTextMuted,
             modifier = modifier.padding(16.dp),
         )
