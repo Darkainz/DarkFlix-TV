@@ -17,15 +17,18 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 class TmdbMetadataProvider(
-    private val accessToken: String,
+    /** Read on every call, so a token entered or removed in Settings applies without a restart. */
+    private val tokenSource: () -> String?,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS)
         .build(),
 ) {
+    constructor(accessToken: String, client: OkHttpClient) : this({ accessToken }, client)
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val bearerToken = accessToken.trim()
+    private val bearerToken: String get() = tokenSource().orEmpty().trim()
     private val showIdCache = ConcurrentHashMap<String, Long>()
     private val seasonImageCache = ConcurrentHashMap<String, Map<Int, String>>()
 

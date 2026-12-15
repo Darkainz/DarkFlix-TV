@@ -1,6 +1,5 @@
 package com.darkflix.tv.providers.tmdb
 
-import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -40,7 +39,7 @@ class TmdbProvider internal constructor(
         description = "Catalogue et métadonnées (affiches, casting, saisons). Ce produit utilise l’API TMDB " +
             "mais n’est ni approuvé ni certifié par TMDB. Nécessite un jeton de lecture.",
         configFields = listOf(
-            ProviderConfigField("readAccessToken", "Jeton de lecture TMDB (v4)", secret = true, hint = "Optionnel si fourni au build"),
+            ProviderConfigField("readAccessToken", "Jeton de lecture TMDB (v4)", secret = true, hint = "Saisi dans l’application, stocké chiffré"),
         ),
     )
 
@@ -52,9 +51,7 @@ class TmdbProvider internal constructor(
     private val api = TmdbApi(context.httpClient, lenientJson, context.cache, baseUrl)
 
     private fun token(): String? =
-        (context.config(TmdbMapper.PROVIDER_ID, "readAccessToken")
-            ?: context.buildSecrets[AppContainer.TMDB_TOKEN_SECRET])
-            ?.trim()?.takeIf { it.isNotEmpty() }
+        context.config(TmdbMapper.PROVIDER_ID, "readAccessToken")?.trim()?.takeIf { it.isNotEmpty() }
 
     override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
         val token = token() ?: return ProviderResult.Unsupported

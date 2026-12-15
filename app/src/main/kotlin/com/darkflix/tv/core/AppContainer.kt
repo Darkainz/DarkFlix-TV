@@ -102,7 +102,6 @@ class AppContainer(context: Context) {
 
     companion object {
         /** Key of the optional build-time secrets map; the TMDB token is no longer built in, so it is normally absent. */
-        const val TMDB_TOKEN_SECRET = "tmdb.readAccessToken"
         private const val HTTP_CACHE_BYTES = 50L * 1024 * 1024
         private const val USER_AGENT = "DarkFlixTV/0.2 (Android TV)"
     }

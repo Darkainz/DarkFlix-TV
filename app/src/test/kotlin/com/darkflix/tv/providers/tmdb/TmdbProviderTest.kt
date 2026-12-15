@@ -1,6 +1,5 @@
 package com.darkflix.tv.providers.tmdb
 
-import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
@@ -46,6 +45,7 @@ class TmdbProviderTest {
     fun tearDown() = server.shutdown()
 
     private fun provider(token: String? = "tok", buildToken: String? = null): TmdbProvider {
+        // buildToken simulates a secret in ProviderContext.buildSecrets: it must never be used.
         val settings = InMemoryProviderSettings()
         if (token != null) settings.setConfigValue("tmdb", "readAccessToken", token)
         val context = ProviderContext(
@@ -53,7 +53,7 @@ class TmdbProviderTest {
             json = Json,
             cache = TwoLevelProviderCache(null),
             settings = settings,
-            buildSecrets = if (buildToken != null) mapOf(AppContainer.TMDB_TOKEN_SECRET to buildToken) else emptyMap(),
+            buildSecrets = if (buildToken != null) mapOf("tmdb.readAccessToken" to buildToken) else emptyMap(),
         )
         return TmdbProvider(context, server.url("/3").toString().trimEnd('/'))
     }
@@ -81,11 +81,11 @@ class TmdbProviderTest {
     }
 
     @Test
-    fun `build secret is used when no user token`() = runTest {
+    fun `a build-time secret is ignored because the token is never embedded`() = runTest {
         handler = { json(searchBody) }
         val result = provider(token = null, buildToken = "built").search("x")
-        assertTrue(result is ProviderResult.Success)
-        assertEquals("Bearer built", requests.single().getHeader("Authorization"))
+        assertEquals(ProviderResult.Unsupported, result)
+        assertEquals(0, requests.size)
     }
 
     @Test

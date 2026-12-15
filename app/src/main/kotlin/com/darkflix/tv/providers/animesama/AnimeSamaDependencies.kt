@@ -24,9 +24,6 @@ internal class AnimeSamaDependencies(
     val searchRepository: AnimeSearchRepository,
 ) {
     companion object {
-        /** Key under which the build stores the TMDB read token (see AppContainer). */
-        private const val TMDB_TOKEN_SECRET = "tmdb.readAccessToken"
-
         fun create(context: ProviderContext): AnimeSamaDependencies {
             // One client, hence one rate limiter, for the connector and the playback provider.
             // Redirects are not configured here: AnimeSamaHttpClient follows them only through its own
@@ -42,7 +39,7 @@ internal class AnimeSamaDependencies(
             )
             val site = AnimeSamaHtmlConnector(siteHttp)
             val metadata = KitsuMetadataProvider(context.httpClient)
-            val tmdb = TmdbMetadataProvider(context.buildSecrets[TMDB_TOKEN_SECRET].orEmpty(), context.httpClient)
+            val tmdb = TmdbMetadataProvider({ context.config("tmdb", "readAccessToken") }, context.httpClient)
             return AnimeSamaDependencies(
                 site = site,
                 playback = AnimeSamaPlaybackProvider(siteHttp),

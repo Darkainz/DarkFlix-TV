@@ -94,7 +94,7 @@ internal class TmdbApi(
         "$CACHE_PREFIX${path.trim('/')}?" + params.toSortedMap().entries.joinToString("&") { "${it.key}=${it.value}" }
 
     companion object {
-        const val CACHE_PREFIX = "tmdb:v1:"
+        const val CACHE_PREFIX = "tmdb:v2:"
     }
 }
 

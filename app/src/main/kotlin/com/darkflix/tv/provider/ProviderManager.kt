@@ -85,7 +85,7 @@ class ProviderManager(
             send(SearchProgress(trimmed, emptyList(), emptySet(), emptyMap(), done = true, noProviders = active.isEmpty()))
             return@channelFlow
         }
-        val cacheKey = "search:v2:${types.sorted().joinToString(",")}:${active.joinToString(",") { it.info.id }}:" +
+        val cacheKey = "search:v3:${types.sorted().joinToString(",")}:${active.joinToString(",") { it.info.id }}:" +
             activeCacheIdentity(active) + ":" +
             MediaMerger.normalizeTitle(trimmed)
         readCachedList(cacheKey)?.let { cached ->
@@ -155,7 +155,7 @@ class ProviderManager(
     suspend fun catalog(section: CatalogSection, forceRefresh: Boolean = false): CatalogResult {
         val active = enabled(ProviderCapability.CATALOG)
         if (active.isEmpty()) return CatalogResult(section, emptyList(), emptyMap())
-        val cacheKey = "catalog:v2:${section.name}:${active.joinToString(",") { it.info.id }}:" +
+        val cacheKey = "catalog:v3:${section.name}:${active.joinToString(",") { it.info.id }}:" +
             activeCacheIdentity(active)
         if (!forceRefresh) {
             readCachedList(cacheKey)?.let { return CatalogResult(section, it, emptyMap(), fromCache = true) }
