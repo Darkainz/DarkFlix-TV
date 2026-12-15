@@ -1,6 +1,5 @@
 package com.darkflix.tv.ui.player
 
-import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,9 +38,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -89,11 +85,15 @@ internal fun PlayerTopBar(title: String, headline: String, sourceLabel: String?,
     }
 }
 
-/** Callbacks of the transport bar. Episode callbacks are null when there is no such episode. */
+/**
+ * Callbacks of the transport bar. Episode callbacks are null when there is no such episode.
+ * [onTimelineFocusChanged] tells the screen when the seek bar gains or loses the focus: the screen owns
+ * the D-pad seeking (see [playbackKeyAction]).
+ */
 internal class TransportActions(
     val onPlayPause: () -> Unit,
     val onSeekBy: (Long) -> Unit,
-    val onSeekTo: (Long) -> Unit,
+    val onTimelineFocusChanged: (Boolean) -> Unit,
     val onPrevious: (() -> Unit)?,
     val onNext: (() -> Unit)?,
     val onOpenSettings: () -> Unit,
@@ -106,6 +106,7 @@ internal fun TransportBar(
     state: PlayerUiState,
     actions: TransportActions,
     playFocusRequester: FocusRequester,
+    timelineFocusRequester: FocusRequester,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 700.dp
@@ -122,9 +123,8 @@ internal fun TransportBar(
                 SeekBar(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
-                    onSeekTo = actions.onSeekTo,
-                    onInteraction = actions.onInteraction,
-                    modifier = Modifier.weight(1f),
+                    onFocusChanged = actions.onTimelineFocusChanged,
+                    modifier = Modifier.weight(1f).focusRequester(timelineFocusRequester),
                 )
                 TimeText(PlaybackFormatting.formatDuration(state.durationMs), DfxMuted)
             }
@@ -180,13 +180,15 @@ private fun TimeText(text: String, color: Color) {
     )
 }
 
-/** Focusable timeline: left/right moves by 1 % of the duration (at least 5 s). Inert while the duration is unknown. */
+/**
+ * Focusable timeline. It only draws and reports its focus: left/right seeking (accelerating while the
+ * key is held) is done by the screen, which owns the player. Inert while the duration is unknown.
+ */
 @Composable
 private fun SeekBar(
     positionMs: Long,
     durationMs: Long,
-    onSeekTo: (Long) -> Unit,
-    onInteraction: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -194,22 +196,11 @@ private fun SeekBar(
         modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || !PlaybackFormatting.isKnownDuration(durationMs)) {
-                    return@onKeyEvent false
-                }
-                val step = (durationMs / 100).coerceAtLeast(5_000L)
-                val delta = when (event.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> -step
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> step
-                    else -> return@onKeyEvent false
-                }
-                onSeekTo(PlaybackFormatting.seekTarget(positionMs, delta, durationMs))
-                onInteraction()
-                true
+            .onFocusChanged {
+                focused = it.isFocused
+                onFocusChanged(it.isFocused)
             }
+            .focusable()
             .then(if (focused) Modifier.border(2.dp, DfxFocus, RoundedCornerShape(8.dp)) else Modifier),
     ) {
         val inset = 8.dp.toPx()
@@ -315,6 +306,20 @@ private fun SettingsButton(compact: Boolean, modifier: Modifier, onFocused: () -
     }
 }
 
+/** Discreet reminder, shown for a few seconds after the controls hide, that the remote still controls playback. */
+@Composable
+internal fun ControlsHint(modifier: Modifier = Modifier) {
+    Text(
+        text = CONTROLS_HINT,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+        color = DfxSecondaryText,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(DfxSurface.copy(alpha = 0.6f))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    )
+}
+
 /** Dimmed overlay with a spinner while the stream loads or an episode is searched. */
 @Composable
 internal fun LoadingOverlay(label: String) {
@@ -339,6 +344,7 @@ internal fun NoticeBanner(message: String, modifier: Modifier = Modifier) {
     )
 }
 
+internal const val CONTROLS_HINT = "D-pad · OK pour contrôler"
 private const val PLAY_GLYPH = "play"
 private const val PAUSE_GLYPH = "pause"
 internal const val REWIND_MS = 10_000L

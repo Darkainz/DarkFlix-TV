@@ -187,28 +187,129 @@ private fun NativePlayerContent(
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsVisible by remember { mutableStateOf(false) }
     var interaction by remember { mutableIntStateOf(0) }
+    var timelineFocused by remember { mutableStateOf(false) }
+    // A seek from the bare video shows the controls with the timeline focused, so a held key keeps seeking.
+    var timelineRequested by remember { mutableStateOf(false) }
+    var timelineRequestId by remember { mutableIntStateOf(0) }
+    var hintVisible by remember { mutableStateOf(false) }
     val playFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
     val surfaceFocus = remember { FocusRequester() }
+    val timelineFocus = remember { FocusRequester() }
     val currentOnBack by rememberUpdatedState(onBack)
     val blockingOverlay = state.error != null || state.isEnded
 
-    fun reveal() {
+    fun reveal(focusTimeline: Boolean = false) {
         controlsVisible = true
         interaction++
+        if (focusTimeline) {
+            timelineRequested = true
+            timelineRequestId++
+        }
     }
 
-    LaunchedEffect(controlsVisible, interaction, settingsVisible, state.isPlaying) {
-        if (controlsVisible && !settingsVisible && state.isPlaying) {
+    fun handleMediaKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+            viewModel.togglePlayPause()
+            reveal()
+            true
+        }
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+            viewModel.seekBy(FORWARD_MS)
+            reveal()
+            true
+        }
+        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+            viewModel.seekBy(-REWIND_MS)
+            reveal()
+            true
+        }
+        KeyEvent.KEYCODE_MEDIA_NEXT -> {
+            if (state.hasNext) viewModel.changeEpisode(EpisodeDirection.NEXT)
+            true
+        }
+        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+            if (state.hasPrevious) viewModel.changeEpisode(EpisodeDirection.PREVIOUS)
+            true
+        }
+        else -> false
+    }
+
+    fun handleKey(keyCode: Int, repeatCount: Int): Boolean {
+        if (handleMediaKey(keyCode)) return true
+        val key = playbackKeyFor(keyCode)
+        val surface = focusSurface(settingsVisible, controlsVisible, timelineFocused || timelineRequested, blockingOverlay)
+        val action = playbackKeyAction(key, surface, settingsVisible)
+        if (action == null) {
+            // Not ours: the focus system or the focused button handles it. Keys still keep the controls up.
+            if (surface == PlaybackFocusSurface.VIDEO) reveal() else interaction++
+            return false
+        }
+        when (action) {
+            PlaybackKeyAction.TOGGLE_PLAYBACK -> {
+                // A held OK must not flip playback on every repeat.
+                if (repeatCount == 0) viewModel.togglePlayPause()
+                reveal()
+            }
+            PlaybackKeyAction.SEEK_BACKWARD -> {
+                viewModel.seekStep(-1, repeatCount)
+                reveal(focusTimeline = true)
+            }
+            PlaybackKeyAction.SEEK_FORWARD -> {
+                viewModel.seekStep(1, repeatCount)
+                reveal(focusTimeline = true)
+            }
+            PlaybackKeyAction.SEEK_TIMELINE_BACKWARD,
+            PlaybackKeyAction.SEEK_TIMELINE_FORWARD,
+            -> {
+                // Inert while the duration is unknown: let the focus move on.
+                if (!PlaybackFormatting.isKnownDuration(state.durationMs)) return false
+                val direction = if (action == PlaybackKeyAction.SEEK_TIMELINE_BACKWARD) -1 else 1
+                viewModel.seekStep(direction, repeatCount, timelineStepMs(state.durationMs))
+                interaction++
+            }
+            PlaybackKeyAction.REVEAL_CONTROLS -> reveal()
+            PlaybackKeyAction.CLOSE_PANEL -> {
+                settingsVisible = false
+                reveal()
+            }
+            PlaybackKeyAction.EXIT_PLAYER -> currentOnBack()
+        }
+        return true
+    }
+
+    LaunchedEffect(controlsVisible, interaction, settingsVisible, state.isPlaying, state.isEnded, state.error) {
+        val autoHide = PlaybackUiState(
+            controlsVisible = controlsVisible,
+            isPlaying = state.isPlaying,
+            settingsVisible = settingsVisible,
+            isEnded = state.isEnded,
+            hasError = state.error != null,
+        )
+        if (shouldAutoHideControls(autoHide)) {
             delay(CONTROLS_TIMEOUT_MS)
             controlsVisible = false
         }
     }
-    LaunchedEffect(controlsVisible, settingsVisible, blockingOverlay) {
+    LaunchedEffect(controlsVisible) {
+        if (controlsVisible) {
+            hintVisible = false
+        } else {
+            timelineFocused = false
+            timelineRequested = false
+            hintVisible = true
+            delay(HINT_TIMEOUT_MS)
+            hintVisible = false
+        }
+    }
+    // An error or the end of playback takes over the screen: the panel must not stay open under it.
+    LaunchedEffect(blockingOverlay) { if (blockingOverlay) settingsVisible = false }
+    LaunchedEffect(controlsVisible, settingsVisible, blockingOverlay, timelineRequestId) {
         if (blockingOverlay) return@LaunchedEffect
         runCatching {
             when {
                 settingsVisible -> settingsFocus.requestFocus()
+                controlsVisible && timelineRequested -> timelineFocus.requestFocus()
                 controlsVisible -> playFocus.requestFocus()
                 else -> surfaceFocus.requestFocus()
             }
@@ -221,56 +322,7 @@ private fun NativePlayerContent(
             .background(DfxBackground)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val keyCode = event.nativeKeyEvent.keyCode
-                when (keyCode) {
-                    KeyEvent.KEYCODE_BACK -> {
-                        when {
-                            settingsVisible -> {
-                                settingsVisible = false
-                                reveal()
-                            }
-                            controlsVisible && !blockingOverlay && state.isPlaying -> controlsVisible = false
-                            else -> currentOnBack()
-                        }
-                        true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                        viewModel.togglePlayPause()
-                        reveal()
-                        true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        viewModel.seekBy(FORWARD_MS)
-                        reveal()
-                        true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        viewModel.seekBy(-REWIND_MS)
-                        reveal()
-                        true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                        if (state.hasNext) viewModel.changeEpisode(EpisodeDirection.NEXT)
-                        true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                        if (state.hasPrevious) viewModel.changeEpisode(EpisodeDirection.PREVIOUS)
-                        true
-                    }
-                    else -> if (!controlsVisible && !settingsVisible && !blockingOverlay) {
-                        // Hidden controls: OK toggles playback, left/right seek, any other key shows the controls.
-                        when (keyCode) {
-                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> viewModel.togglePlayPause()
-                            KeyEvent.KEYCODE_DPAD_LEFT -> viewModel.seekBy(-REWIND_MS)
-                            KeyEvent.KEYCODE_DPAD_RIGHT -> viewModel.seekBy(FORWARD_MS)
-                        }
-                        reveal()
-                        true
-                    } else {
-                        interaction++
-                        false
-                    }
-                }
+                handleKey(event.nativeKeyEvent.keyCode, event.nativeKeyEvent.repeatCount)
             },
     ) {
         AndroidView(
@@ -331,14 +383,27 @@ private fun NativePlayerContent(
                         viewModel.seekBy(it)
                         reveal()
                     },
-                    onSeekTo = viewModel::seekTo,
+                    onTimelineFocusChanged = { focused ->
+                        timelineFocused = focused
+                        if (focused) timelineRequested = false
+                    },
                     onPrevious = if (state.hasPrevious) ({ viewModel.changeEpisode(EpisodeDirection.PREVIOUS) }) else null,
                     onNext = if (state.hasNext) ({ viewModel.changeEpisode(EpisodeDirection.NEXT) }) else null,
                     onOpenSettings = { settingsVisible = true },
                     onInteraction = { interaction++ },
                 ),
                 playFocusRequester = playFocus,
+                timelineFocusRequester = timelineFocus,
             )
+        }
+
+        AnimatedVisibility(
+            visible = hintVisible && !controlsVisible && !settingsVisible && !blockingOverlay,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(400)),
+        ) {
+            ControlsHint()
         }
 
         if (settingsVisible) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
@@ -480,3 +545,6 @@ private fun sourceLine(source: StreamSource): String =
     ).joinToString(" · ")
 
 private const val CONTROLS_TIMEOUT_MS = 6_000L
+
+/** How long the "D-pad · OK pour contrôler" hint stays after the controls hide. */
+private const val HINT_TIMEOUT_MS = 5_000L

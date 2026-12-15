@@ -208,6 +208,17 @@ class PlayerViewModel(
         _state.update { it.copy(positionMs = target) }
     }
 
+    /**
+     * D-pad seek: [direction] is the sign of the move, [repeatCount] the key-repeat count (a held key
+     * goes further, see [seekTarget]) and [baseStepMs] the length of one step.
+     */
+    fun seekStep(direction: Int, repeatCount: Int, baseStepMs: Long = DEFAULT_SEEK_STEP_MS) {
+        val player = _player.value ?: return
+        val target = seekTarget(player.currentPosition, player.duration, direction, repeatCount, baseStepMs)
+        player.seekTo(target)
+        _state.update { it.copy(positionMs = target) }
+    }
+
     fun seekTo(positionMs: Long) {
         val player = _player.value ?: return
         val target = PlaybackFormatting.seekTarget(0L, positionMs, player.duration)
