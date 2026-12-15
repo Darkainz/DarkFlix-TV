@@ -1,6 +1,6 @@
 # Feuille de route de DarkFlix TV
 
-État au 15 décembre 2026. L'architecture est décrite dans [ARCHITECTURE.md](ARCHITECTURE.md), la reprise du commit `df45fbb` dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md).
+État au 15 décembre 2026. L'architecture est décrite dans [ARCHITECTURE.md](ARCHITECTURE.md), la reprise du commit `df45fbb` dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md). La refonte de l'interface suit les directives de [superpowers/specs/2026-12-15-refonte-interface-design.md](superpowers/specs/2026-12-15-refonte-interface-design.md).
 
 ## Étapes réalisées
 
