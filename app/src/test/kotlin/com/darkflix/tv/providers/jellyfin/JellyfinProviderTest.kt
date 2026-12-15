@@ -214,10 +214,20 @@ class JellyfinProviderTest {
     }
 
     @Test
-    fun rejectedKeyIsAnHttpFailure() = runTest {
-        routes = { MockResponse().setResponseCode(401) }
+    fun rejectedKeyIsAnAuthenticationFailure() = runTest {
+        for (code in listOf(401, 403)) {
+            routes = { MockResponse().setResponseCode(code).setBody("""{"detail":"api-key-leak"}""") }
+            val error = (provider().search("x") as ProviderResult.Failure).error
+            assertTrue("HTTP $code", error is ProviderError.Unauthorized)
+            assertTrue(!error.message.contains("api-key-leak"))
+        }
+    }
+
+    @Test
+    fun otherHttpErrorsStayHttpFailures() = runTest {
+        routes = { MockResponse().setResponseCode(500) }
         val error = (provider().search("x") as ProviderResult.Failure).error
-        assertEquals(401, (error as ProviderError.Http).code)
+        assertEquals(500, (error as ProviderError.Http).code)
     }
 
     @Test

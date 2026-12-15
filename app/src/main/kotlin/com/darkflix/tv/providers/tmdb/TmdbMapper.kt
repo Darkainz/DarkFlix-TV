@@ -72,7 +72,7 @@ internal object TmdbMapper {
             title = title,
             type = type,
             alternativeTitles = listOfNotNull(original?.takeIf { it.isNotBlank() && it != title }),
-            synopsis = item.overview.orEmpty(),
+            synopsis = item.overview?.trim().orEmpty(),
             synopsisLanguage = overviewLanguage.takeIf { !item.overview.isNullOrBlank() },
             genres = item.genres.map { it.name }.filter { it.isNotBlank() },
             releaseYear = date?.take(4)?.toIntOrNull(),
