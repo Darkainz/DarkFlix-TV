@@ -4,6 +4,8 @@ DarkFlix TV est une application Android TV de découverte et de lecture. L'utili
 
 Ce document décrit l'architecture cible et le rôle de chaque composant. L'analyse de la base d'origine est dans [ANALYSE_LILIWATCH.md](ANALYSE_LILIWATCH.md). Le plan d'étapes est dans [ROADMAP.md](ROADMAP.md). Le portage du commit `df45fbb` (nouvelles fonctions écrites sur la base LiliWatch) est décrit dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md).
 
+L'application compilable est le module Gradle `:app`. Les archives de `docs/legacy-liliwatch/` et les maquettes de `docs/design/player/stitch_liliwatch_android_tv_player/` sont des références historiques uniquement, jamais une seconde application ni une cible de build.
+
 ## 1. Principes
 
 1. **Une seule porte d'entrée vers les contenus.** L'UI ne connaît que le `ProviderManager` et la bibliothèque, jamais un provider concret.
@@ -174,7 +176,7 @@ Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la sou
 
 | Source | Capacités | Types | Configuration | Activée par défaut |
 |---|---|---|---|---|
-| TMDB | recherche, catalogue, métadonnées | tous | jeton de lecture TMDB (Réglages ou build) | oui |
+| TMDB | recherche, catalogue, métadonnées | tous | jeton de lecture TMDB (Réglages) | oui |
 | Kitsu | recherche, catalogue, métadonnées | animes | aucune | oui |
 | Internet Archive | recherche, catalogue, métadonnées, flux | films, documentaires, dessins animés du domaine public | aucune | oui |
 | Jellyfin | recherche, catalogue, métadonnées, flux | tous | adresse du serveur + clé d'API | oui (inactive tant que non configurée) |
