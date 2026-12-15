@@ -72,7 +72,7 @@ class AnimeSamaHtmlConnector(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
 ) : AnimeSamaCatalogSource {
     companion object {
-        private const val BASE_URL = "https://anime-sama.tv"
+        private const val BASE_URL = "https://$ACTIVE_ANIME_SAMA_HOST"
     }
 
     override suspend fun search(query: String): List<AnimeSamaSearchEntry> {
@@ -93,7 +93,7 @@ class AnimeSamaHtmlConnector(
         search("")
 
     override suspend fun getEpisodes(seasonUrl: String): List<AnimeSamaEpisode> {
-        val html = httpClient.get(seasonUrl)
+        val html = httpClient.getCatalog(seasonUrl)
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("Anime-Sama returned an empty season page.")
         return parseAnimeSamaEpisodeReferencesFromHtml(html)
@@ -103,7 +103,7 @@ class AnimeSamaHtmlConnector(
         require(isAnimeSamaCatalogUrl(languageUrl)) {
             "Language page must be an Anime-Sama catalogue URL."
         }
-        val html = httpClient.get(languageUrl) ?: return emptyList()
+        val html = httpClient.getCatalog(languageUrl) ?: return emptyList()
         if (html.isBlank()) throw IOException("Anime-Sama returned an empty language page.")
         val document = Jsoup.parse(html, languageUrl)
         return parseAnimeSamaSeasonOptions(document)
@@ -111,7 +111,7 @@ class AnimeSamaHtmlConnector(
 
     override suspend fun getDetails(entry: AnimeSamaSearchEntry): AnimeSamaDetails? {
         val detailUrl = normalizeAnimeSamaDetailUrl(entry.detailUrl, entry.slug) ?: return null
-        val detailHtml = httpClient.get(detailUrl)
+        val detailHtml = httpClient.getCatalog(detailUrl)
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("Anime-Sama returned an empty anime page.")
         val document = runCatching {
@@ -187,7 +187,7 @@ class AnimeSamaHtmlConnector(
 
     private suspend fun loadSeasonHtml(url: String): String? {
         return try {
-            httpClient.get(url)
+            httpClient.getCatalog(url)
                 ?.takeIf { it.isNotBlank() }
                 ?: throw IOException("Anime-Sama returned an empty season page.")
         } catch (notFound: AnimeSamaHttpException) {
@@ -198,16 +198,14 @@ class AnimeSamaHtmlConnector(
 
 internal fun normalizeAnimeSamaDetailUrl(url: String, slug: String): String? {
     val uri = runCatching { URI(url) }.getOrNull() ?: return null
-    val host = uri.host?.lowercase()
     val expectedPath = "/catalogue/${slug.trim('/')}"
-    if (uri.scheme != "https" ||
-        host !in setOf("anime-sama.tv", "www.anime-sama.tv") ||
+    if (!isAnimeSamaSiteUrl(url) ||
         !uri.path.trimEnd('/').equals(expectedPath, ignoreCase = true)
     ) {
         return null
     }
     return runCatching {
-        URI(uri.scheme, null, uri.host, uri.port, "$expectedPath/", null, null).toASCIIString()
+        URI("https", null, ACTIVE_ANIME_SAMA_HOST, -1, "$expectedPath/", null, null).toASCIIString()
     }.getOrNull()
 }
 
@@ -245,8 +243,7 @@ internal fun parseAnimeSamaSearchResults(
 
             val absoluteUrl = link.absUrl("href").ifBlank { "$baseUrl$href" }
             val uri = runCatching { URI(absoluteUrl) }.getOrNull() ?: return@mapNotNull null
-            val hostAllowed = uri.host?.lowercase() in setOf("anime-sama.tv", "www.anime-sama.tv")
-            if (!hostAllowed) return@mapNotNull null
+            if (!isAnimeSamaHost(uri.host)) return@mapNotNull null
 
             val pathParts = uri.path.split("/").filter { it.isNotEmpty() }
             val catalogueIndex = pathParts.indexOf("catalogue")
@@ -343,8 +340,7 @@ internal fun parseAnimeSamaCatalogSeasons(
                     .toString()
             }.getOrNull() ?: return@mapNotNull null
             val uri = runCatching { URI(url) }.getOrNull() ?: return@mapNotNull null
-            if (uri.scheme != "https" ||
-                uri.host?.lowercase() !in setOf("anime-sama.tv", "www.anime-sama.tv") ||
+            if (!isAnimeSamaSiteUrl(url) ||
                 "/catalogue/$slug/" !in uri.path.lowercase()
             ) {
                 return@mapNotNull null
@@ -373,6 +369,7 @@ internal fun parseAnimeSamaCatalogSeasons(
         .mapNotNull { link ->
             val url = link.absUrl("href").takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
+            val canonicalUrl = normalizeAnimeSamaSiteUrl(url) ?: return@mapNotNull null
             val lowerUrl = url.lowercase()
             if ("/scan/" in lowerUrl ||
                 !(
@@ -412,7 +409,7 @@ internal fun parseAnimeSamaCatalogSeasons(
 
             AnimeSamaSeason(
                 name = name,
-                url = url,
+                url = canonicalUrl,
                 language = language,
                 contentType = contentType,
                 seasonNumber = seasonNumber,
@@ -432,8 +429,9 @@ internal fun parseAnimeSamaLanguageUrls(document: Document): Map<String, String>
             val language = catalogVersionOption(label) ?: return@mapNotNull null
             val url = link.absUrl("href").takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
-            if (!isAnimeSamaCatalogUrl(url)) return@mapNotNull null
-            language to url
+            val canonicalUrl = normalizeAnimeSamaSiteUrl(url) ?: return@mapNotNull null
+            if (!isAnimeSamaCatalogUrl(canonicalUrl)) return@mapNotNull null
+            language to canonicalUrl
         }
         .distinctBy { it.first }
         .toMap(LinkedHashMap())
@@ -455,6 +453,7 @@ internal fun parseAnimeSamaSeasonOptions(document: Document): List<AnimeSamaSeas
             ) {
                 null
             } else {
+                val canonicalUrl = normalizeAnimeSamaSiteUrl(href) ?: return@mapNotNull null
                 val contentType = when {
                     "/film/" in lowerHref || lowerName.startsWith("film") -> "Film"
                     "/oav/" in lowerHref || lowerName.startsWith("oav") -> "OAV"
@@ -468,7 +467,7 @@ internal fun parseAnimeSamaSeasonOptions(document: Document): List<AnimeSamaSeas
                     ?: "Inconnue"
                 AnimeSamaSeason(
                     name = name,
-                    url = href,
+                    url = canonicalUrl,
                     language = language,
                     contentType = contentType,
                     seasonNumber = Regex("/saison(\\d+)(?:/|$)", RegexOption.IGNORE_CASE)
@@ -484,9 +483,7 @@ internal fun parseAnimeSamaSeasonOptions(document: Document): List<AnimeSamaSeas
 
 internal fun isAnimeSamaCatalogUrl(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
-    return uri.scheme == "https" &&
-        uri.host?.lowercase() in setOf("anime-sama.tv", "www.anime-sama.tv") &&
-        uri.path.startsWith("/catalogue/")
+    return isAnimeSamaSiteUrl(url) && uri.path.startsWith("/catalogue/")
 }
 
 internal fun filterAnimeSamaSeasonsForLanguage(

@@ -46,4 +46,16 @@ class AnimeSamaPlaybackParsingTest {
         assertFalse(isHttpUrl("http://192.168.1.10/a"))
         assertFalse(isHttpUrl("http://[::1]/a"))
     }
+
+    @Test
+    fun isHttpUrlRefusesEveryLocalOrNumericDestination() {
+        listOf(
+            "http://nas/a", "https://jellyfin/a", "http://100.64.0.5/a", "https://box.local/a", "https://x.lan/a",
+            "https://svc.internal/a", "https://host.docker.internal/a", "http://media.home.arpa/a",
+            "http://[fd00::1]/a", "http://[::ffff:10.0.0.1]/a", "http://2130706433/a", "http://0x7f.1/a",
+            "http://localhost./a", "http://LOCALHOST/a",
+        ).forEach { assertFalse(it, isHttpUrl(it)) }
+        assertTrue(isHttpUrl("https://cdn.example.com/a.m3u8"))
+        assertTrue(isHttpUrl("https://[2606:4700:4700::1111]/a"))
+    }
 }
