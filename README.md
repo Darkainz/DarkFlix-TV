@@ -12,19 +12,23 @@ DarkFlix TV is an Android TV discovery and playback app built with Kotlin and Je
 
 ## Build and test
 
+The canonical Android application is the `:app` Gradle module. Run its unit tests and assemble both Android variants with:
+
 On Windows:
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 ```
 
 On macOS or Linux:
 
 ```sh
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+The historical material in `docs/legacy-liliwatch/` and the player mockups in `docs/design/player/stitch_liliwatch_android_tv_player/` are reference archives only. They are not app source, Gradle modules, or separate build targets; do not build them as another application.
 
 ## TMDB provider
 
@@ -43,7 +47,7 @@ Follow TMDB's current API and attribution requirements.
 - `app/src/main/kotlin/.../data/metadata/` — Kitsu and optional TMDB metadata.
 - `app/src/main/kotlin/.../ui/` — Compose screens and Android TV UI.
 - `app/src/test/` — unit tests.
-- `app/docs/design/` — player design references.
+- `docs/design/` — design references and archived player mockups; not build inputs.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance.
 
 ## License
