@@ -9,6 +9,11 @@ android {
     namespace = "com.darkflix.tv"
     compileSdk = 36
 
+    testOptions {
+        // android.util.Log and similar calls return defaults in JVM tests instead of throwing.
+        unitTests.isReturnDefaultValues = true
+    }
+
     defaultConfig {
         applicationId = "com.darkflix.tv"
         minSdk = 23

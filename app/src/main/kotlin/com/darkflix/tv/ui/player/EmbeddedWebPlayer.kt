@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -35,7 +36,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.playback.AdBlockCounter
 import com.darkflix.tv.playback.AdBlocker
+import com.darkflix.tv.playback.CapturedStream
 import com.darkflix.tv.playback.EmbedHardening
+import com.darkflix.tv.playback.StreamCapturer
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
 import com.darkflix.tv.ui.theme.DarkFlixTextMuted
@@ -47,6 +50,7 @@ enum class EmbedFailure(val message: String) {
     TIMEOUT("Le lecteur web ne répond pas. Essayez une autre source."),
     RENDERER_GONE("Le lecteur web s’est arrêté de façon inattendue."),
     REFUSED("Adresse du lecteur web refusée (hôte, protocole ou port non autorisé)."),
+    LOAD_ERROR("Le lecteur web est injoignable. Essayez une autre source."),
 }
 
 /**
@@ -75,7 +79,10 @@ fun EmbeddedWebPlayer(
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     allowedNavigationHosts: Set<String> = emptySet(),
     adBlockEnabled: Boolean = true,
+    /** When set, the first HLS manifest the page asks for is reported here so it can be played natively. */
+    onStreamCaptured: ((CapturedStream) -> Unit)? = null,
 ) {
+    val currentOnStreamCaptured by rememberUpdatedState(onStreamCaptured)
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnFailure by rememberUpdatedState(onFailure)
     val currentAdBlockEnabled by rememberUpdatedState(adBlockEnabled)
@@ -143,10 +150,18 @@ fun EmbeddedWebPlayer(
                         }
                         webChromeClient = NoPopupChromeClient()
                         webViewClient = RestrictedClient(
+                            capturer = if (currentOnStreamCaptured != null) StreamCapturer(url, settings.userAgentString) else null,
+                            onStreamCaptured = { found -> currentOnStreamCaptured?.invoke(found) },
                             allowedHosts = navigationHosts,
                             adBlockEnabled = { currentAdBlockEnabled },
                             onAdBlocked = { blockedCount = blockedCounter.increment() },
                             onLoaded = { pageLoaded = true },
+                            onLoadError = {
+                                if (failed == null) {
+                                    failed = EmbedFailure.LOAD_ERROR
+                                    currentOnFailure(EmbedFailure.LOAD_ERROR)
+                                }
+                            },
                             onRendererGone = {
                                 holder.rendererGone = true
                                 failed = EmbedFailure.RENDERER_GONE
@@ -222,6 +237,12 @@ private fun WebView.configure() {
     settings.javaScriptCanOpenWindowsAutomatically = false
     // Embeds refuse or degrade for the "; wv" WebView marker: send what a browser would.
     settings.userAgentString = EmbedHardening.browserUserAgent(settings.userAgentString)
+    // Embeds nest the real player in an iframe and their bot checks keep a cookie there; Android's WebView
+    // refuses third-party cookies by default, a browser does not.
+    CookieManager.getInstance().apply {
+        setAcceptCookie(true)
+        setAcceptThirdPartyCookies(this@configure, true)
+    }
 }
 
 /** Refuses every window the page tries to open (pop-ups and pop-unders). */
@@ -230,12 +251,20 @@ private class NoPopupChromeClient : WebChromeClient() {
 }
 
 private class RestrictedClient(
+    private val capturer: StreamCapturer?,
+    private val onStreamCaptured: (CapturedStream) -> Unit,
     private val allowedHosts: Set<String>,
     private val adBlockEnabled: () -> Boolean,
     private val onAdBlocked: () -> Unit,
     private val onLoaded: () -> Unit,
+    private val onLoadError: () -> Unit,
     private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
+    /** The page itself (not an image or a script) could not be loaded: DNS failure, refused connection... */
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+        if (request.isForMainFrame) onLoadError()
+    }
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
         !StreamMedia.isEmbedNavigationAllowed(allowedHosts, request.url.toString())
 
@@ -249,9 +278,14 @@ private class RestrictedClient(
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        if (!adBlockEnabled() || !AdBlocker.shouldBlock(request.url.toString())) return null
-        onAdBlocked()
-        return emptyResponse()
+        val url = request.url.toString()
+        if (adBlockEnabled() && AdBlocker.shouldBlock(url)) {
+            onAdBlocked()
+            return emptyResponse()
+        }
+        // A manifest the page asks for is handed to the native player; the request itself goes through.
+        capturer?.onRequest(url, request.requestHeaders)?.let { found -> view.post { onStreamCaptured(found) } }
+        return null
     }
 
     override fun onPageFinished(view: WebView, url: String) {
