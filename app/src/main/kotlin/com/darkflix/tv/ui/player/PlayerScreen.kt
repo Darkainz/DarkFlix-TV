@@ -174,6 +174,7 @@ private fun EmbedContent(
                     headers = source.headers,
                     onBack = onBack,
                     onFailure = { failure -> viewModel.reportEmbedFailure(failure.message) },
+                    allowedNavigationHosts = source.navigationAllowedHosts,
                     adBlockEnabled = playerSettings.adBlockEnabled,
                 )
             }

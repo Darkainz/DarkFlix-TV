@@ -46,7 +46,8 @@ object SourceRanking {
     fun rank(sources: List<StreamSource>, preferredLanguage: String?): List<StreamSource> =
         sources.withIndex()
             .sortedWith(
-                compareBy<IndexedValue<StreamSource>> { if (it.value.kind == StreamKind.WEB_EMBED) 1 else 0 }
+                compareBy<IndexedValue<StreamSource>> { if (it.value.isPlayable) 0 else 1 }
+                    .thenBy { if (it.value.kind == StreamKind.WEB_EMBED) 1 else 0 }
                     .thenBy { if (matchesLanguage(it.value, preferredLanguage)) 0 else 1 }
                     .thenByDescending { qualityHeight(it.value.qualityLabel) }
                     .thenBy { it.index },

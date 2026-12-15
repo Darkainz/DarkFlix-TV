@@ -118,6 +118,33 @@ class SourcesViewModelTest {
     }
 
     @Test
+    fun `unavailable source stays visible but cannot be selected or offered as fallback`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val unavailable = source("a", "route-missing").copy(
+            url = "",
+            unavailabilityReason = "Configurez un jeton TMDB.",
+        )
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = { listOf(unavailable) }),
+            FakeStreamProvider("b", streamsFor = { listOf(source("b", "available")) }),
+        )
+        val sessions = PlaybackSessionStore()
+        val viewModel = SourcesViewModel(movie.id, null, null, manager, library, sessions, preferredLanguage = { null })
+        advanceUntilIdle()
+
+        assertEquals(listOf("available", "route-missing"), viewModel.state.value.allSources.map { it.id })
+        viewModel.select(unavailable)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.playSessionKey)
+
+        viewModel.select(viewModel.state.value.allSources.first { it.id == "available" })
+        advanceUntilIdle()
+        val request = sessions.get(viewModel.state.value.playSessionKey!!)!!
+        assertEquals(emptyList<String>(), request.alternatives.map { it.id })
+    }
+
+    @Test
     fun `no provider and unknown title are reported`() = runTest(dispatcher) {
         val library = LibraryRepository(FakeLibraryDao())
         library.remember(movie)

@@ -1,0 +1,95 @@
+package com.darkflix.tv.providers.streambert
+
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.provider.MediaProvider
+import com.darkflix.tv.provider.ProviderCapability
+import com.darkflix.tv.provider.ProviderConfigField
+import com.darkflix.tv.provider.ProviderContext
+import com.darkflix.tv.provider.ProviderInfo
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamRequest
+import com.darkflix.tv.provider.StreamSource
+
+/**
+ * StreamBert route catalog. Deliberately standalone: register it in ProviderRegistry when the app
+ * wiring is ready to expose the provider.
+ */
+class StreamBertProvider internal constructor(
+    private val context: ProviderContext,
+    private val identityResolver: StreamBertIdentityResolver,
+) : MediaProvider {
+    constructor(context: ProviderContext) : this(context, StreamBertIdentityResolver(context))
+
+    override val info = ProviderInfo(
+        id = PROVIDER_ID,
+        displayName = "StreamBert",
+        capabilities = setOf(ProviderCapability.STREAMS),
+        supportedTypes = setOf(MediaType.MOVIE, MediaType.SERIES, MediaType.ANIME),
+        description = "Lecteurs web externes; certaines sources nécessitent des identifiants IMDb, " +
+            "Kinopoisk ou AniList. Un jeton TMDB sert uniquement aux correspondances absentes.",
+        configFields = listOf(
+            ProviderConfigField(
+                key = TMDB_TOKEN_KEY,
+                label = "Jeton de lecture TMDB (v4)",
+                secret = true,
+                hint = "Optionnel si les identifiants TMDB sont déjà connus",
+            ),
+        ),
+    )
+
+    /** Lists every requested route, including unavailable routes and their explanation. */
+    suspend fun routes(request: StreamRequest): List<StreamBertRoute> {
+        val media = request.media
+        val identity = identityResolver.resolve(
+            media = media,
+            season = request.season,
+            episodeNumber = request.episode?.number,
+        )
+        val hasTmdbToken = context.config(PROVIDER_ID, TMDB_TOKEN_KEY)?.isNotBlank() == true
+        return StreamBertSource.entries.map { source ->
+            val url = buildStreamBertSourceUrl(source, identity)
+            if (url != null && isAllowedStreamBertSourceUrl(url)) {
+                StreamBertRoute(source = source, url = url)
+            } else {
+                StreamBertRoute(
+                    source = source,
+                    url = null,
+                    unavailableReason = unavailableStreamBertReason(source, identity, hasTmdbToken),
+                )
+            }
+        }
+    }
+
+    override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> =
+        ProviderResult.Success(
+            routes(request).map { route ->
+                route.url?.let { url ->
+                    StreamSource(
+                        providerId = PROVIDER_ID,
+                        id = route.source.name.lowercase(),
+                        label = route.source.displayName,
+                        url = url,
+                        kind = StreamKind.WEB_EMBED,
+                        language = request.season?.language,
+                        navigationAllowedHosts = setOf(route.source.host),
+                    )
+                } ?: StreamSource(
+                    providerId = PROVIDER_ID,
+                    id = route.source.name.lowercase(),
+                    label = route.source.displayName,
+                    url = "",
+                    kind = StreamKind.WEB_EMBED,
+                    language = request.season?.language,
+                    unavailabilityReason = route.unavailableReason,
+                    navigationAllowedHosts = setOf(route.source.host),
+                )
+            },
+        )
+
+    companion object {
+        const val PROVIDER_ID = "streambert"
+        const val TMDB_TOKEN_KEY = "readAccessToken"
+    }
+}

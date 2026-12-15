@@ -116,7 +116,7 @@ private fun SourcesContent(state: SourcesUiState, viewModel: SourcesViewModel, o
     val bestFocus = remember { FocusRequester() }
     // Not saveable on purpose: coming back from the player focuses the best source again.
     var initialFocusDone by remember { mutableStateOf(false) }
-    val bestKey = state.allSources.firstOrNull()?.key
+    val bestKey = state.allSources.firstOrNull { it.isPlayable }?.key
 
     LaunchedEffect(bestKey) {
         if (bestKey != null && !initialFocusDone) {
@@ -178,14 +178,21 @@ private fun SourcesContent(state: SourcesUiState, viewModel: SourcesViewModel, o
 
 @Composable
 private fun StatusLine(state: SourcesUiState) {
-    val count = state.allSources.size
+    val count = state.allSources.count { it.isPlayable }
+    val unavailable = state.allSources.size - count
     val text = when {
         state.searching -> {
             val pending = state.pendingProviders
-            val found = if (count > 0) "$count source${if (count > 1) "s" else ""} trouvée${if (count > 1) "s" else ""} · " else ""
+            val found = if (state.allSources.isNotEmpty()) {
+                "$count disponible${if (count > 1) "s" else ""} · $unavailable indisponible${if (unavailable > 1) "s" else ""} · "
+            } else {
+                ""
+            }
             "${found}recherche sur $pending source${if (pending > 1) "s" else ""}…"
         }
-        count > 0 -> "$count source${if (count > 1) "s" else ""} disponible${if (count > 1) "s" else ""}"
+        count > 0 -> "$count source${if (count > 1) "s" else ""} disponible${if (count > 1) "s" else ""}" +
+            if (unavailable > 0) " · $unavailable indisponible${if (unavailable > 1) "s" else ""}" else ""
+        unavailable > 0 -> "$unavailable source${if (unavailable > 1) "s" else ""} indisponible${if (unavailable > 1) "s" else ""}"
         else -> null
     }
     if (text != null) {
@@ -231,6 +238,7 @@ private fun SourceCard(source: StreamSource, resolving: Boolean, modifier: Modif
     val shape = RoundedCornerShape(12.dp)
     Surface(
         onClick = onClick,
+        enabled = source.isPlayable,
         modifier = modifier.fillMaxWidth().widthIn(max = 1100.dp),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
@@ -257,12 +265,19 @@ private fun SourceCard(source: StreamSource, resolving: Boolean, modifier: Modif
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                source.unavailabilityReason?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = DfxMuted)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     sourceTags(source).forEach { Tag(it) }
                 }
             }
             Text(
-                text = if (resolving) "Préparation…" else "Lire",
+                text = when {
+                    resolving -> "Préparation…"
+                    source.isPlayable -> "Lire"
+                    else -> "Indisponible"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = DfxSecondaryText,
             )
