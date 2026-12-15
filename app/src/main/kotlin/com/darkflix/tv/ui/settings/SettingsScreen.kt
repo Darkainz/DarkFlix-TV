@@ -28,6 +28,7 @@ import com.darkflix.tv.ui.components.ConfirmDialog
 import com.darkflix.tv.ui.components.SettingsRow
 import com.darkflix.tv.ui.components.TextInputDialog
 import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.ui.setup.TmdbToken
 import com.darkflix.tv.ui.theme.DarkFlixAccentOrange
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
@@ -50,6 +51,11 @@ private enum class DataAction(val title: String, val message: String, val confir
         "Effacer",
     ),
     SEARCHES("Effacer les recherches récentes ?", "La liste des recherches récentes sera vidée.", "Effacer"),
+    TMDB_TOKEN(
+        "Supprimer le jeton TMDB ?",
+        "Le jeton sera effacé de cet appareil. Le catalogue TMDB ne sera plus disponible tant qu’un nouveau jeton n’aura pas été saisi.",
+        "Supprimer",
+    ),
 }
 
 /** Réglages: Sources, Lecture, Données, À propos. */
@@ -75,14 +81,22 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
         item(key = "title") {
             Text("Réglages", style = MaterialTheme.typography.headlineLarge, color = DarkFlixTextPrimary)
         }
-        section("sources", "Sources", "Activez les sources de contenu et renseignez leurs paramètres.")
+        section(
+            "sources",
+            "Sources",
+            state.sourcesMessage ?: "Activez les sources de contenu et renseignez leurs paramètres.",
+        )
         state.providers.forEachIndexed { index, provider ->
             item(key = "provider:${provider.id}") {
                 ProviderBlock(
                     provider = provider,
                     toggleModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
                     onToggle = { viewModel.setProviderEnabled(provider.id, !provider.enabled) },
-                    onEditField = { field -> editing = EditingField(provider.id, field, provider.name) },
+                    onEditField = { field ->
+                        viewModel.dismissSourcesMessage()
+                        editing = EditingField(provider.id, field, provider.name)
+                    },
+                    onRemoveToken = { pendingAction = DataAction.TMDB_TOKEN },
                 )
             }
         }
@@ -133,6 +147,7 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
                     DataAction.CACHE -> viewModel.clearCache()
                     DataAction.HISTORY -> viewModel.clearHistory()
                     DataAction.SEARCHES -> viewModel.clearSearchHistory()
+                    DataAction.TMDB_TOKEN -> viewModel.removeTmdbToken()
                 }
             },
             onDismiss = { pendingAction = null },
@@ -157,6 +172,7 @@ private fun ProviderBlock(
     toggleModifier: Modifier,
     onToggle: () -> Unit,
     onEditField: (ConfigFieldUi) -> Unit,
+    onRemoveToken: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -189,6 +205,17 @@ private fun ProviderBlock(
                 description = field.field.hint.ifBlank { null },
                 value = field.displayValue,
                 onClick = { onEditField(field) },
+                modifier = Modifier
+                    .padding(start = 20.dp)
+                    .widthIn(max = 1200.dp),
+            )
+        }
+        // The TMDB token is never displayed, so removing it needs its own explicit action.
+        if (provider.id == TmdbToken.PROVIDER_ID && provider.fields.any { it.field.key == TmdbToken.KEY && it.isSet }) {
+            SettingsRow(
+                title = "Supprimer le jeton",
+                description = "Efface le jeton enregistré sur cet appareil.",
+                onClick = onRemoveToken,
                 modifier = Modifier
                     .padding(start = 20.dp)
                     .widthIn(max = 1200.dp),

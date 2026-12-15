@@ -3,6 +3,10 @@ package com.darkflix.tv.ui.settings
 import com.darkflix.tv.playback.PlayerSettings
 import com.darkflix.tv.provider.InMemoryProviderSettings
 import com.darkflix.tv.provider.ProviderConfigField
+import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.provider.ProviderSettingsStore
+import com.darkflix.tv.provider.SecretStorageException
+import com.darkflix.tv.provider.TwoLevelProviderCache
 import com.darkflix.tv.ui.FakeProvider
 import com.darkflix.tv.ui.MainDispatcherRule
 import com.darkflix.tv.ui.testLibrary
@@ -87,5 +91,94 @@ class SettingsViewModelTest {
         assertEquals("Cache vidé.", vm.uiState.value.message)
         vm.dismissMessage()
         assertNull(vm.uiState.value.message)
+    }
+
+    private val tmdb = FakeProvider(
+        "tmdb",
+        displayName = "TMDB",
+        configFields = listOf(ProviderConfigField("readAccessToken", "Jeton de lecture TMDB (v4)", secret = true, hint = "Optionnel si fourni au build")),
+    )
+
+    private fun tmdbViewModel(settings: ProviderSettingsStore, onSetup: () -> Unit = {}) = SettingsViewModel(
+        providerManager = ProviderManager(listOf(tmdb), settings, TwoLevelProviderCache(store = null), timeoutMillis = 5_000),
+        library = testLibrary(),
+        providerChanges = settings.changes,
+        playerSettings = MutableStateFlow(PlayerSettings()),
+        updatePlayer = {},
+        versionName = "1.0",
+        markSetupCompleted = onSetup,
+    )
+
+    @Test
+    fun `the TMDB card tells whether a token is saved without showing it`() = runTest {
+        val settings = InMemoryProviderSettings()
+        var setups = 0
+        val vm = tmdbViewModel(settings) { setups++ }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        var field = vm.uiState.value.providers.single().fields.single()
+        assertEquals("Non renseigné", field.displayValue)
+        assertFalse(field.isSet)
+        assertEquals(SettingsViewModel.TMDB_TOKEN_HINT, field.field.hint)
+
+        vm.setConfigValue("tmdb", "readAccessToken", "  Bearer eyJ.tok  ")
+        advanceUntilIdle()
+
+        field = vm.uiState.value.providers.single().fields.single()
+        assertEquals("Jeton enregistré (chiffré)", field.displayValue)
+        assertNull(field.editableValue)
+        assertEquals("eyJ.tok", settings.configValue("tmdb", "readAccessToken"))
+        assertEquals(SettingsViewModel.TOKEN_SAVED_MESSAGE, vm.uiState.value.sourcesMessage)
+        assertEquals(1, setups)
+    }
+
+    @Test
+    fun `removing the TMDB token clears it and confirms`() = runTest {
+        val settings = InMemoryProviderSettings()
+        settings.setConfigValue("tmdb", "readAccessToken", "tok")
+        var setups = 0
+        val vm = tmdbViewModel(settings) { setups++ }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        vm.removeTmdbToken()
+        advanceUntilIdle()
+
+        assertNull(settings.configValue("tmdb", "readAccessToken"))
+        assertEquals("Non renseigné", vm.uiState.value.providers.single().fields.single().displayValue)
+        assertEquals(SettingsViewModel.TOKEN_REMOVED_MESSAGE, vm.uiState.value.sourcesMessage)
+        assertEquals(1, setups) // removing also settles the first-launch screen
+        vm.dismissSourcesMessage()
+        assertNull(vm.uiState.value.sourcesMessage)
+    }
+
+    @Test
+    fun `a secret that cannot be stored securely shows an error and does not settle the setup`() = runTest {
+        val failing = object : ProviderSettingsStore by InMemoryProviderSettings() {
+            override fun setConfigValue(providerId: String, key: String, value: String?) {
+                throw SecretStorageException(java.security.KeyStoreException("no keystore"))
+            }
+        }
+        var setups = 0
+        val vm = tmdbViewModel(failing) { setups++ }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        vm.setConfigValue("tmdb", "readAccessToken", "tok")
+        advanceUntilIdle()
+
+        assertEquals(SettingsViewModel.STORE_ERROR_MESSAGE, vm.uiState.value.sourcesMessage)
+        assertEquals(0, setups)
+    }
+
+    @Test
+    fun `other providers keep the generic masked display and no source message`() = runTest {
+        val settings = InMemoryProviderSettings()
+        val vm = viewModel(settings)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        vm.setConfigValue("jellyfin", "apiKey", "k")
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.sourcesMessage)
+        assertEquals("••••••••", vm.uiState.value.providers.single().fields.single { it.field.key == "apiKey" }.displayValue)
     }
 }

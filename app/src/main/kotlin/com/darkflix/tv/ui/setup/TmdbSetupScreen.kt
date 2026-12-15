@@ -1,0 +1,127 @@
+package com.darkflix.tv.ui.setup
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixButtonStyle
+import com.darkflix.tv.ui.components.DarkFlixTextField
+import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.ui.theme.DarkFlixBackground
+import com.darkflix.tv.ui.theme.DarkFlixError
+import com.darkflix.tv.ui.theme.DarkFlixShapes
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
+import com.darkflix.tv.ui.theme.DarkFlixSubtleBorder
+import com.darkflix.tv.ui.theme.DarkFlixSuccess
+import com.darkflix.tv.ui.theme.DarkFlixSurface
+import com.darkflix.tv.ui.theme.DarkFlixTextMuted
+import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
+import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import kotlinx.coroutines.delay
+
+/**
+ * First-launch screen: explains what a TMDB token brings and lets the user enter it or continue without.
+ * [onFinished] opens Home; the caller replaces the back stack so Back never returns here.
+ */
+@Composable
+fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val fieldFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) { fieldFocus.requestFocusSafely() }
+    LaunchedEffect(state.outcome) {
+        when (state.outcome) {
+            SetupOutcome.TOKEN_SAVED -> {
+                delay(CONFIRMATION_MILLIS) // let the confirmation be read
+                onFinished()
+            }
+            SetupOutcome.SKIPPED -> onFinished()
+            null -> Unit
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkFlixBackground)
+            .padding(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixSpacing.ScreenVertical),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .clip(DarkFlixShapes.Dialog)
+                .background(DarkFlixSurface)
+                .border(1.dp, DarkFlixSubtleBorder, DarkFlixShapes.Dialog)
+                .padding(horizontal = 32.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("DarkFlix", style = MaterialTheme.typography.headlineMedium, color = DarkFlixTextPrimary)
+            Text("Configurer TMDB", style = MaterialTheme.typography.headlineSmall, color = DarkFlixTextPrimary)
+            Text(
+                text = "Un jeton d’accès en lecture TMDB permet d’afficher le catalogue (tendances, films, séries) " +
+                    "et les métadonnées : affiches, synopsis, casting et saisons. Vous pouvez aussi continuer sans : " +
+                    "les autres sources restent disponibles.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = DarkFlixTextSecondary,
+            )
+            Text(
+                text = "Le jeton reste chiffré sur cet appareil. Il n’est jamais affiché ni intégré à l’application.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = DarkFlixTextMuted,
+            )
+            DarkFlixTextField(
+                value = state.token,
+                onValueChange = viewModel::onTokenChange,
+                placeholder = "Jeton d’accès en lecture TMDB",
+                secret = true,
+                imeAction = ImeAction.Done,
+                boxFocusRequester = fieldFocus,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            state.message?.let { message ->
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (message.isError) DarkFlixError else DarkFlixSuccess,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                DarkFlixButton(
+                    text = if (state.busy) "Enregistrement…" else "Enregistrer",
+                    onClick = viewModel::save,
+                    style = DarkFlixButtonStyle.Primary,
+                    enabled = state.canSave,
+                )
+                DarkFlixButton(
+                    text = "Continuer sans TMDB",
+                    onClick = viewModel::skip,
+                    enabled = !state.busy && state.outcome == null,
+                )
+            }
+        }
+    }
+}
+
+private const val CONFIRMATION_MILLIS = 1_200L

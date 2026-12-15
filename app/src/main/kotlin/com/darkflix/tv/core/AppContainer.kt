@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
-import com.darkflix.tv.BuildConfig
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.DarkFlixCacheDatabase
 import com.darkflix.tv.data.local.DarkFlixDatabase
@@ -13,6 +12,7 @@ import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.ProviderRegistry
+import com.darkflix.tv.provider.ProviderSecretFields
 import com.darkflix.tv.provider.SharedPreferencesProviderSettings
 import com.darkflix.tv.provider.TwoLevelProviderCache
 import kotlinx.coroutines.CoroutineScope
@@ -65,18 +65,30 @@ class AppContainer(context: Context) {
 
     val providerCache = TwoLevelProviderCache(RoomCacheStore(cacheDatabase.cacheDao()))
 
-    val providerSettings = SharedPreferencesProviderSettings(appContext)
+    /** Which provider config fields are secret: filled as soon as the providers exist (they need the settings first). */
+    private val secretFields = ProviderSecretFields()
+
+    /** Provider settings; secret fields (TMDB token, Jellyfin API key) are encrypted with a Keystore key. */
+    val providerSettings = SharedPreferencesProviderSettings(appContext, secretFields)
+
+    /** First-launch set-up progress (TMDB token screen). */
+    val setupState: SetupState = SharedPreferencesSetupState(appContext)
+
+    private val providers = ProviderRegistry.create(
+        ProviderContext(
+            httpClient = httpClient,
+            json = json,
+            cache = providerCache,
+            settings = providerSettings,
+        ),
+    )
+
+    init {
+        secretFields.register(providers.map { it.info })
+    }
 
     val providerManager: ProviderManager = ProviderManager(
-        providers = ProviderRegistry.create(
-            ProviderContext(
-                httpClient = httpClient,
-                json = json,
-                cache = providerCache,
-                settings = providerSettings,
-                buildSecrets = mapOf(TMDB_TOKEN_SECRET to BuildConfig.TMDB_READ_ACCESS_TOKEN),
-            ),
-        ),
+        providers = providers,
         settings = providerSettings,
         cache = providerCache,
         json = json,
@@ -89,6 +101,7 @@ class AppContainer(context: Context) {
     val playbackSessions = com.darkflix.tv.playback.PlaybackSessionStore()
 
     companion object {
+        /** Key of the optional build-time secrets map; the TMDB token is no longer built in, so it is normally absent. */
         const val TMDB_TOKEN_SECRET = "tmdb.readAccessToken"
         private const val HTTP_CACHE_BYTES = 50L * 1024 * 1024
         private const val USER_AGENT = "DarkFlixTV/0.2 (Android TV)"

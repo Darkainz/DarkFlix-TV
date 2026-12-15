@@ -9,6 +9,13 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object HomeRoute : NavKey
 
+/**
+ * First-launch TMDB token screen. It is the root of the back stack only on the first launch (no token and
+ * set-up not completed); leaving it replaces the whole stack by [HomeRoute], so Back never returns to it.
+ */
+@Serializable
+data object SetupRoute : NavKey
+
 @Serializable
 data object SearchRoute : NavKey
 

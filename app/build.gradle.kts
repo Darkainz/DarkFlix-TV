@@ -1,24 +1,9 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
-
-val localProperties = Properties().apply {
-    val localPropertiesFile = rootProject.file("local.properties")
-    if (localPropertiesFile.exists()) {
-        localPropertiesFile.inputStream().use { load(it) }
-    }
-}
-val tmdbReadAccessToken = providers.gradleProperty("TMDB_READ_ACCESS_TOKEN").orNull
-    ?: System.getenv("TMDB_READ_ACCESS_TOKEN")
-    ?: localProperties.getProperty("tmdb.readAccessToken").orEmpty()
-val escapedTmdbReadAccessToken = tmdbReadAccessToken
-    .replace("\\", "\\\\")
-    .replace("\"", "\\\"")
 
 android {
     namespace = "com.darkflix.tv"
@@ -30,7 +15,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.2.0-alpha"
-        buildConfigField("String", "TMDB_READ_ACCESS_TOKEN", "\"$escapedTmdbReadAccessToken\"")
     }
 
     buildTypes {
