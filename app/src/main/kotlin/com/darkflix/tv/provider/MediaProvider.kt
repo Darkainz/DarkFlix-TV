@@ -61,6 +61,11 @@ data class ProviderInfo(
     val description: String = "",
     /** Settings keys this provider reads (server URL, API key...). Rendered generically in Settings. */
     val configFields: List<ProviderConfigField> = emptyList(),
+    /**
+     * Longest time the ProviderManager waits for one call to this provider, or null for the default.
+     * Set it for sources that must space their requests (rate limits) and answer slowly on a cold cache.
+     */
+    val timeoutMillis: Long? = null,
 )
 
 enum class ProviderCapability { SEARCH, CATALOG, METADATA, STREAMS }

@@ -57,6 +57,8 @@ class AnimeSamaProvider internal constructor(
         supportedTypes = setOf(MediaType.ANIME),
         metadataPriority = 20,
         enabledByDefault = true,
+        // Search chains Kitsu then up to four site requests spaced by 3 s: a cold search needs ~20-30 s.
+        timeoutMillis = 60_000L,
         description = "Source d’animes de LiliWatch (VOSTFR / VF) : recherche, saisons, épisodes et lecteurs.",
     )
 

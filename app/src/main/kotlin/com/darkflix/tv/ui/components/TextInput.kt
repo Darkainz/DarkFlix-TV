@@ -17,12 +17,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,11 +70,22 @@ fun DarkFlixTextField(
     var editing by remember { mutableStateOf(startEditing) }
     val fieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     fun finishEditing() {
         onImeAction()
         keyboard?.hide()
         boxFocusRequester.requestFocusSafely()
+        editing = false
+    }
+
+    // On TV the keyboard is often closed with Back, which leaves the inner field focused, and a text
+    // field consumes Up/Down: without this the user is trapped in the field. Up/Down leave editing and
+    // move on with the D-pad; Back gives the focus back to the box instead of leaving the screen.
+    fun leaveEditing(direction: FocusDirection?) {
+        keyboard?.hide()
+        val moved = direction != null && focusManager.moveFocus(direction)
+        if (!moved) boxFocusRequester.requestFocusSafely()
         editing = false
     }
 
@@ -116,6 +134,15 @@ fun DarkFlixTextField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(fieldFocus)
+                        .onPreviewKeyEvent { event ->
+                            if (!editing || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionDown -> { leaveEditing(FocusDirection.Down); true }
+                                Key.DirectionUp -> { leaveEditing(FocusDirection.Up); true }
+                                Key.Back, Key.Escape -> { leaveEditing(null); true }
+                                else -> false
+                            }
+                        }
                         .focusProperties { canFocus = editing }
                         .onFocusChanged { state -> if (!state.isFocused && editing) editing = false },
                 )
