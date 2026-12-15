@@ -61,19 +61,57 @@ object StreamMedia {
     /** Lower-case host of [url], or null. */
     fun hostOf(url: String): String? = runCatching { URI(url.trim()).host?.lowercase(Locale.ROOT) }.getOrNull()
 
+    /** Whether a web embed starts on HTTPS at a host assigned to that source, on the default port. */
+    fun isAllowedEmbedSource(url: String, allowedHosts: Set<String> = emptySet()): Boolean {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase(Locale.ROOT) != "https" || uri.userInfo != null || !isDefaultHttpsPort(uri.port)) {
+            return false
+        }
+        val host = normalizeHost(uri.host) ?: return false
+        return navigationRoots(host, allowedHosts).any { hostMatches(host, it) }
+    }
+
+    /** Host roots used for one embed's main-frame navigation policy. */
+    fun embedNavigationHosts(sourceUrl: String, allowedHosts: Set<String> = emptySet()): Set<String> {
+        val sourceHost = normalizeHost(hostOf(sourceUrl)) ?: return emptySet()
+        return navigationRoots(sourceHost, allowedHosts)
+    }
+
     /**
-     * Whether a web embed may navigate to [targetUrl]: https only, on the embed host or one of its
-     * subdomains. Keeps the WebView from wandering to ads or other sites.
+     * Whether a web embed may navigate to [targetUrl]: https only, on one of this source's allowed
+     * host roots or its subdomains. Custom ports and credentials are never allowed.
      */
-    fun isEmbedNavigationAllowed(embedHost: String?, targetUrl: String): Boolean {
-        val host = embedHost?.lowercase(Locale.ROOT)?.removePrefix("www.") ?: return false
+    fun isEmbedNavigationAllowed(embedHost: String?, targetUrl: String): Boolean =
+        embedHost?.let { isEmbedNavigationAllowed(setOf(it), targetUrl) } ?: false
+
+    fun isEmbedNavigationAllowed(allowedHosts: Set<String>, targetUrl: String): Boolean {
         val uri = runCatching { URI(targetUrl.trim()) }.getOrNull() ?: return false
-        if (uri.scheme?.lowercase(Locale.ROOT) != "https") return false
-        val target = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.") ?: return false
-        return target == host || target.endsWith(".$host")
+        if (uri.scheme?.lowercase(Locale.ROOT) != "https" || uri.userInfo != null || !isDefaultHttpsPort(uri.port)) {
+            return false
+        }
+        val target = normalizeHost(uri.host) ?: return false
+        return allowedHosts.mapNotNull(::normalizeHost).any { hostMatches(target, it) }
     }
 
     /** Subtitles that may be attached to the media item (valid http(s) URLs only). */
     fun playableSubtitles(source: StreamSource): List<SubtitleTrack> =
         source.subtitles.filter { isAllowedUrl(it.url, StreamKind.PROGRESSIVE) }
+
+    private fun navigationRoots(sourceHost: String, allowedHosts: Set<String>): Set<String> =
+        if (allowedHosts.isEmpty()) {
+            setOf(sourceHost)
+        } else {
+            allowedHosts.mapNotNull(::normalizeHost).toSet()
+        }
+
+    private fun hostMatches(host: String, root: String): Boolean = host == root || host.endsWith(".$root")
+
+    private fun normalizeHost(host: String?): String? = host
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.trimEnd('.')
+        ?.removePrefix("www.")
+        ?.takeIf { it.isNotBlank() && ':' !in it && '/' !in it && '@' !in it }
+
+    private fun isDefaultHttpsPort(port: Int): Boolean = port == -1 || port == 443
 }

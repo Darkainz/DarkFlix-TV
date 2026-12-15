@@ -129,7 +129,13 @@ data class StreamSource(
     val headers: Map<String, String> = emptyMap(),
     /** Opaque value a provider can use to resolve the final URL lazily (see [ResolvableStreams]). */
     val resolverKey: String? = null,
-)
+    /** A visible reason when this route exists but cannot serve the current title or identifiers. */
+    val unavailabilityReason: String? = null,
+    /** Extra host roots permitted for this embed; empty pins navigation to the source URL host. */
+    val navigationAllowedHosts: Set<String> = emptySet(),
+) {
+    val isPlayable: Boolean get() = url.isNotBlank() && unavailabilityReason.isNullOrBlank()
+}
 
 enum class StreamKind { HLS, DASH, PROGRESSIVE, WEB_EMBED }
 

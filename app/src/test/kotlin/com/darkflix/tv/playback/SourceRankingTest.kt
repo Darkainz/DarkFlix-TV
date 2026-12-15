@@ -73,6 +73,24 @@ class SourceRankingTest {
         assertTrue(StreamMedia.isEmbedNavigationAllowed("www.player.example", "https://player.example/v/1"))
         assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "https://ads.example/click"))
         assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "http://player.example/v/1"))
+        assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "https://player.example:8443/v/1"))
+        assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "https://user@player.example/v/1"))
         assertFalse(StreamMedia.isEmbedNavigationAllowed("player.example", "https://evilplayer.example/"))
+        assertTrue(StreamMedia.isAllowedEmbedSource("https://player.example/embed/1"))
+        assertTrue(StreamMedia.isAllowedEmbedSource("https://cdn.player.example/embed/1", setOf("player.example")))
+        assertFalse(StreamMedia.isAllowedEmbedSource("http://player.example/embed/1"))
+        assertFalse(StreamMedia.isAllowedEmbedSource("https://player.example:8443/embed/1"))
+        assertFalse(StreamMedia.isAllowedEmbedSource("https://other.example/embed/1", setOf("player.example")))
+    }
+
+    @Test
+    fun `unavailable sources rank after playable options`() {
+        val unavailable = source("a", "missing", quality = "4K").copy(
+            url = "",
+            unavailabilityReason = "Identifiant introuvable.",
+        )
+        val playable = source("a", "known", kind = StreamKind.WEB_EMBED)
+
+        assertEquals(listOf("known", "missing"), SourceRanking.rank(listOf(unavailable, playable), null).map { it.id })
     }
 }

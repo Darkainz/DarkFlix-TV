@@ -34,7 +34,7 @@ import kotlinx.coroutines.delay
 enum class EmbedFailure(val message: String) {
     TIMEOUT("Le lecteur web ne répond pas. Essayez une autre source."),
     RENDERER_GONE("Le lecteur web s’est arrêté de façon inattendue."),
-    REFUSED("Adresse du lecteur web refusée (https uniquement)."),
+    REFUSED("Adresse du lecteur web refusée (hôte, protocole ou port non autorisé)."),
 }
 
 /**
@@ -58,13 +58,18 @@ fun EmbeddedWebPlayer(
     onFailure: (EmbedFailure) -> Unit,
     modifier: Modifier = Modifier,
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    allowedNavigationHosts: Set<String> = emptySet(),
 ) {
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnFailure by rememberUpdatedState(onFailure)
     var pageLoaded by remember(url) { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf<EmbedFailure?>(null) }
-    val allowed = remember(url) { StreamMedia.isAllowedUrl(url, com.darkflix.tv.provider.StreamKind.WEB_EMBED) }
-    val embedHost = remember(url) { StreamMedia.hostOf(url) }
+    val allowed = remember(url, allowedNavigationHosts) {
+        StreamMedia.isAllowedEmbedSource(url, allowedNavigationHosts)
+    }
+    val navigationHosts = remember(url, allowedNavigationHosts) {
+        StreamMedia.embedNavigationHosts(url, allowedNavigationHosts)
+    }
     val holder = remember(url) { WebViewHolder() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -119,7 +124,7 @@ fun EmbeddedWebPlayer(
                         }
                         webChromeClient = WebChromeClient()
                         webViewClient = RestrictedClient(
-                            embedHost = embedHost,
+                            allowedHosts = navigationHosts,
                             onLoaded = { pageLoaded = true },
                             onRendererGone = {
                                 holder.rendererGone = true
@@ -174,12 +179,18 @@ private fun WebView.configure() {
 }
 
 private class RestrictedClient(
-    private val embedHost: String?,
+    private val allowedHosts: Set<String>,
     private val onLoaded: () -> Unit,
     private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-        !StreamMedia.isEmbedNavigationAllowed(embedHost, request.url.toString())
+        !StreamMedia.isEmbedNavigationAllowed(allowedHosts, request.url.toString())
+
+    override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+        if (url != "about:blank" && !StreamMedia.isEmbedNavigationAllowed(allowedHosts, url)) {
+            view.stopLoading()
+        }
+    }
 
     override fun onPageFinished(view: WebView, url: String) {
         if (url == "about:blank") return

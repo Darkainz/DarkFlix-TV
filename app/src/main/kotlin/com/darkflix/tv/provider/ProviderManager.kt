@@ -262,6 +262,11 @@ class ProviderManager(
 
     /** Final, playable form of [source] (resolves short-lived URLs right before playback). */
     suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+        if (!source.isPlayable) {
+            return ProviderResult.Failure(
+                ProviderError.NotConfigured(source.unavailabilityReason ?: "Cette source est indisponible."),
+            )
+        }
         if (source.resolverKey == null) return ProviderResult.Success(source)
         val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
         val resolver = provider as? ResolvableStreams ?: return ProviderResult.Success(source)

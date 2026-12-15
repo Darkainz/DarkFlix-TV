@@ -120,7 +120,7 @@ class SourcesViewModel(
     fun select(source: StreamSource) {
         val current = _state.value
         val target = current.target ?: return
-        if (current.resolvingKey != null) return
+        if (current.resolvingKey != null || !source.isPlayable) return
         _state.update { it.copy(resolvingKey = source.key, resolveError = null) }
         resolveJob = viewModelScope.launch {
             when (val resolved = providerManager.resolve(source)) {
@@ -131,7 +131,7 @@ class SourcesViewModel(
                         season = target.season,
                         episode = target.episode,
                         source = resolved.value,
-                        alternatives = latest.allSources.filterNot { it.sameAs(source) },
+                        alternatives = latest.allSources.filter { it.isPlayable && !it.sameAs(source) },
                         startPositionMs = latest.startPositionMs,
                     )
                     markViewed(target)
