@@ -1,7 +1,6 @@
 package com.darkflix.tv.ui.player
 
 import android.content.Context
-import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
@@ -9,17 +8,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.data.library.LibraryRepository
@@ -45,7 +40,6 @@ import com.darkflix.tv.playback.TrackPreferencePlan
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.StreamKind
-import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -105,10 +99,16 @@ data class PlayerUiState(
  * (on the application scope, so the write survives the screen) and releases the player; [attach]
  * rebuilds it at the last known position. [onCleared] detaches too, so nothing leaks whether or not
  * the navigation scopes view models to its entries.
+ *
+ * Changing episode: when [onEpisodeChanged] is set, the host replaces the screen (and so creates a new
+ * view model for the same [sessionKey], which starts from the session replaced here). This view model
+ * then only saves the old episode, releases its player and retires: it never loads the new episode, so
+ * it neither starts it twice nor writes its progress. Without [onEpisodeChanged] the new episode is
+ * loaded in place.
  */
 @OptIn(UnstableApi::class)
-class PlayerViewModel(
-    private val appContext: Context,
+class PlayerViewModel internal constructor(
+    private val engine: PlayerEngine,
     private val sessionKey: String,
     private val sessions: PlaybackSessionStore,
     private val providerManager: ProviderManager,
@@ -116,7 +116,7 @@ class PlayerViewModel(
     private val preferences: PlayerPreferences,
     httpClient: OkHttpClient,
     private val applicationScope: CoroutineScope,
-    private val onEpisodeChanged: (String, String?) -> Unit = { _, _ -> },
+    private val onEpisodeChanged: ((String, String?) -> Unit)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -151,6 +151,9 @@ class PlayerViewModel(
     private var lastPositionMs: Long = _state.value.request?.startPositionMs ?: 0L
     private var lastDurationMs: Long = 0L
     private var attached = false
+
+    /** The host took over the session for another episode: this instance must not play or save anything. */
+    private var handedOver = false
     private var tickerJob: Job? = null
     private var countdownJob: Job? = null
     private var episodeJob: Job? = null
@@ -161,7 +164,7 @@ class PlayerViewModel(
 
     /** Starts (or restarts after [detach]) playback of the session at the last known position. */
     fun attach() {
-        if (attached) return
+        if (attached || handedOver) return
         val request = _state.value.request ?: return
         attached = true
         load(request, lastPositionMs, resetTries = false)
@@ -172,9 +175,23 @@ class PlayerViewModel(
         if (!attached) return
         attached = false
         saveProgress(forced = true)
+        stopPlayback()
+    }
+
+    private fun stopPlayback() {
         countdownJob?.cancel()
         tickerJob?.cancel()
         releasePlayer()
+    }
+
+    /** The host replaces this screen by one for the new episode: stop everything, silently. */
+    private fun retire() {
+        handedOver = true
+        attached = false
+        adjacencyJob?.cancel()
+        stopPlayback()
+        // The old screen stays on for the transition: show a spinner over black rather than a frozen player.
+        _state.update { it.copy(isPlaying = false, isBuffering = false, episodeBusy = true) }
     }
 
     /** The app goes to the background: pause and save. */
@@ -204,6 +221,17 @@ class PlayerViewModel(
     fun seekBy(deltaMs: Long) {
         val player = _player.value ?: return
         val target = PlaybackFormatting.seekTarget(player.currentPosition, deltaMs, player.duration)
+        player.seekTo(target)
+        _state.update { it.copy(positionMs = target) }
+    }
+
+    /**
+     * D-pad seek: [direction] is the sign of the move, [repeatCount] the key-repeat count (a held key
+     * goes further, see [seekTarget]) and [baseStepMs] the length of one step.
+     */
+    fun seekStep(direction: Int, repeatCount: Int, baseStepMs: Long = DEFAULT_SEEK_STEP_MS) {
+        val player = _player.value ?: return
+        val target = seekTarget(player.currentPosition, player.duration, direction, repeatCount, baseStepMs)
         player.seekTo(target)
         _state.update { it.copy(positionMs = target) }
     }
@@ -239,11 +267,13 @@ class PlayerViewModel(
     /** Resolves the next untried alternative and continues from the same position. */
     fun nextSource() {
         val request = _state.value.request ?: return
-        if (_state.value.error?.busy == true) return
+        if (handedOver || _state.value.error?.busy == true) return
         _state.update { it.copy(error = (it.error ?: PlayerErrorUi("", true)).copy(busy = true)) }
         viewModelScope.launch {
             when (val result = SourceFallback.next(request, triedSources, providerManager::resolve)) {
                 is FallbackResult.Found -> {
+                    // The session now belongs to the next screen: never overwrite it.
+                    if (handedOver) return@launch
                     triedSources = result.tried
                     val next = SourceFallback.switchTo(request, result.source, lastPositionMs)
                     sessions.replace(sessionKey, next)
@@ -318,7 +348,7 @@ class PlayerViewModel(
     // ------------------------------------------------------------ episodes
 
     fun changeEpisode(direction: EpisodeDirection) {
-        if (episodeJob?.isActive == true) return
+        if (handedOver || episodeJob?.isActive == true) return
         val current = _state.value.request ?: return
         cancelCountdown()
         episodeJob = viewModelScope.launch {
@@ -329,12 +359,14 @@ class PlayerViewModel(
                 is ContinuationResult.Ready -> {
                     saveProgress(forced = true)
                     sessions.replace(sessionKey, result.request)
-                    onEpisodeChanged(
-                        result.request.season?.id ?: "",
-                        result.request.episode?.id,
-                    )
-                    triedSources = emptySet()
-                    load(result.request, result.request.startPositionMs, resetTries = true)
+                    val handOver = onEpisodeChanged
+                    if (handOver == null) {
+                        load(result.request, result.request.startPositionMs, resetTries = true)
+                    } else {
+                        // The session is replaced first so the new view model reads the new episode.
+                        retire()
+                        handOver(result.request.season?.id ?: "", result.request.episode?.id)
+                    }
                 }
                 ContinuationResult.NoEpisode -> showNotice(
                     if (direction == EpisodeDirection.NEXT) "Pas d’épisode suivant dans cette saison." else "Pas d’épisode précédent dans cette saison.",
@@ -353,6 +385,7 @@ class PlayerViewModel(
     // ------------------------------------------------------------ loading
 
     private fun load(request: PlaybackRequest, startPositionMs: Long, resetTries: Boolean) {
+        if (handedOver) return
         if (resetTries) triedSources = emptySet()
         savePolicy.reset()
         cancelCountdown()
@@ -393,40 +426,17 @@ class PlayerViewModel(
             TrackPreferencePlan.from(preferences.settings.value),
         )
         player.playbackParameters = PlaybackParameters(_state.value.speed)
-        player.setMediaSource(mediaSourceFor(request.source), lastPositionMs)
+        player.setMediaSource(engine.createMediaSource(request.source, streamClient), lastPositionMs)
         player.prepare()
         player.playWhenReady = true
         startTicker()
     }
 
-    private fun mediaSourceFor(source: StreamSource): MediaSource {
-        val dataSourceFactory = OkHttpDataSource.Factory(streamClient)
-            .setDefaultRequestProperties(source.headers)
-        val subtitles = StreamMedia.playableSubtitles(source).mapIndexed { index, track ->
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
-                .setId("${Media3Tracks.EXTERNAL_SUBTITLE_ID_PREFIX}$index")
-                .setMimeType(StreamMedia.subtitleMimeType(track))
-                .setLanguage(track.language.takeIf { it.isNotBlank() })
-                .setLabel(track.label.takeIf { it.isNotBlank() })
-                .build()
-        }
-        val item = MediaItem.Builder()
-            .setUri(source.url)
-            .setMimeType(StreamMedia.mimeTypeFor(source.kind))
-            .setSubtitleConfigurations(subtitles)
-            .build()
-        return DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(item)
-    }
-
     private fun ensurePlayer(): ExoPlayer {
         _player.value?.let { return it }
-        val player = ExoPlayer.Builder(appContext).build()
+        val player = engine.createPlayer()
         player.addListener(listener)
-        mediaSession = runCatching {
-            MediaSession.Builder(appContext, player)
-                .setId("darkflix-${sessionKey}-${System.identityHashCode(player)}")
-                .build()
-        }.getOrNull()
+        mediaSession = engine.createMediaSession(player, "darkflix-${sessionKey}-${System.identityHashCode(player)}")
         _player.value = player
         return player
     }
@@ -576,6 +586,7 @@ class PlayerViewModel(
      * the screen (and this view model) goes away right after.
      */
     private fun saveProgress(forced: Boolean) {
+        if (handedOver) return
         val request = _state.value.request ?: return
         if (request.source.kind == StreamKind.WEB_EMBED) return
         val position = lastPositionMs
@@ -618,12 +629,12 @@ class PlayerViewModel(
             context: Context,
             sessionKey: String,
             container: AppContainer,
-            onEpisodeChanged: (String, String?) -> Unit = { _, _ -> },
+            onEpisodeChanged: ((String, String?) -> Unit)? = null,
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
                     PlayerViewModel(
-                        appContext = context.applicationContext,
+                        engine = Media3PlayerEngine(context.applicationContext),
                         sessionKey = sessionKey,
                         sessions = container.playbackSessions,
                         providerManager = container.providerManager,
