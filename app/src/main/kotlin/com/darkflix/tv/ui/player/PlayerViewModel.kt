@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.playback.CapturedStream
 import com.darkflix.tv.playback.ContinuationResult
 import com.darkflix.tv.playback.EpisodeContinuation
 import com.darkflix.tv.playback.EpisodeDirection
@@ -160,6 +161,35 @@ class PlayerViewModel internal constructor(
     private var noticeJob: Job? = null
     private var adjacencyJob: Job? = null
 
+    /** The web embed whose stream is playing natively; kept so a native failure can fall back to the page. */
+    private var capturedFrom: PlaybackRequest? = null
+
+    /** Key of the embed whose native playback failed: it is shown as a page from then on. */
+    private var captureDisabledKey: String? = null
+
+    /** Whether the page of [source] may hand its stream over to the native player. */
+    fun canCapture(source: com.darkflix.tv.provider.StreamSource): Boolean =
+        source.kind == StreamKind.WEB_EMBED && source.key != captureDisabledKey
+
+    /**
+     * A web embed asked for an HLS manifest: play it in ExoPlayer instead of the page (no ads, remote
+     * control, saved progress). The session keeps the embed, so leaving and coming back re-captures.
+     */
+    fun playCaptured(stream: CapturedStream) {
+        val request = _state.value.request ?: return
+        if (handedOver || !canCapture(request.source)) return
+        if (!StreamMedia.isAllowedUrl(stream.url, StreamKind.HLS)) return
+        capturedFrom = request
+        val native = request.source.copy(
+            kind = StreamKind.HLS,
+            url = stream.url,
+            headers = stream.headers,
+            subtitles = request.source.subtitles + stream.subtitles,
+            navigationAllowedHosts = emptySet(),
+        )
+        load(request.copy(source = native), lastPositionMs, resetTries = false)
+    }
+
     // ------------------------------------------------------------ lifecycle
 
     /** Starts (or restarts after [detach]) playback of the session at the last known position. */
@@ -275,6 +305,7 @@ class PlayerViewModel internal constructor(
                     // The session now belongs to the next screen: never overwrite it.
                     if (handedOver) return@launch
                     triedSources = result.tried
+                    capturedFrom = null
                     val next = SourceFallback.switchTo(request, result.source, lastPositionMs)
                     sessions.replace(sessionKey, next)
                     load(next, lastPositionMs, resetTries = false)
@@ -517,6 +548,16 @@ class PlayerViewModel internal constructor(
             saveProgress(forced = true)
             // Only the error code is logged: never the URL.
             Log.w(TAG, "Playback error ${error.errorCodeName}")
+            val embed = capturedFrom
+            val current = _state.value.request
+            if (embed != null && current != null && embed.source.key == current.source.key && embed.episode == current.episode) {
+                // The captured stream did not play (expired token, refused headers): show the page instead.
+                capturedFrom = null
+                captureDisabledKey = embed.source.key
+                showNotice("Lecture native impossible, retour au lecteur web.")
+                load(embed, lastPositionMs, resetTries = false)
+                return
+            }
             showError(PlaybackErrors.messageFor(error.errorCode))
         }
     }
