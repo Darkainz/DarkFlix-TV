@@ -5,7 +5,12 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.Season
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -14,10 +19,13 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Single entry point between the app and its content sources.
@@ -36,6 +44,8 @@ class ProviderManager(
     private val cache: ProviderCache,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
+    /** Receives (operation, provider id, elapsed ms) after every provider call; only for diagnostics. */
+    private val onTiming: (operation: String, providerId: String, elapsedMillis: Long) -> Unit = { _, _, _ -> },
 ) {
     init {
         val duplicates = providers.groupBy { it.info.id }.filterValues { it.size > 1 }.keys
@@ -160,9 +170,14 @@ class ProviderManager(
         if (!forceRefresh) {
             readCachedList(cacheKey)?.let { return CatalogResult(section, it, emptyMap(), fromCache = true) }
         }
-        val results = coroutineScope {
-            active.map { provider -> async { provider.info.id to call(provider) { catalog(section) } } }.awaitAll()
-        }
+        // A row must not wait for the slowest source: once one provider has answered with items, the
+        // others get a short grace period, then the row is shown with what has arrived.
+        val results = awaitWithGrace<List<Media>>(
+            providers = active,
+            graceMillis = CATALOG_GRACE_MILLIS,
+            isUseful = { result -> result.getOrNull()?.isNotEmpty() == true },
+        ) { provider -> call(provider, label = "catalog:${section.name}") { catalog(section) } }
+        val complete = results.none { (_, r) -> (r as? ProviderResult.Failure)?.error is ProviderError.Timeout }
         val failures = results.mapNotNull { (id, r) -> (r as? ProviderResult.Failure)?.let { id to it.error } }.toMap()
         // Interleave providers so one large catalogue does not push the others off the row.
         val lists = results.mapNotNull { (_, r) -> r.getOrNull() }
@@ -171,7 +186,8 @@ class ProviderManager(
             for (i in 0 until maxSize) lists.forEach { list -> list.getOrNull(i)?.let(::add) }
         }
         val merged = merger.merge(interleaved).take(MAX_ROW_ITEMS)
-        if (merged.isNotEmpty()) writeCachedList(cacheKey, merged, CATALOG_TTL)
+        // A row missing a slow source is cached only briefly, so the next visit is instant but retries soon.
+        if (merged.isNotEmpty()) writeCachedList(cacheKey, merged, if (complete) CATALOG_TTL else PARTIAL_CATALOG_TTL)
         return CatalogResult(section, merged, failures)
     }
 
@@ -182,20 +198,28 @@ class ProviderManager(
      * METADATA providers that do not know it yet match it by title (adds cast, backdrop, ratings).
      * The returned item keeps `media.id`, so navigation and the library stay stable.
      */
-    suspend fun details(media: Media, enrich: Boolean = true): ProviderResult<Media> = coroutineScope {
+    suspend fun details(media: Media, enrich: Boolean = true): ProviderResult<Media> {
+        val detached = detachedScope()
+        try {
+        return coroutineScope {
         val known = media.sources.mapNotNull { ref ->
             provider(ref.providerId)?.takeIf { settings.isEnabled(it.info) }?.let { it to ref }
         }
         val detailCalls = known.map { (provider, ref) -> async { call(provider) { details(ref) } } }
+        // Matches found so far, by provider position, so the merge order stays the provider order.
+        val enriched = ConcurrentHashMap<Int, Media>()
         val enrichCalls = if (enrich) {
             enabled(ProviderCapability.METADATA, setOf(media.type))
                 .filter { candidate -> known.none { it.first.info.id == candidate.info.id } }
-                .map { provider -> async { matchByTitle(provider, media) } }
+                .mapIndexed { index, provider -> detached.async { matchByTitle(provider, media)?.also { enriched[index] = it } } }
         } else {
             emptyList()
         }
         val detailResults = detailCalls.awaitAll()
-        val found = detailResults.mapNotNull { it.getOrNull() } + enrichCalls.awaitAll().filterNotNull()
+        // Title matching (cast, backdrop, ratings) is a bonus: it never delays the page by more than a few seconds.
+        withTimeoutOrNull(ENRICH_GRACE_MILLIS) { enrichCalls.awaitAll() }
+        enrichCalls.forEach { it.cancel() }
+        val found = detailResults.mapNotNull { it.getOrNull() } + enriched.toSortedMap().values
         if (found.isEmpty()) {
             val firstError = detailResults.firstNotNullOfOrNull { (it as? ProviderResult.Failure)?.error }
             return@coroutineScope if (firstError != null && known.isNotEmpty()) {
@@ -206,6 +230,10 @@ class ProviderManager(
         }
         val combined = merger.combine(listOf(media) + found)
         ProviderResult.Success(combined.copy(id = media.id))
+        }
+        } finally {
+            detached.cancel()
+        }
     }
 
     private suspend fun matchByTitle(provider: MediaProvider, media: Media): Media? {
@@ -280,17 +308,65 @@ class ProviderManager(
     private suspend fun <T> call(
         provider: MediaProvider,
         timeout: Long = timeoutMillis,
+        label: String = "call",
         block: suspend MediaProvider.() -> ProviderResult<T>,
-    ): ProviderResult<T> = try {
-        // A provider may need more time than the default (rate-limited sources); never less.
-        withTimeout(maxOf(timeout, provider.info.timeoutMillis ?: 0L)) { provider.block() }
-    } catch (timeout: TimeoutCancellationException) {
-        ProviderResult.Failure(ProviderError.Timeout())
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Exception) {
-        // A provider broke its contract by throwing; contain it so other providers keep working.
-        ProviderResult.Failure(ProviderError.Unknown(error.message ?: error::class.java.simpleName))
+    ): ProviderResult<T> {
+        val startedAt = System.nanoTime()
+        try {
+            // A provider may need more time than the default (rate-limited sources); never less.
+            return withTimeout(maxOf(timeout, provider.info.timeoutMillis ?: 0L)) { provider.block() }
+        } catch (timeout: TimeoutCancellationException) {
+            return ProviderResult.Failure(ProviderError.Timeout())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // A provider broke its contract by throwing; contain it so other providers keep working.
+            return ProviderResult.Failure(ProviderError.Unknown(error.message ?: error::class.java.simpleName))
+        } finally {
+            onTiming(label, provider.info.id, (System.nanoTime() - startedAt) / 1_000_000)
+        }
+    }
+
+    /**
+     * Runs [block] for every provider in parallel and returns one result per provider. As soon as one
+     * result is [isUseful], the others have [graceMillis] left; a provider still running after that is
+     * cancelled and reported as a timeout, so one slow source never holds the others back.
+     */
+    private suspend fun <T> awaitWithGrace(
+        providers: List<MediaProvider>,
+        graceMillis: Long,
+        isUseful: (ProviderResult<T>) -> Boolean,
+        block: suspend (MediaProvider) -> ProviderResult<T>,
+    ): List<Pair<String, ProviderResult<T>>> {
+        // Detached, not a child scope: a source stuck in a blocking call must not hold the return.
+        val scope = detachedScope()
+        try {
+        val answers = Channel<Pair<String, ProviderResult<T>>>(Channel.UNLIMITED)
+        providers.forEach { provider -> scope.launch { answers.send(provider.info.id to block(provider)) } }
+        val received = mutableListOf<Pair<String, ProviderResult<T>>>()
+        var useful = false
+        while (received.size < providers.size && !useful) {
+            received += answers.receive()
+            useful = isUseful(received.last().second)
+        }
+        if (received.size < providers.size) {
+            withTimeoutOrNull(graceMillis) {
+                while (received.size < providers.size) received += answers.receive()
+            }
+        }
+        val missing = providers.map { it.info.id } - received.map { it.first }.toSet()
+        // Keep the provider order, which decides how rows are interleaved and merged.
+        val byId = received.toMap() + missing.associateWith { ProviderResult.Failure(ProviderError.Timeout()) }
+        return providers.map { it.info.id to byId.getValue(it.info.id) }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** A scope cancelled with the caller but never awaited by it. */
+    private suspend fun detachedScope(): CoroutineScope {
+        val context = currentCoroutineContext()
+        return CoroutineScope(context + SupervisorJob(context[Job]))
     }
 
     private suspend fun readCachedList(key: String): List<Media>? =
@@ -319,6 +395,12 @@ class ProviderManager(
         const val MAX_ROW_ITEMS = 40
         const val SEARCH_TTL = 30 * 60_000L
         const val CATALOG_TTL = 6 * 60 * 60_000L
+        /** A row missing a slow source is kept briefly: instant next time, retried soon. */
+        const val PARTIAL_CATALOG_TTL = 10 * 60_000L
+        /** Time the other sources get once one source has delivered a row. */
+        const val CATALOG_GRACE_MILLIS = 2_500L
+        /** Time title matching (cast, backdrop, ratings) gets once the item's own sources have answered. */
+        const val ENRICH_GRACE_MILLIS = 3_000L
     }
 }
 

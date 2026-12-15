@@ -2,8 +2,14 @@ package com.darkflix.tv.core
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.DarkFlixCacheDatabase
 import com.darkflix.tv.data.local.DarkFlixDatabase
@@ -92,6 +98,7 @@ class AppContainer(context: Context) {
         settings = providerSettings,
         cache = providerCache,
         json = json,
+        onTiming = { operation, providerId, elapsed -> Log.d(TIMING_TAG, "$operation $providerId ${elapsed}ms") },
     )
 
     val library = LibraryRepository(database.libraryDao(), json)
@@ -104,17 +111,33 @@ class AppContainer(context: Context) {
         /** Key of the optional build-time secrets map; the TMDB token is no longer built in, so it is normally absent. */
         private const val HTTP_CACHE_BYTES = 50L * 1024 * 1024
         private const val USER_AGENT = "DarkFlixTV/0.2 (Android TV)"
+        /** Logcat tag of the timing lines (operation, provider, milliseconds; never a URL or a title). */
+        const val TIMING_TAG = "DarkFlixTiming"
     }
 }
 
-class DarkFlixApplication : Application() {
+class DarkFlixApplication : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
+        val startedAt = SystemClock.elapsedRealtime()
         container = AppContainer(this)
+        Log.d(AppContainer.TIMING_TAG, "container ${SystemClock.elapsedRealtime() - startedAt}ms")
     }
+
+    /**
+     * One image loader for the whole app: a larger memory cache (posters come back when scrolling a row
+     * back), a 150 MB disk cache so artwork survives restarts, and no fade (it re-draws every frame on a TV).
+     */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.30).build() }
+        .diskCache { DiskCache.Builder().directory(File(cacheDir, "images")).maxSizeBytes(150L * 1024 * 1024).build() }
+        // TMDB artwork URLs never change content, so cached files are served without revalidation.
+        .respectCacheHeaders(false)
+        .crossfade(false)
+        .build()
 }
 
 /** The app container, from any composable. */

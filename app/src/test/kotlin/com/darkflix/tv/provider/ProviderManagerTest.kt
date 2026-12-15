@@ -26,6 +26,8 @@ class ProviderManagerTest {
         private val throwOnSearch: Boolean = false,
         private val detailsResult: Media? = null,
         private val streamList: List<StreamSource> = emptyList(),
+        private val catalogDelay: Long = 0,
+        private val catalogList: List<Media> = emptyList(),
     ) : MediaProvider {
         var searchCalls = 0
         override val info = ProviderInfo(
@@ -43,6 +45,11 @@ class ProviderManagerTest {
             if (throwOnSearch) error("boom")
             delay(searchDelay)
             return ProviderResult.Success(searchResults)
+        }
+
+        override suspend fun catalog(section: CatalogSection, page: Int): ProviderResult<List<Media>> {
+            delay(catalogDelay)
+            return ProviderResult.Success(catalogList)
         }
 
         override suspend fun details(ref: ProviderRef): ProviderResult<Media> =
@@ -102,6 +109,61 @@ class ProviderManagerTest {
 
         assertEquals(listOf("Alien"), last.results.map { it.title })
         assertTrue(last.failures["stuck"] is ProviderError.Timeout)
+    }
+
+    @Test
+    fun `a slow source does not hold a catalog row back past the grace period`() = runTest {
+        val fast = FakeProvider("fast", catalogList = listOf(movie("fast", "Heat")))
+        val stuck = FakeProvider("stuck", catalogDelay = 60_000, catalogList = listOf(movie("stuck", "Alien")))
+
+        val result = manager(fast, stuck, timeout = 120_000).catalog(CatalogSection.TRENDING)
+
+        assertEquals(listOf("Heat"), result.items.map { it.title })
+        assertTrue(result.failures["stuck"] is ProviderError.Timeout)
+        assertTrue("took ${testScheduler.currentTime}ms", testScheduler.currentTime <= ProviderManager.CATALOG_GRACE_MILLIS)
+    }
+
+    @Test
+    fun `a source that answers within the grace period is part of the catalog row`() = runTest {
+        val fast = FakeProvider("fast", catalogList = listOf(movie("fast", "Heat")))
+        val late = FakeProvider("late", catalogDelay = 1_000, catalogList = listOf(movie("late", "Alien")))
+
+        val result = manager(fast, late, timeout = 120_000).catalog(CatalogSection.TRENDING)
+
+        assertEquals(setOf("Heat", "Alien"), result.items.map { it.title }.toSet())
+        assertTrue(result.failures.isEmpty())
+    }
+
+    @Test
+    fun `an incomplete catalog row is still served from cache the next time`() = runTest {
+        val fast = FakeProvider("fast", catalogList = listOf(movie("fast", "Heat")))
+        val stuck = FakeProvider("stuck", catalogDelay = 60_000, catalogList = listOf(movie("stuck", "Alien")))
+        val manager = manager(fast, stuck, timeout = 120_000)
+
+        manager.catalog(CatalogSection.TRENDING)
+        val startedAt = testScheduler.currentTime
+        val second = manager.catalog(CatalogSection.TRENDING)
+
+        assertTrue(second.fromCache)
+        assertEquals(startedAt, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `title matching never delays details beyond its grace period`() = runTest {
+        val own = movie("a", "Heat")
+        val owner = FakeProvider("a", capabilities = setOf(ProviderCapability.METADATA), detailsResult = own)
+        val matcher = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.METADATA, ProviderCapability.SEARCH),
+            searchDelay = 60_000,
+            searchResults = listOf(movie("b", "Heat")),
+        )
+
+        val result = manager(owner, matcher, timeout = 120_000).details(own, enrich = true)
+
+        assertTrue(result is ProviderResult.Success)
+        assertEquals("Heat", (result as ProviderResult.Success).value.title)
+        assertTrue("took ${testScheduler.currentTime}ms", testScheduler.currentTime <= ProviderManager.ENRICH_GRACE_MILLIS)
     }
 
     @Test
