@@ -36,12 +36,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.ui.theme.DarkFlixFocusBorder
 import com.darkflix.tv.ui.theme.DarkFlixShapes
-import com.darkflix.tv.ui.theme.DarkFlixSubtleBorder
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.DarkFlixSpacing
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.Glass15
+import com.darkflix.tv.ui.theme.Umbra
 import kotlinx.coroutines.launch
 
 /** Base dialog: dark rounded panel, title, content. Back dismisses it. */
@@ -57,12 +57,12 @@ fun DarkFlixDialog(
             modifier = modifier
                 .width(640.dp)
                 .clip(DarkFlixShapes.Dialog)
-                .background(DarkFlixSurface)
-                .border(1.dp, DarkFlixSubtleBorder, DarkFlixShapes.Dialog)
+                .background(Umbra)
+                .border(1.dp, Glass15, DarkFlixShapes.Dialog)
                 .padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(text = title, style = MaterialTheme.typography.headlineSmall, color = DarkFlixTextPrimary)
+            Text(text = title, style = MaterialTheme.typography.headlineSmall, color = Bone)
             content()
         }
     }
@@ -79,8 +79,8 @@ fun ConfirmDialog(
 ) {
     val cancelFocus = remember { FocusRequester() }
     DarkFlixDialog(title = title, onDismiss = onDismiss) {
-        Text(text = message, style = MaterialTheme.typography.bodyLarge, color = DarkFlixTextSecondary)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(text = message, style = MaterialTheme.typography.bodyLarge, color = BoneSoft)
+        Row(horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap)) {
             DarkFlixButton(text = "Annuler", onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus))
             DarkFlixButton(
                 text = confirmLabel,
@@ -112,7 +112,7 @@ fun TextInputDialog(
     val fieldFocus = remember { FocusRequester() }
     DarkFlixDialog(title = title, onDismiss = onDismiss) {
         if (hint.isNotBlank()) {
-            Text(text = hint, style = MaterialTheme.typography.bodyMedium, color = DarkFlixTextSecondary)
+            Text(text = hint, style = MaterialTheme.typography.bodyMedium, color = BoneSoft)
         }
         DarkFlixTextField(
             value = text,
@@ -122,7 +122,7 @@ fun TextInputDialog(
             imeAction = ImeAction.Done,
             boxFocusRequester = fieldFocus,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap)) {
             DarkFlixButton(
                 text = "Enregistrer",
                 style = DarkFlixButtonStyle.Primary,
@@ -160,13 +160,15 @@ fun LongTextDialog(title: String, text: String, onDismiss: () -> Unit) {
             modifier = Modifier
                 .heightIn(max = 360.dp)
                 .clip(DarkFlixShapes.Card)
-                .border(
-                    width = 2.dp,
-                    color = if (textFocused) DarkFlixFocusBorder.copy(alpha = 0.6f) else DarkFlixSubtleBorder,
-                    shape = DarkFlixShapes.Card,
-                )
                 .focusRequester(textFocus)
                 .onFocusChanged { textFocused = it.isFocused }
+                .darkFlixFocusTreatment(
+                    shape = DarkFlixShapes.Card,
+                    focused = textFocused,
+                    glowAlpha = 0.25f,
+                    ringAlpha = 0.5f,
+                    baseRingWidth = 0.dp,
+                )
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
@@ -183,7 +185,7 @@ fun LongTextDialog(title: String, text: String, onDismiss: () -> Unit) {
                 .verticalScroll(scroll)
                 .padding(16.dp),
         ) {
-            Text(text = text, style = MaterialTheme.typography.bodyLarge, color = DarkFlixTextPrimary)
+            Text(text = text, style = MaterialTheme.typography.bodyLarge, color = Bone)
         }
         DarkFlixButton(text = "Fermer", onClick = onDismiss)
     }

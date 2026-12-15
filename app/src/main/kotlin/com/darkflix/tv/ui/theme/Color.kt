@@ -3,51 +3,52 @@ package com.darkflix.tv.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // DarkFlix "eclipse" palette (docs/superpowers/specs/2026-12-15-refonte-interface-design.md, section 3.1).
-// Text contrast on Void: Bone 17:1, BoneSoft 14:1, Mist 7.4:1; OnEmber on Ember 7.6:1.
+// OnEmber on Ember has a 6.8:1 contrast ratio.
 
 /** Page background. */
 val Void = Color(0xFF08070B)
-/** Solid surfaces: panels, dialogs. */
+/** Solid surfaces: panels and dialogs. */
 val Umbra = Color(0xFF121018)
-/** Translucent fills over Void: resting buttons, tab bar, search field, settings rows. */
+/** Resting button/row fills, tab bar and search field. */
 val Glass08 = Color(0x14FFFFFF)
+/** Resting secondary button fill. */
 val Glass10 = Color(0x1AFFFFFF)
+/** Focused settings row fill. */
 val Glass15 = Color(0x26FFFFFF)
-/** Main text and the outer focus ring of buttons. */
+/** Main text and outer focus ring. */
 val Bone = Color(0xFFF3EEE6)
 /** Synopsis text. */
 val BoneSoft = Color(0xFFE4DED5)
-/** Secondary text, metadata, inactive tabs. */
+/** Secondary text, metadata and inactive tabs. */
 val Mist = Color(0xFFA39CAD)
-/** Accent: primary action, focus, progress, eyebrows. */
+/** Primary action, focus, progress and eyebrows. */
 val Ember = Color(0xFFFF6B3D)
 /** Text on Ember. */
 val OnEmber = Color(0xFF1A0A05)
 /** Ratings and soft highlights. */
 val Corona = Color(0xFFF2C879)
-/** Secondary glow of backgrounds; never used for text. */
+/** Secondary background glow; never used for text. */
 val Dusk = Color(0xFF6B4BFF)
+/** Semantic status colors. */
+val Error = Color(0xFFE0787F)
+val Success = Color(0xFF73B99A)
 
-// Previous names, kept as aliases of the new tokens while the screens migrate (removed at step 9).
+// Previous names remain aliases while screens migrate (removed at step 9).
 val DarkFlixBackground = Void
 val DarkFlixSurface = Umbra
-val DarkFlixSurfaceElevated = Color(0xFF1B1922)
-val DarkFlixSurfaceVariant = Color(0xFF26232D)
+val DarkFlixSurfaceElevated = Glass08
+val DarkFlixSurfaceVariant = Glass15
 val DarkFlixPrimary = Ember
 val DarkFlixOnPrimary = OnEmber
-val DarkFlixPrimaryContainer = Color(0xFF3A1A10)
+val DarkFlixPrimaryContainer = Ember
 val DarkFlixSecondary = Mist
 val DarkFlixAccentOrange = Corona
 val DarkFlixTextPrimary = Bone
 val DarkFlixTextSecondary = BoneSoft
 val DarkFlixTextMuted = Mist
-/** Focus is ember everywhere (section 3.4). */
 val DarkFlixFocusBorder = Ember
-val DarkFlixSubtleBorder = Color(0xFF2E2A35)
-val DarkFlixSuccess = Color(0xFF73B99A)
-val DarkFlixError = Color(0xFFE0787F)
-
-/** Translucent Void used for gradients over artwork (hero, details backdrop). */
-val DarkFlixScrim = Color(0xE608070B)
-/** Progress-bar track behind the ember progress fill. */
-val DarkFlixProgressTrack = Color(0x33F3EEE6)
+val DarkFlixSubtleBorder = Glass15
+val DarkFlixSuccess = Success
+val DarkFlixError = Error
+val DarkFlixScrim = Void.copy(alpha = 0.9f)
+val DarkFlixProgressTrack = Bone.copy(alpha = 0.2f)

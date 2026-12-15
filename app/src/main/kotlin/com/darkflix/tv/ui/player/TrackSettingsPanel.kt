@@ -48,7 +48,7 @@ internal fun TrackSettingsPanel(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("RÉGLAGES", style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp), color = DfxPrimary)
+            Text("RÉGLAGES", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = DfxPrimary)
             Text("Lecture", style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), color = DfxOnSurface)
         }
 
