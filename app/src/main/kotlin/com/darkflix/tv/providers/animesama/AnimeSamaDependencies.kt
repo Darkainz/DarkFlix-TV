@@ -2,6 +2,8 @@ package com.darkflix.tv.providers.animesama
 
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSource
+import com.darkflix.tv.data.catalog.AnimeSamaDomainManager
+import com.darkflix.tv.data.catalog.AnimeSamaDomainResolver
 import com.darkflix.tv.data.catalog.AnimeSamaHtmlConnector
 import com.darkflix.tv.data.catalog.AnimeSamaHttpClient
 import com.darkflix.tv.data.catalog.AnimeSamaPlayback
@@ -22,20 +24,36 @@ internal class AnimeSamaDependencies(
     val metadata: MetadataProvider,
     val thumbnails: EpisodeThumbnailSource,
     val searchRepository: AnimeSearchRepository,
+    /** Restores and, after a failure, refreshes the active Anime-Sama host; null in tests. */
+    val domain: AnimeSamaDomainManager? = null,
 ) {
     companion object {
         fun create(context: ProviderContext): AnimeSamaDependencies {
             // One client, hence one rate limiter, for the connector and the playback provider.
             // Redirects are not configured here: AnimeSamaHttpClient follows them only through its own
             // allow-list interceptor. SafeDns is installed on this client only, never on the shared one.
+            val safeClient = context.httpClient.newBuilder()
+                .cache(null) // playback tokens must never come from a disk cache
+                .dns(SafeDns(context.httpClient.dns))
+                .build()
+            // The active host is saved in the shared provider cache and resolved again only after a failure.
+            val domain = AnimeSamaDomainManager(
+                resolver = AnimeSamaDomainResolver(
+                    client = safeClient.newBuilder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(5, TimeUnit.SECONDS)
+                        .callTimeout(8, TimeUnit.SECONDS)
+                        .build(),
+                ),
+                cache = context.cache,
+            )
             val siteHttp = AnimeSamaHttpClient(
-                client = context.httpClient.newBuilder()
-                    .cache(null) // playback tokens must never come from a disk cache
-                    .dns(SafeDns(context.httpClient.dns))
+                client = safeClient.newBuilder()
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(10, TimeUnit.SECONDS)
                     .callTimeout(15, TimeUnit.SECONDS)
                     .build(),
+                domain = domain,
             )
             val site = AnimeSamaHtmlConnector(siteHttp)
             val metadata = KitsuMetadataProvider(context.httpClient)
@@ -52,6 +70,7 @@ internal class AnimeSamaDependencies(
                     catalogProvider = site,
                     cache = ProviderCacheSearchAdapter(context.cache),
                 ),
+                domain = domain,
             )
         }
     }

@@ -2,32 +2,43 @@ package com.darkflix.tv.ui.player
 
 import android.annotation.SuppressLint
 import android.view.KeyEvent
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.darkflix.tv.playback.AdBlockCounter
+import com.darkflix.tv.playback.AdBlocker
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
+import com.darkflix.tv.ui.theme.DarkFlixTextMuted
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
 
 /** Why an embedded page could not be shown. */
@@ -43,6 +54,9 @@ enum class EmbedFailure(val message: String) {
  * - Navigation stays on the embed host (and its subdomains), https only: links to other sites,
  *   pop-ups and redirects elsewhere are ignored.
  * - The WebView is destroyed when this composable leaves (stopLoading, about:blank, destroy).
+ * - When [adBlockEnabled] is true, every request to a host of [AdBlocker] (page, scripts, frames,
+ *   images, XHR) gets an empty response. Blocked URLs are never logged; only a count is kept in
+ *   memory and shown as a discreet hint.
  * - A crashed or killed renderer ([WebViewClient.onRenderProcessGone]) is reported instead of
  *   crashing the app.
  * - [onFailure] is called when the page does not finish loading within [timeoutMs].
@@ -59,9 +73,13 @@ fun EmbeddedWebPlayer(
     modifier: Modifier = Modifier,
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     allowedNavigationHosts: Set<String> = emptySet(),
+    adBlockEnabled: Boolean = true,
 ) {
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnFailure by rememberUpdatedState(onFailure)
+    val currentAdBlockEnabled by rememberUpdatedState(adBlockEnabled)
+    val blockedCounter = remember(url) { AdBlockCounter() }
+    var blockedCount by remember(url) { mutableIntStateOf(0) }
     var pageLoaded by remember(url) { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf<EmbedFailure?>(null) }
     val allowed = remember(url, allowedNavigationHosts) {
@@ -122,9 +140,11 @@ fun EmbeddedWebPlayer(
                                 keyCode == KeyEvent.KEYCODE_BACK
                             }
                         }
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = NoPopupChromeClient()
                         webViewClient = RestrictedClient(
                             allowedHosts = navigationHosts,
+                            adBlockEnabled = { currentAdBlockEnabled },
+                            onAdBlocked = { blockedCount = blockedCounter.increment() },
                             onLoaded = { pageLoaded = true },
                             onRendererGone = {
                                 holder.rendererGone = true
@@ -144,6 +164,29 @@ fun EmbeddedWebPlayer(
                 DarkFlixLoadingIndicator(label = "Chargement du lecteur web…")
             }
         }
+        if (allowed && adBlockEnabled) AdBlockHint(count = blockedCount, modifier = Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/** Discreet, non-focusable line "N publicités bloquées", hidden a few seconds after the last blocked request. */
+@Composable
+private fun AdBlockHint(count: Int, modifier: Modifier = Modifier) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(count) {
+        if (count > 0) {
+            visible = true
+            delay(HINT_VISIBLE_MS)
+            visible = false
+        }
+    }
+    val text = AdBlockCounter.hint(count)
+    if (visible && text != null) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = DarkFlixTextMuted,
+            modifier = modifier.padding(16.dp),
+        )
     }
 }
 
@@ -178,8 +221,15 @@ private fun WebView.configure() {
     settings.javaScriptCanOpenWindowsAutomatically = false
 }
 
+/** Refuses every window the page tries to open (pop-ups and pop-unders). */
+private class NoPopupChromeClient : WebChromeClient() {
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean = false
+}
+
 private class RestrictedClient(
     private val allowedHosts: Set<String>,
+    private val adBlockEnabled: () -> Boolean,
+    private val onAdBlocked: () -> Unit,
     private val onLoaded: () -> Unit,
     private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
@@ -190,6 +240,12 @@ private class RestrictedClient(
         if (url != "about:blank" && !StreamMedia.isEmbedNavigationAllowed(allowedHosts, url)) {
             view.stopLoading()
         }
+    }
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (!adBlockEnabled() || !AdBlocker.shouldBlock(request.url.toString())) return null
+        onAdBlocked()
+        return emptyResponse()
     }
 
     override fun onPageFinished(view: WebView, url: String) {
@@ -206,7 +262,12 @@ private class RestrictedClient(
     }
 }
 
+/** Empty answer for a blocked request: the page's script, frame or pixel simply loads nothing. */
+private fun emptyResponse(): WebResourceResponse =
+    WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
 private const val DEFAULT_TIMEOUT_MS = 15_000L
+private const val HINT_VISIBLE_MS = 4_000L
 
 private val AUTOPLAY_SCRIPT = """
     (() => {

@@ -4,6 +4,8 @@ DarkFlix TV est une application Android TV de découverte et de lecture. L'utili
 
 Ce document décrit l'architecture cible et le rôle de chaque composant. L'analyse de la base d'origine est dans [ANALYSE_LILIWATCH.md](ANALYSE_LILIWATCH.md). Le plan d'étapes est dans [ROADMAP.md](ROADMAP.md). Le portage du commit `df45fbb` (nouvelles fonctions écrites sur la base LiliWatch) est décrit dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md).
 
+L'application compilable est le module Gradle `:app`. Les archives de `docs/legacy-liliwatch/` et les maquettes de `docs/design/player/stitch_liliwatch_android_tv_player/` sont des références historiques uniquement, jamais une seconde application ni une cible de build.
+
 ## 1. Principes
 
 1. **Une seule porte d'entrée vers les contenus.** L'UI ne connaît que le `ProviderManager` et la bibliothèque, jamais un provider concret.
@@ -174,7 +176,7 @@ Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la sou
 
 | Source | Capacités | Types | Configuration | Activée par défaut |
 |---|---|---|---|---|
-| TMDB | recherche, catalogue, métadonnées | tous | jeton de lecture TMDB (Réglages ou build) | oui |
+| TMDB | recherche, catalogue, métadonnées | tous | jeton de lecture TMDB (Réglages) | oui |
 | Kitsu | recherche, catalogue, métadonnées | animes | aucune | oui |
 | Internet Archive | recherche, catalogue, métadonnées, flux | films, documentaires, dessins animés du domaine public | aucune | oui |
 | Jellyfin | recherche, catalogue, métadonnées, flux | tous | adresse du serveur + clé d'API | oui (inactive tant que non configurée) |
@@ -214,6 +216,8 @@ C'est tout. La recherche, les rangées, la fiche, le choix de source, le lecteur
 - **Secrets chiffrés.** Les champs `secret = true` d'une source (jeton TMDB, clé d'API Jellyfin) sont stockés chiffrés en AES-GCM avec une clé de l'Android Keystore (`enc:v1:…`). Une valeur illisible (clé perdue, restauration sur un autre appareil) est considérée comme absente : jamais de plantage. Une valeur en clair héritée est rechiffrée à la première lecture.
 - **Jeton TMDB hors de l'APK.** Il est saisi dans l'application (écran de premier lancement ou Réglages) et n'est plus compilé. L'écran de premier lancement n'apparaît qu'une fois, et « Continuer sans TMDB » reste possible.
 - **Hôtes privés.** `HostClassifier` est la règle unique : Jellyfin n'accepte le HTTP en clair que vers un hôte local (adresse privée, `.local`, nom sans point, Tailscale `100.64/10`), et le connecteur Anime-Sama refuse de se connecter à un hôte local.
+- **Bloqueur de publicités.** Le lecteur web intégré répond par une réponse vide aux requêtes vers une liste explicite d'hôtes de publicité et de mesure d'audience (`AdBlocker`), refuse les nouvelles fenêtres et affiche un compteur discret. Il se désactive dans Réglages › Lecture.
+- **Domaine d'Anime-Sama.** L'hôte actif est validé (HTTPS, forme officielle, hors liste de faux sites) et résolu seulement quand une requête échoue, depuis la page relais officielle ; il est mémorisé dans le cache (`anime-sama:domain:v1`, 30 jours). Une nouvelle tentative est faite sur échec passager, et les pannes de connexion deviennent des erreurs typées.
 - **Client Anime-Sama.** Redirections suivies seulement vers l'allow-list (hôtes officiels pour le catalogue, hôte du lecteur pour les lecteurs), alias officiels ramenés à l'hôte actif, HTTPS exigé, et `SafeDns` contre le DNS-rebinding. L'espacement de 3 s entre requêtes est conservé.
 
 ## 6. Navigation et état

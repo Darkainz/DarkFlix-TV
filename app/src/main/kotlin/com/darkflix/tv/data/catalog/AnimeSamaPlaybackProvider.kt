@@ -115,7 +115,7 @@ class AnimeSamaPlaybackProvider(
             ?.getOrNull(1)
             ?: return null
 
-        val resolvedUrl = "https://$ACTIVE_ANIME_SAMA_HOST/api/lien.php" +
+        val resolvedUrl = "https://$activeAnimeSamaHost/api/lien.php" +
             "?j=${java.net.URLEncoder.encode(token, "UTF-8")}" +
             "&l=${java.net.URLEncoder.encode(referenceId, "UTF-8")}"
         val json = httpClient.getCatalog(resolvedUrl) ?: return null

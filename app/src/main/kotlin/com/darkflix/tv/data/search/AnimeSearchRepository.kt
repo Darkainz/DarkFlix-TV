@@ -3,6 +3,8 @@ package com.darkflix.tv.data.search
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSearchSource
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
+import com.darkflix.tv.data.catalog.AnimeSamaSlugMatch
+import com.darkflix.tv.data.catalog.EmptyResponseException
 import com.darkflix.tv.data.catalog.expandAnimeSearchAlias
 import com.darkflix.tv.data.metadata.KitsuMetadata
 import com.darkflix.tv.data.metadata.MetadataProvider
@@ -15,6 +17,8 @@ import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +31,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 interface AnimeSearchCache {
@@ -63,7 +68,26 @@ data class AnimeSearchState(
     val phase: AnimeSearchPhase,
     val candidates: List<AnimeSearchCandidate> = emptyList(),
     val message: String? = null,
+    /** Set with [AnimeSearchPhase.ERROR] when a call failed, so the caller can report a typed error. */
+    val failure: AnimeSearchFailure? = null,
 )
+
+private sealed interface SearchAttempt<out T> {
+    data class Success<T>(val value: T) : SearchAttempt<T>
+    data class Failure(val error: Exception) : SearchAttempt<Nothing>
+}
+
+/** Runs [search]; an I/O or decoding failure becomes a value, cancellation always propagates. */
+private suspend fun <T> captureSearchAttempt(search: suspend () -> T): SearchAttempt<T> =
+    try {
+        SearchAttempt.Success(search())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: IOException) {
+        SearchAttempt.Failure(error)
+    } catch (error: SerializationException) {
+        SearchAttempt.Failure(error)
+    }
 
 class AnimeSearchRepository(
     private val metadataProvider: MetadataProvider,
@@ -119,56 +143,66 @@ class AnimeSearchRepository(
         userQuery: String,
         canonicalQuery: String,
     ): Flow<AnimeSearchState> = flow {
-        emit(AnimeSearchState(AnimeSearchPhase.SEARCHING_KITSU, message = "Recherche des titres sur Kitsu…"))
+        emit(
+            AnimeSearchState(
+                AnimeSearchPhase.SEARCHING_KITSU,
+                message = "Recherche sur Kitsu et Anime-Sama…",
+            ),
+        )
 
-        val kitsuResults = try {
-            loadKitsuResults(canonicalQuery)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: IOException) {
+        // Kitsu is not rate limited and the site is: asking both at once hides Kitsu's latency.
+        val (kitsuAttempt, lookup) = coroutineScope {
+            val kitsuSearch = async { captureSearchAttempt { loadKitsuResults(canonicalQuery) } }
+            val catalogSearch = async { lookUpCatalog(userQuery) }
+            kitsuSearch.await() to catalogSearch.await()
+        }
+        val directSlugMatch = lookup.directMatch
+        if (kitsuAttempt is SearchAttempt.Failure && directSlugMatch == null) {
+            val catalogFailed = lookup.attempt as? SearchAttempt.Failure
             emit(
-                AnimeSearchState(
-                    phase = AnimeSearchPhase.ERROR,
-                    message = "Kitsu est indisponible. Vérifie la connexion puis réessaie.",
-                ),
-            )
-            return@flow
-        } catch (_: SerializationException) {
-            emit(
-                AnimeSearchState(
-                    phase = AnimeSearchPhase.ERROR,
-                    message = "Kitsu est indisponible. Vérifie la connexion puis réessaie.",
-                ),
+                if (catalogFailed != null) {
+                    AnimeSearchState(
+                        phase = AnimeSearchPhase.ERROR,
+                        message = "Kitsu et Anime-Sama n’ont pas répondu. Vérifie la connexion puis réessaie.",
+                        failure = catalogFailed.error.toAnimeSamaFailure(),
+                    )
+                } else {
+                    AnimeSearchState(
+                        phase = AnimeSearchPhase.ERROR,
+                        message = KITSU_UNAVAILABLE,
+                        failure = kitsuAttempt.error.toKitsuFailure(),
+                    )
+                },
             )
             return@flow
         }
+        val kitsuResults = (kitsuAttempt as? SearchAttempt.Success)?.value.orEmpty()
 
         var matches = rankKitsuMetadata(canonicalQuery, kitsuResults)
-        if (matches.isEmpty() && normalizeAnimeTitle(userQuery) != normalizeAnimeTitle(canonicalQuery)) {
-            matches = try {
-                rankKitsuMetadata(userQuery, loadKitsuResults(userQuery))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IOException) {
-                emit(
-                    AnimeSearchState(
-                        phase = AnimeSearchPhase.ERROR,
-                        message = "Kitsu est indisponible. Vérifie la connexion puis réessaie.",
-                    ),
-                )
-                return@flow
-            } catch (_: SerializationException) {
-                emit(
-                    AnimeSearchState(
-                        phase = AnimeSearchPhase.ERROR,
-                        message = "Kitsu est indisponible. Vérifie la connexion puis réessaie.",
-                    ),
-                )
-                return@flow
+        if (matches.isEmpty() &&
+            directSlugMatch == null &&
+            normalizeAnimeTitle(userQuery) != normalizeAnimeTitle(canonicalQuery)
+        ) {
+            when (val retry = captureSearchAttempt { loadKitsuResults(userQuery) }) {
+                is SearchAttempt.Success -> matches = rankKitsuMetadata(userQuery, retry.value)
+                is SearchAttempt.Failure -> {
+                    emit(
+                        AnimeSearchState(
+                            phase = AnimeSearchPhase.ERROR,
+                            message = KITSU_UNAVAILABLE,
+                            failure = retry.error.toKitsuFailure(),
+                        ),
+                    )
+                    return@flow
+                }
             }
         }
         matches = matches.take(MAX_KITSU_CANDIDATES)
         if (matches.isEmpty()) {
+            if (directSlugMatch != null) {
+                emit(directMatchOnlyState(directSlugMatch))
+                return@flow
+            }
             emit(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.COMPLETE,
@@ -192,9 +226,25 @@ class AnimeSearchRepository(
             ),
         )
 
+        // The page found from its slug is confirmed by the site itself: it is tied to the Kitsu title that
+        // resembles it most, and that title is verified again instead of being read from an older mapping.
+        val directKitsuId = directSlugMatch?.let { directMatch ->
+            matches.maxByOrNull { match -> bestTitleScore(directMatch.entry.title, match.metadata) }
+                ?.takeIf { match -> bestTitleScore(directMatch.entry.title, match.metadata) >= MIN_CATALOG_MATCH_SCORE }
+                ?.metadata?.kitsuId
+        }
+        if (directSlugMatch != null && directKitsuId == null) {
+            emit(directMatchOnlyState(directSlugMatch))
+            return@flow
+        }
+
         val pendingMatches = mutableListOf<com.darkflix.tv.data.metadata.KitsuTitleMatch>()
         for (match in matches) {
-            val mapping = readMapping(match.metadata.kitsuId)
+            val mapping = if (match.metadata.kitsuId == directKitsuId) {
+                null
+            } else {
+                readMapping(match.metadata.kitsuId)
+            }
             if (mapping == null) {
                 pendingMatches += match
             } else {
@@ -223,30 +273,30 @@ class AnimeSearchRepository(
             ),
         )
 
-        val catalogQuery = preferredCatalogQuery(userQuery, canonicalQuery, pendingMatches.first().metadata)
-        val searchCacheKey = "anime-sama:no-results:v1:${normalizeAnimeTitle(catalogQuery)}"
-        val noResultsCached = cache.get(searchCacheKey, nowMillis()) != null
-        val catalogEntries = try {
-            if (noResultsCached) emptyList() else catalogProvider.search(catalogQuery)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: IOException) {
-            val failed = candidateStates.mapValues { (_, candidate) ->
-                if (candidate.availability == AnimeCatalogAvailability.VERIFYING) {
-                    candidate.copy(availability = AnimeCatalogAvailability.CHECK_FAILED)
-                } else {
-                    candidate
-                }
-            }
-            emit(
-                AnimeSearchState(
-                    phase = AnimeSearchPhase.ERROR,
-                    candidates = failed.values.toList(),
-                    message = "La vérification Anime-Sama a échoué. Réessaie dans un instant.",
-                ),
+        var catalogEntries = (lookup.attempt as? SearchAttempt.Success)?.value.orEmpty()
+        var catalogError = (lookup.attempt as? SearchAttempt.Failure)?.error
+        var rankedEntries = rankCatalogEntries(catalogEntries, pendingMatches)
+        if (rankedEntries.isEmpty()) {
+            // The site did not know the user's wording: ask again with the title Kitsu resembles most.
+            val fallbackQuery = animeSamaSearchQuery(
+                preferredCatalogQuery(userQuery, canonicalQuery, pendingMatches.first().metadata),
             )
-            return@flow
-        } catch (_: SerializationException) {
+            if (fallbackQuery.length >= MIN_QUERY_LENGTH &&
+                catalogSearchKey(fallbackQuery) != catalogSearchKey(userQuery) &&
+                catalogError?.isConnectionFailure() != true
+            ) {
+                when (val fallback = captureSearchAttempt { loadCatalogResults(fallbackQuery) }) {
+                    is SearchAttempt.Success -> {
+                        catalogEntries = fallback.value
+                        catalogError = null
+                        rankedEntries = rankCatalogEntries(catalogEntries, pendingMatches)
+                    }
+                    is SearchAttempt.Failure -> catalogError = fallback.error
+                }
+            }
+        }
+        if (catalogError != null && rankedEntries.isEmpty()) {
+            // The site could not be reached: say so instead of claiming the titles do not exist.
             val failed = candidateStates.mapValues { (_, candidate) ->
                 if (candidate.availability == AnimeCatalogAvailability.VERIFYING) {
                     candidate.copy(availability = AnimeCatalogAvailability.CHECK_FAILED)
@@ -259,72 +309,43 @@ class AnimeSearchRepository(
                     phase = AnimeSearchPhase.ERROR,
                     candidates = failed.values.toList(),
                     message = "La vérification Anime-Sama a échoué. Réessaie dans un instant.",
+                    failure = catalogError.toAnimeSamaFailure(),
                 ),
             )
             return@flow
         }
 
-        if (catalogEntries.isEmpty()) {
-            if (!noResultsCached) {
-                cache.put(
-                    key = searchCacheKey,
-                    payload = "checked",
-                    expiresAt = nowMillis() + NEGATIVE_CATALOG_CACHE_TTL_MS,
-                )
-            }
+        if (rankedEntries.isEmpty()) {
             pendingMatches.forEach { match ->
                 candidateStates[match.metadata.kitsuId] = match.toCandidate(
-                    availability = AnimeCatalogAvailability.NOT_FOUND,
+                    availability = if (catalogEntries.isEmpty()) {
+                        AnimeCatalogAvailability.NOT_FOUND
+                    } else {
+                        AnimeCatalogAvailability.NOT_VERIFIED
+                    },
                 )
             }
             emit(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.COMPLETE,
                     candidates = candidateStates.values.toList(),
-                    message = "Kitsu a reconnu ces titres, mais Anime-Sama ne les a pas trouvés.",
+                    message = if (catalogEntries.isEmpty()) {
+                        "Kitsu a reconnu ces titres, mais Anime-Sama ne les a pas trouvés."
+                    } else {
+                        "Aucun résultat Anime-Sama suffisamment fiable n’a été confirmé."
+                    },
                 ),
             )
             return@flow
         }
-
-        val rankedEntries = catalogEntries.mapNotNull { entry ->
-            val bestMatch = pendingMatches.maxWithOrNull(
-                compareBy<com.darkflix.tv.data.metadata.KitsuTitleMatch> {
-                    bestTitleScore(entry.title, it.metadata)
-                }.thenBy { it.score }
-                    // An Anime-Sama entry is a franchise page: on a tie, the TV series and then the
-                    // original (oldest) work own it, not a film or special of the same franchise.
-                    .thenBy { franchiseRank(it.metadata.subtype) }
-                    .thenByDescending { it.metadata.releaseYear ?: Int.MAX_VALUE },
-            ) ?: return@mapNotNull null
-            val score = bestTitleScore(entry.title, bestMatch.metadata)
-            if (score < MIN_CATALOG_MATCH_SCORE) null else RankedCatalogEntry(entry, bestMatch, score)
-        }.distinctBy { it.entry.slug }
-            .sortedWith(
-                compareByDescending<RankedCatalogEntry> { it.score }
-                    .thenByDescending { it.kitsuMatch.score },
-            )
 
         val entriesToVerify = rankedEntries.take(MAX_CATALOG_VERIFICATIONS)
-        if (entriesToVerify.isEmpty()) {
-            pendingMatches.forEach { match ->
-                candidateStates[match.metadata.kitsuId] = match.toCandidate(
-                    availability = AnimeCatalogAvailability.NOT_VERIFIED,
-                )
-            }
-            emit(
-                AnimeSearchState(
-                    phase = AnimeSearchPhase.COMPLETE,
-                    candidates = candidateStates.values.toList(),
-                    message = "Kitsu a identifié des titres, mais aucun résultat Anime-Sama ne correspond assez sûrement.",
-                ),
-            )
-            return@flow
-        }
-
         for (rankedEntry in entriesToVerify) {
             val details = try {
-                catalogProvider.getDetails(rankedEntry.entry)
+                directSlugMatch
+                    ?.takeIf { it.entry.slug == rankedEntry.entry.slug }
+                    ?.details
+                    ?: catalogProvider.getDetails(rankedEntry.entry)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (notFound: AnimeSamaHttpException) {
@@ -343,12 +364,13 @@ class AnimeSearchRepository(
                             phase = AnimeSearchPhase.ERROR,
                             candidates = candidateStates.values.toList(),
                             message = "La fiche Anime-Sama n’a pas pu être vérifiée.",
+                            failure = notFound.toAnimeSamaFailure(),
                         ),
                     )
                     return@flow
                 }
                 continue
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
                 val match = rankedEntry.kitsuMatch
                 candidateStates[match.metadata.kitsuId] = match.toCandidate(
                     availability = AnimeCatalogAvailability.CHECK_FAILED,
@@ -358,6 +380,7 @@ class AnimeSearchRepository(
                         phase = AnimeSearchPhase.ERROR,
                         candidates = candidateStates.values.toList(),
                         message = "La vérification Anime-Sama a échoué. Réessaie dans un instant.",
+                        failure = failure.toAnimeSamaFailure(),
                     ),
                 )
                 return@flow
@@ -397,6 +420,33 @@ class AnimeSearchRepository(
         )
     }
 
+    /** Result of the catalogue side of a search: a page found by slug, or else the site search. */
+    private class CatalogLookup(
+        val directMatch: AnimeSamaSlugMatch?,
+        val attempt: SearchAttempt<List<AnimeSamaSearchEntry>>,
+    )
+
+    private suspend fun lookUpCatalog(userQuery: String): CatalogLookup {
+        val direct = try {
+            catalogProvider.findBySlug(animeSamaSearchQuery(userQuery))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: IOException) {
+            // A server error on one page does not say the search endpoint is down: try it. A connection
+            // that cannot be made would fail again, minutes of timeouts later: report it right away.
+            if (failure.isConnectionFailure()) return CatalogLookup(null, SearchAttempt.Failure(failure))
+            null
+        }
+        if (direct != null) return CatalogLookup(direct, SearchAttempt.Success(listOf(direct.entry)))
+        return CatalogLookup(null, captureSearchAttempt { loadCatalogResults(userQuery) })
+    }
+
+    private fun directMatchOnlyState(match: AnimeSamaSlugMatch) = AnimeSearchState(
+        phase = AnimeSearchPhase.COMPLETE,
+        candidates = listOf(match.toCandidate()),
+        message = "Anime confirmé sur Anime-Sama.",
+    )
+
     private suspend fun loadKitsuResults(query: String): List<KitsuMetadata> {
         val key = "kitsu-search:v1:${normalizeAnimeTitle(query)}"
         val cached = cache.get(key, nowMillis())
@@ -409,6 +459,28 @@ class AnimeSearchRepository(
             }
         }
         return metadataProvider.searchAll(query).also { saveKitsuResults(key, it) }
+    }
+
+    /** Site search, cached: a hit lasts [CATALOG_SEARCH_CACHE_TTL_MS], an empty answer only [NEGATIVE_CATALOG_CACHE_TTL_MS]. */
+    private suspend fun loadCatalogResults(query: String): List<AnimeSamaSearchEntry> {
+        val key = "anime-sama:search:v2:${catalogSearchKey(query)}"
+        val cached = cache.get(key, nowMillis())
+        if (cached != null) {
+            try {
+                return json.decodeFromString<List<AnimeSamaSearchEntry>>(cached)
+            } catch (_: SerializationException) {
+                cache.remove(key)
+            }
+        }
+
+        val results = catalogProvider.search(query)
+        val ttl = if (results.isEmpty()) NEGATIVE_CATALOG_CACHE_TTL_MS else CATALOG_SEARCH_CACHE_TTL_MS
+        cache.put(
+            key = key,
+            payload = json.encodeToString(results),
+            expiresAt = nowMillis() + ttl,
+        )
+        return results
     }
 
     private suspend fun saveKitsuResults(key: String, results: List<KitsuMetadata>) {
@@ -456,21 +528,75 @@ class AnimeSearchRepository(
         )
     }
 
+    /** The Kitsu title (or alias) closest to what was typed; the shortest wins a tie. */
     private fun preferredCatalogQuery(
         userQuery: String,
         canonicalQuery: String,
         metadata: KitsuMetadata,
-    ): String {
-        if (normalizeAnimeTitle(userQuery) != normalizeAnimeTitle(canonicalQuery)) return canonicalQuery
-        return (listOf(metadata.title) + metadata.alternativeTitles)
-            .firstOrNull { scoreAnimeTitle(userQuery, it) == 100 }
-            ?: metadata.title
-    }
+    ): String =
+        (listOf(metadata.title) + metadata.alternativeTitles)
+            .filter(String::isNotBlank)
+            .sortedWith(
+                compareByDescending<String> {
+                    maxOf(scoreAnimeTitle(userQuery, it), scoreAnimeTitle(canonicalQuery, it))
+                }.thenBy(String::length),
+            )
+            .firstOrNull()
+            ?: canonicalQuery
+
+    private fun catalogSearchKey(query: String): String =
+        query.trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
 
     private fun bestTitleScore(title: String, metadata: KitsuMetadata): Int =
         (listOf(metadata.title) + metadata.alternativeTitles)
             .maxOfOrNull { scoreAnimeTitle(title, it) }
             ?: 0
+
+    private fun rankCatalogEntries(
+        entries: List<AnimeSamaSearchEntry>,
+        matches: List<com.darkflix.tv.data.metadata.KitsuTitleMatch>,
+    ): List<RankedCatalogEntry> =
+        entries.mapNotNull { entry ->
+            val bestMatch = matches.maxWithOrNull(
+                compareBy<com.darkflix.tv.data.metadata.KitsuTitleMatch> {
+                    bestTitleScore(entry.title, it.metadata)
+                }.thenBy { it.score }
+                    // An Anime-Sama entry is a franchise page: on a tie, the TV series and then the
+                    // original (oldest) work own it, not a film or special of the same franchise.
+                    .thenBy { franchiseRank(it.metadata.subtype) }
+                    .thenByDescending { it.metadata.releaseYear ?: Int.MAX_VALUE },
+            ) ?: return@mapNotNull null
+            val score = bestTitleScore(entry.title, bestMatch.metadata)
+            if (score < MIN_CATALOG_MATCH_SCORE) null else RankedCatalogEntry(entry, bestMatch, score)
+        }.distinctBy { it.entry.slug }
+            .sortedWith(
+                compareByDescending<RankedCatalogEntry> { it.score }
+                    .thenByDescending { it.kitsuMatch.score },
+            )
+
+    /** A page the site confirmed by its slug when Kitsu does not know the title. */
+    private fun AnimeSamaSlugMatch.toCandidate(): AnimeSearchCandidate {
+        val anime = Media(
+            id = "as:${entry.slug}",
+            title = details.title,
+            synopsis = details.synopsis.orEmpty(),
+            type = MediaType.ANIME,
+            posterUrl = details.posterUrl ?: entry.posterUrl,
+            sources = listOf(ProviderRef(providerId = ANIME_SAMA_PROVIDER_ID, itemId = entry.slug, locator = entry.detailUrl)),
+            isFilm = details.isFilm,
+            availableLanguages = details.availableLanguages,
+            languageSeasonUrls = details.languageSeasonUrls,
+            catalogPosterUrl = entry.posterUrl,
+        )
+        return AnimeSearchCandidate(
+            anime = anime,
+            availability = AnimeCatalogAvailability.AVAILABLE,
+            matchScore = 100,
+            catalogEntry = entry,
+        )
+    }
 
     private fun com.darkflix.tv.data.metadata.KitsuTitleMatch.toCandidate(
         availability: AnimeCatalogAvailability,
@@ -535,7 +661,21 @@ class AnimeSearchRepository(
         const val AVAILABLE_MAPPING_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val NEGATIVE_MAPPING_TTL_MS = 6L * 60L * 60L * 1000L
         const val NEGATIVE_CATALOG_CACHE_TTL_MS = 10L * 60L * 1000L
+        const val CATALOG_SEARCH_CACHE_TTL_MS = 30L * 60L * 1000L
+        const val MIN_QUERY_LENGTH = 2
         /** Must match AnimeSamaProvider.info.id. */
         const val ANIME_SAMA_PROVIDER_ID = "anime-sama"
     }
 }
+
+/** `Beast Tamer` becomes `beast-tamer`, the form of a catalogue slug and of a hyphenated site search. */
+internal fun animeSamaSearchQuery(title: String): String =
+    normalizeAnimeTitle(title).replace(' ', '-').trim('-')
+
+/**
+ * True when no usable answer came back because the connection itself failed (DNS, connect, TLS, timeout): asking
+ * again with another wording is pointless. An HTTP error or an empty answer says something about this endpoint
+ * only, so another query may still work.
+ */
+private fun Throwable.isConnectionFailure(): Boolean =
+    this is IOException && this !is AnimeSamaHttpException && this !is EmptyResponseException

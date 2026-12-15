@@ -141,6 +141,12 @@ class SettingsViewModel(
         const val TMDB_TOKEN_HINT = "Jeton d’accès en lecture (v4) de themoviedb.org, dans Paramètres › API. " +
             "Il reste chiffré sur cet appareil et n’est jamais affiché."
 
+        const val AD_BLOCK_TITLE = "Bloquer les publicités du lecteur web"
+        const val AD_BLOCK_HINT = "Bloque les régies publicitaires et traceurs connus dans les lecteurs web intégrés."
+
+        /** Flips the web player ad blocking, leaving every other player setting untouched. */
+        fun toggleAdBlock(settings: PlayerSettings): PlayerSettings = settings.copy(adBlockEnabled = !settings.adBlockEnabled)
+
         val LANGUAGE_CHOICES: List<Choice<String?>> = listOf(
             Choice("Par défaut", null),
             Choice("Français", "fr"),
