@@ -67,6 +67,10 @@ import kotlinx.coroutines.delay
  * Handles resume, progress saving, tracks, next episode. [onChooseSource] sends the user back to the
  * source picker (unknown session after process death, or every source failed).
  *
+ * [onEpisodeChanged] is called with the new season and episode ids when the user moves to another
+ * episode; the host must then replace this screen (the new one starts from the replaced session). When
+ * it is left at its default the new episode is played in place.
+ *
  * CONTRACT: this signature is wired by the navigation. Keep it.
  */
 @Composable
@@ -74,13 +78,13 @@ fun PlayerScreen(
     sessionKey: String,
     onBack: () -> Unit,
     onChooseSource: () -> Unit,
-    onEpisodeChanged: (String, String?) -> Unit = { _, _ -> },
+    onEpisodeChanged: (String, String?) -> Unit = NoEpisodeChange,
 ) {
     val container = appContainer()
     val context = LocalContext.current
     val viewModel: PlayerViewModel = viewModel(
         key = "player:$sessionKey",
-        factory = PlayerViewModel.factory(context, sessionKey, container, onEpisodeChanged),
+        factory = PlayerViewModel.factory(context, sessionKey, container, onEpisodeChanged.takeUnless { it === NoEpisodeChange }),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
@@ -100,6 +104,9 @@ fun PlayerScreen(
         else -> NativePlayerContent(state, player, viewModel, onBack, onChooseSource)
     }
 }
+
+/** Default of [PlayerScreen]'s `onEpisodeChanged`: the host does not replace the screen. */
+private val NoEpisodeChange: (String, String?) -> Unit = { _, _ -> }
 
 @Composable
 private fun PauseOnStop(viewModel: PlayerViewModel) {

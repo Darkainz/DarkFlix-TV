@@ -1,6 +1,7 @@
 package com.darkflix.tv.playback
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,8 +18,11 @@ data class PlayerSettings(
     val autoplayNextEpisode: Boolean = true,
 )
 
-class PlayerPreferences(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("darkflix_player", Context.MODE_PRIVATE)
+class PlayerPreferences internal constructor(private val prefs: SharedPreferences) {
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences("darkflix_player", Context.MODE_PRIVATE),
+    )
+
     private val state = MutableStateFlow(read())
     val settings: StateFlow<PlayerSettings> = state.asStateFlow()
 
