@@ -270,6 +270,12 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
             checked = player.autoplayNextEpisode,
             onClick = { viewModel.updatePlayerSettings { it.copy(autoplayNextEpisode = !it.autoplayNextEpisode) } },
         )
+        SettingsRow(
+            title = SettingsViewModel.AD_BLOCK_TITLE,
+            description = SettingsViewModel.AD_BLOCK_HINT,
+            checked = player.adBlockEnabled,
+            onClick = { viewModel.updatePlayerSettings(SettingsViewModel::toggleAdBlock) },
+        )
     }
 }
 

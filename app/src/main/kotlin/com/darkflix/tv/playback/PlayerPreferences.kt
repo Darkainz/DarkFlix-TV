@@ -16,6 +16,8 @@ data class PlayerSettings(
     /** Maximum video height, or null for automatic quality. */
     val maxVideoHeight: Int? = null,
     val autoplayNextEpisode: Boolean = true,
+    /** Blocks known ad and tracker hosts in the embedded web player (see [AdBlocker]). */
+    val adBlockEnabled: Boolean = true,
 )
 
 class PlayerPreferences internal constructor(private val prefs: SharedPreferences) {
@@ -34,6 +36,7 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             .putBoolean(KEY_SUBTITLES_ENABLED, next.subtitlesEnabled)
             .putInt(KEY_MAX_HEIGHT, next.maxVideoHeight ?: 0)
             .putBoolean(KEY_AUTOPLAY, next.autoplayNextEpisode)
+            .putBoolean(KEY_AD_BLOCK, next.adBlockEnabled)
             .apply()
         state.value = next
     }
@@ -46,6 +49,7 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             subtitlesEnabled = prefs.getBoolean(KEY_SUBTITLES_ENABLED, defaults.subtitlesEnabled),
             maxVideoHeight = prefs.getInt(KEY_MAX_HEIGHT, 0).takeIf { it > 0 },
             autoplayNextEpisode = prefs.getBoolean(KEY_AUTOPLAY, defaults.autoplayNextEpisode),
+            adBlockEnabled = prefs.getBoolean(KEY_AD_BLOCK, defaults.adBlockEnabled),
         )
     }
 
@@ -55,5 +59,6 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
         const val KEY_SUBTITLES_ENABLED = "subtitles_enabled"
         const val KEY_MAX_HEIGHT = "max_video_height"
         const val KEY_AUTOPLAY = "autoplay_next"
+        const val KEY_AD_BLOCK = "ad_block_enabled"
     }
 }
