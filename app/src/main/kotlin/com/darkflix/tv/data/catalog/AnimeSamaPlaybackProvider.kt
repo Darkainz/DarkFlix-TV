@@ -1,5 +1,6 @@
 package com.darkflix.tv.data.catalog
 
+import com.darkflix.tv.core.isPrivateOrLocalHost
 import com.darkflix.tv.domain.model.PlayerAvailability
 import com.darkflix.tv.domain.model.PlayerMode
 import com.darkflix.tv.domain.model.PlayerOption
@@ -26,29 +27,7 @@ internal fun parseLienUrl(json: String): String? {
 internal fun isHttpUrl(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
     return (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
-        !uri.host.isNullOrBlank() && !isBlockedDestination(uri.host)
-}
-
-internal fun isBlockedDestination(host: String): Boolean {
-    val normalized = host.lowercase().trimEnd('.').removePrefix("[").removeSuffix("]")
-    if (normalized == "localhost" || normalized.endsWith(".localhost") ||
-        normalized.endsWith(".local") || normalized.endsWith(".lan") ||
-        normalized.endsWith(".docker.internal")
-    ) return true
-    if (normalized.contains(':')) {
-        return normalized == "::1" || normalized == "0:0:0:0:0:0:0:1" ||
-            normalized.startsWith("::ffff:127.") || normalized.startsWith("fc") || normalized.startsWith("fd") ||
-            normalized.startsWith("fe8") || normalized.startsWith("fe9") ||
-            normalized.startsWith("fea") || normalized.startsWith("feb")
-    }
-    val octets = normalized.split('.').mapNotNull { it.toIntOrNull() }
-    if (octets.size != 4 || octets.any { it !in 0..255 }) return false
-    return octets[0] == 10 ||
-        octets[0] == 0 ||
-        (octets[0] == 172 && octets[1] in 16..31) ||
-        (octets[0] == 192 && octets[1] == 168) ||
-        octets[0] == 127 ||
-        (octets[0] == 169 && octets[1] == 254)
+        !uri.host.isNullOrBlank() && !isPrivateOrLocalHost(uri.host)
 }
 
 private fun hasMediaExtension(url: String): Boolean {
@@ -66,7 +45,7 @@ class AnimeSamaPlaybackProvider(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
 ) : AnimeSamaPlayback {
     override suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
-        val html = httpClient.get(seasonUrl) ?: return emptyList()
+        val html = httpClient.getCatalog(seasonUrl) ?: return emptyList()
         val document = runCatching { Jsoup.parse(html, seasonUrl) }.getOrNull() ?: return emptyList()
 
         val epsMeta = Regex("""var\s+epsMeta\s*=\s*(\{.*?\});""", RegexOption.DOT_MATCHES_ALL)
@@ -129,22 +108,22 @@ class AnimeSamaPlaybackProvider(
         episodeNumber: Int,
         referenceId: String,
     ): ResolvedPlayback? {
-        val html = httpClient.get(seasonUrl) ?: return null
+        val html = httpClient.getCatalog(seasonUrl) ?: return null
         val token = Regex("""var\s+epsJeton\s*=\s*"([^"]+)"""")
             .find(html)
             ?.groupValues
             ?.getOrNull(1)
             ?: return null
 
-        val resolvedUrl = "https://anime-sama.tv/api/lien.php" +
+        val resolvedUrl = "https://$ACTIVE_ANIME_SAMA_HOST/api/lien.php" +
             "?j=${java.net.URLEncoder.encode(token, "UTF-8")}" +
             "&l=${java.net.URLEncoder.encode(referenceId, "UTF-8")}"
-        val json = httpClient.get(resolvedUrl) ?: return null
+        val json = httpClient.getCatalog(resolvedUrl) ?: return null
         val directUrl = parseLienUrl(json) ?: return null
 
         if (hasMediaExtension(directUrl)) return ResolvedPlayback(directUrl, embedUrl = null)
 
-        val embedHtml = httpClient.get(directUrl) ?: return ResolvedPlayback(directUrl, embedUrl = null)
+        val embedHtml = fetchEmbedPage(directUrl) ?: return ResolvedPlayback(directUrl, embedUrl = null)
         val sourcePatterns = listOf(
             Regex("""sources\s*:\s*\[\s*\{\s*file\s*:\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
             Regex("""file\s*:\s*['"]([^'"]+\.(?:m3u8|mp4)[^'"]*)['"]""", RegexOption.IGNORE_CASE),
@@ -168,6 +147,19 @@ class AnimeSamaPlaybackProvider(
             ResolvedPlayback(absolute, embedUrl = directUrl)
         } else {
             ResolvedPlayback(directUrl, embedUrl = null)
+        }
+    }
+
+    /**
+     * Reads the embed page to look for a direct media file. Best effort: a refused host, a refused redirect
+     * or a failed request leaves the embed page itself to be played, so none of them aborts the resolution.
+     */
+    private suspend fun fetchEmbedPage(embedUrl: String): String? {
+        if (!isAllowedAnimeSamaReaderUrl(embedUrl)) return null
+        return try {
+            httpClient.getReaderPage(embedUrl)
+        } catch (_: java.io.IOException) {
+            null
         }
     }
 

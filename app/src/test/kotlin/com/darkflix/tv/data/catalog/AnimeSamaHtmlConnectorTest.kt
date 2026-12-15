@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import com.darkflix.tv.domain.model.catalogVersionOption
 import org.jsoup.Jsoup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -205,6 +206,72 @@ class AnimeSamaHtmlConnectorTest {
         )
 
         assertEquals("https://anime-sama.tv/catalogue/blue-lock/", entries.single().detailUrl)
+    }
+
+    @Test
+    fun canonicalizesOfficialAnimeSamaAliasesAndRejectsUntrustedHosts() {
+        assertEquals(
+            "$BASE_URL/catalogue/blue-lock/",
+            normalizeAnimeSamaDetailUrl(
+                "https://anime-sama.org/catalogue/blue-lock",
+                "blue-lock",
+            ),
+        )
+        assertTrue(isAnimeSamaSiteUrl("https://www.anime-sama.org/catalogue/blue-lock/"))
+        assertFalse(isAnimeSamaSiteUrl("http://anime-sama.org/catalogue/blue-lock/"))
+        assertFalse(isAnimeSamaSiteUrl("https://anime-sama.org.evil/catalogue/blue-lock/"))
+        assertFalse(isAnimeSamaSiteUrl("https://anime-sama.org:8443/catalogue/blue-lock/"))
+        assertFalse(isAnimeSamaSiteUrl("https://user@anime-sama.tv/catalogue/blue-lock/"))
+        assertNull(normalizeAnimeSamaDetailUrl("https://evil.example/catalogue/blue-lock", "blue-lock"))
+    }
+
+    @Test
+    fun searchCanonicalizesOfficialAliasLinksToTheActiveCatalogHost() {
+        val entries = parseAnimeSamaSearchResults(
+            html = """
+                <a href="https://anime-sama.org/catalogue/blue-lock/">
+                  <h3>Blue Lock</h3>
+                </a>
+            """.trimIndent(),
+            query = "Blue Lock",
+            baseUrl = "https://anime-sama.org",
+        )
+
+        assertEquals("$BASE_URL/catalogue/blue-lock/", entries.single().detailUrl)
+    }
+
+    @Test
+    fun seasonLanguageAndOptionLinksAreCanonicalizedAndForeignHostsDropped() {
+        val document = Jsoup.parse(
+            """
+            <html><body>
+              <a href="https://anime-sama.si/catalogue/one-piece/saison1/vostfr/">Saison 1</a>
+              <a href="https://evil.example/catalogue/one-piece/saison2/vostfr/">Saison 2</a>
+              <div class="ct-langues">
+                <a href="https://www.anime-sama.to/catalogue/one-piece/saison1/vf/"><span>VF</span></a>
+                <a href="https://evil.example/catalogue/one-piece/saison1/vf1/"><span>VF1</span></a>
+              </div>
+              <select class="ct-select-saison">
+                <option value="https://anime-sama.org/catalogue/one-piece/saison3/vostfr/">Saison 3</option>
+                <option value="https://evil.example/catalogue/one-piece/saison4/vostfr/">Saison 4</option>
+              </select>
+            </body></html>
+            """.trimIndent(),
+            "https://anime-sama.si/catalogue/one-piece/",
+        )
+
+        assertEquals(
+            listOf("$BASE_URL/catalogue/one-piece/saison1/vostfr/", "$BASE_URL/catalogue/one-piece/saison1/vf/"),
+            parseAnimeSamaCatalogSeasons(document, "one-piece", "https://anime-sama.si/catalogue/one-piece/").map { it.url },
+        )
+        assertEquals(
+            mapOf("VF" to "$BASE_URL/catalogue/one-piece/saison1/vf/"),
+            parseAnimeSamaLanguageUrls(document),
+        )
+        assertEquals(
+            listOf("$BASE_URL/catalogue/one-piece/saison3/vostfr/"),
+            parseAnimeSamaSeasonOptions(document).map { it.url },
+        )
     }
 
     @Test

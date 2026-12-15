@@ -115,6 +115,34 @@ class JellyfinProviderTest {
     }
 
     @Test
+    fun cleartextHttpIsAcceptedForLanHostsOnly() {
+        listOf(
+            "http://nas:8096" to "http://nas:8096/",
+            "jellyfin:8096" to "http://jellyfin:8096/",
+            "http://192.168.1.10:8096" to "http://192.168.1.10:8096/",
+            "http://100.64.0.5:8096" to "http://100.64.0.5:8096/",
+            "http://100.127.255.254:8096" to "http://100.127.255.254:8096/",
+            "http://10.0.0.2" to "http://10.0.0.2/",
+            "http://172.20.1.1:8096" to "http://172.20.1.1:8096/",
+            "http://media.home.arpa:8096" to "http://media.home.arpa:8096/",
+            "http://jellyfin.lan" to "http://jellyfin.lan/",
+            "http://[::1]:8096" to "http://[::1]:8096/",
+        ).forEach { (typed, expected) ->
+            assertEquals(typed, expected, JellyfinServer.normalize(typed)?.toString())
+        }
+        listOf(
+            "http://jf.example.com",
+            "http://8.8.8.8:8096",
+            "http://100.128.0.1:8096", // just outside 100.64.0.0/10
+            "http://172.32.0.1:8096", // just outside 172.16.0.0/12
+            "jf.example.com:8096", // no scheme typed: assumed http, which a public host must not use
+        ).forEach { typed ->
+            assertNull(typed, JellyfinServer.normalize(typed))
+        }
+        assertEquals("https://jf.example.com/", JellyfinServer.normalize("https://jf.example.com")!!.toString())
+    }
+
+    @Test
     fun searchMapsItemsAndSendsTokenHeader() = runTest {
         routes = { json(itemsBody) }
         val configuredUrl = config["serverUrl"]!!.trim()
