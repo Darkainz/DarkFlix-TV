@@ -28,12 +28,13 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## TMDB provider
 
-TMDB supplies search, catalogue and metadata for configured title types. The app can use the other providers without a TMDB token, but TMDB operations remain unavailable until a read access token is configured. For local development, provide a TMDB read access token using one of these methods:
+TMDB supplies search, catalogue and metadata for configured title types. The other providers work without it, but TMDB operations stay unavailable until a TMDB read access token (the v4 "API Read Access Token" of your themoviedb.org account) is configured.
 
-- Set the `TMDB_READ_ACCESS_TOKEN` environment variable or Gradle property.
-- Add `tmdb.readAccessToken=YOUR_TOKEN` to the ignored `local.properties` file.
+The token is entered in the app: on the first launch a set-up screen offers to paste it (or to continue without), and it can be replaced or removed at any time in Settings › Sources › TMDB. It is stored encrypted on the device (AES-256/GCM with a key held by the Android Keystore) and is never displayed afterwards. It is not part of the APK, the build configuration, `local.properties` or any environment variable, so no token is needed to build the app and none can be extracted from an APK.
 
-Do not commit tokens or signing credentials. The app embeds this value in its build configuration, so it can be extracted from an APK; do not treat it as a secret suitable for a public client or production distribution. Follow TMDB's current API and attribution requirements.
+The same encryption protects the other secret provider settings, such as the Jellyfin API key. The settings file is excluded from backups: the key is bound to the device, so a restored token could not be decrypted anyway and would have to be entered again.
+
+Follow TMDB's current API and attribution requirements.
 
 ## Project layout
 

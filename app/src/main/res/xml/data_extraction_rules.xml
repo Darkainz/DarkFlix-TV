@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+. Provider settings hold server addresses and API keys: never leave the device. -->
+<!-- Android 12+. Provider settings hold server addresses and API keys (encrypted with a device-bound Keystore key): never leave the device. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="database" path="darkflix-library" />

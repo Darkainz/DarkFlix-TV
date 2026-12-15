@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and below. Library and player preferences are backed up; provider secrets and cache DB are excluded. -->
+<!-- Android 11 and below. Library and player preferences are backed up; provider settings (their secrets are encrypted with a device-bound Keystore key) and the cache DB are excluded. -->
 <full-backup-content>
     <include domain="database" path="darkflix-library" />
     <include domain="sharedpref" path="darkflix_player.xml" />
