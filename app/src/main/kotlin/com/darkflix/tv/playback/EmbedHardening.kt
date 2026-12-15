@@ -63,6 +63,50 @@ object EmbedHardening {
     """.trimIndent()
 
     /**
+     * Runs at document start in EVERY frame (the ad layers live inside the player's own iframe, out of
+     * reach of a script run in the top page). Removes, as they appear:
+     *  - an empty (`about:blank`/no src) iframe fixed over most of the viewport with a huge z-index: the
+     *    injected click-jacking layer;
+     *  - a fixed/absolute layer covering most of the viewport, with no video/canvas/audio inside, whose
+     *    text is a fake "confirm you are not a robot" check.
+     * The player's own elements are never touched: anything holding a video, canvas or audio is kept.
+     */
+    val FRAME_OVERLAY_SCRIPT: String = """
+        (() => {
+          if (window.__dfxFrameClean) return;
+          window.__dfxFrameClean = true;
+          const ROBOT = /not a robot|pas un robot|n['’]?êtes pas un robot|verify (that )?you are human|vérifiez que vous êtes humain|confirm you.?re not a robot/i;
+          const sweep = () => {
+            const root = document.documentElement;
+            if (!root || !document.body) return;
+            const w = window.innerWidth, h = window.innerHeight;
+            if (!w || !h) return;
+            document.querySelectorAll('body *').forEach(el => {
+              const cs = getComputedStyle(el);
+              if (cs.position !== 'fixed' && cs.position !== 'absolute') return;
+              const r = el.getBoundingClientRect();
+              if (r.width < w * 0.6 || r.height < h * 0.6) return;
+              if (el.tagName === 'IFRAME') {
+                const src = el.getAttribute('src');
+                const blank = !src || src === 'about:blank';
+                if (blank && cs.position === 'fixed' && (parseInt(cs.zIndex, 10) || 0) >= 1000000000) el.remove();
+                return;
+              }
+              if (el.tagName === 'VIDEO' || el.tagName === 'CANVAS' || el.querySelector('video')) return;
+              if (ROBOT.test(el.innerText || '')) el.remove();
+            });
+          };
+          const start = () => {
+            sweep();
+            new MutationObserver(() => { clearTimeout(window.__dfxT); window.__dfxT = setTimeout(sweep, 150); })
+              .observe(document.documentElement, { childList: true, subtree: true });
+            setInterval(sweep, 1500);
+          };
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+        })();
+    """.trimIndent()
+
+    /**
      * CSS rules for sites whose pages are known to put their own pop-up layers over the video, keyed by
      * host (subdomains match). Only selectors of overlays are listed, never the player itself.
      */

@@ -95,6 +95,7 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.session)
     implementation(libs.jsoup)
+    implementation(libs.androidx.webkit)
     implementation(libs.coil.compose)
 
     // Unit tests
