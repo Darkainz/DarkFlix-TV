@@ -292,8 +292,12 @@ class PlayerViewModel internal constructor(
     /** For web embeds: report that the embedded page failed (timeout, crash). */
     fun reportEmbedFailure(message: String) {
         val request = _state.value.request ?: return
-        _state.update {
-            it.copy(error = PlayerErrorUi(message, SourceFallback.hasNext(request, triedSources + request.source.key)))
+        val hasNext = SourceFallback.hasNext(request, triedSources + request.source.key)
+        _state.update { it.copy(error = PlayerErrorUi(message, hasNext)) }
+        // A dead embed is skipped on its own: the viewer should not have to press "Source suivante" ten times.
+        if (hasNext) {
+            showNotice("Source indisponible, essai de la suivante…")
+            nextSource()
         }
     }
 
