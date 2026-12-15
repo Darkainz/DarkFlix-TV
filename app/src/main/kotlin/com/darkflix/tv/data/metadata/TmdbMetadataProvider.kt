@@ -42,17 +42,19 @@ class TmdbMetadataProvider(
         seasonImageCache[cacheKey]?.let { return it }
 
         val showId = findShowId(title, alternativeTitles) ?: return emptyMap()
-        val body = request("$TMDB_API_ROOT/tv/$showId/season/$seasonNumber?language=en-US")
-        val result = if (body == null) {
-            emptyMap()
-        } else {
-            try {
+        // French first, English as a fallback: stills are often only filled in one language.
+        var result = emptyMap<Int, String>()
+        for (language in TMDB_SEARCH_LANGUAGES) {
+            val body = request("$TMDB_API_ROOT/tv/$showId/season/$seasonNumber?language=$language")
+                ?: continue
+            result = try {
                 parseTmdbEpisodeImages(body)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SerializationException) {
                 emptyMap()
             }
+            if (result.isNotEmpty()) break
         }
         seasonImageCache[cacheKey] = result
         return result
@@ -69,19 +71,21 @@ class TmdbMetadataProvider(
 
         for (query in (listOf(title) + alternativeTitles).distinct()) {
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val body = request("$TMDB_API_ROOT/search/tv?query=$encoded&language=en-US")
-                ?: continue
-            val page = try {
-                json.decodeFromString<TmdbSearchPage>(body)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SerializationException) {
-                continue
-            }
-            val match = matchTmdbTvShow(expectedTitles, page.results)
-            if (match != null) {
-                showIdCache[cacheKey] = match.id
-                return match.id
+            for (language in TMDB_SEARCH_LANGUAGES) {
+                val body = request("$TMDB_API_ROOT/search/tv?query=$encoded&language=$language")
+                    ?: continue
+                val page = try {
+                    json.decodeFromString<TmdbSearchPage>(body)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: SerializationException) {
+                    continue
+                }
+                val match = matchTmdbTvShow(expectedTitles, page.results)
+                if (match != null) {
+                    showIdCache[cacheKey] = match.id
+                    return match.id
+                }
             }
         }
         return null
@@ -154,5 +158,6 @@ private const val TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 private val TMDB_IMAGE_PATH =
     Regex("""/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)""", RegexOption.IGNORE_CASE)
 
+private val TMDB_SEARCH_LANGUAGES = listOf("fr-FR", "en-US")
 private const val TMDB_API_ROOT = "https://api.themoviedb.org/3"
 private val TMDB_JSON = Json { ignoreUnknownKeys = true }

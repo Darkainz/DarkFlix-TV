@@ -11,6 +11,7 @@ Le commit `df45fbb` (« feat: improve multi-type search and playback routing »,
 | `TmdbFirstLaunchSetupScreen`, `TmdbTokenConfigurationPanel` | `ui/setup/` et carte TMDB des Réglages | Écran affiché une seule fois, « Continuer sans TMDB », jeton jamais affiché, « Supprimer le jeton » avec confirmation. |
 | Choix du synopsis (`SynopsisSelectionTest`) | `provider/SynopsisSelector` utilisé par `MediaMerger` | Écarte les textes vides ou génériques, préfère le français à qualité comparable. `Media.synopsisLanguage` (additif). |
 | Repli de l'aperçu TMDB en anglais | `TmdbProvider.details` | Une seule requête de repli, seulement quand l'aperçu français est vide. |
+| Recherche TMDB et images d'épisodes en `fr-FR` puis `en-US` | `TmdbMetadataProvider.episodeThumbnails` | Le français d'abord, l'anglais en repli (recherche de la série, puis saison). L'anglais n'est interrogé que si le français ne donne rien. |
 | Erreur d'authentification TMDB distincte | `ProviderError.Unauthorized` | La recherche affiche « TMDB : jeton refusé ou invalide » sans masquer les résultats des autres sources. |
 | Annulation et dédoublonnage (`MultiSearchRepositoryTest`) | Tests sur `SearchViewModel` et `ProviderManager.search` | Ces comportements existaient déjà : seuls les tests ont été ajoutés. |
 | Durcissement d'`AnimeSamaHttpClient` | `data/catalog/AnimeSamaHttpClient`, `core/HostClassifier`, `core/SafeDns` | Alias officiels ramenés à l'hôte actif, redirections suivies seulement vers l'allow-list, HTTPS exigé, protection DNS. L'espacement de 3 s est conservé. |
@@ -20,8 +21,8 @@ Le commit `df45fbb` (« feat: improve multi-type search and playback routing »,
 
 ## Ce qui n'a pas été repris
 
-- **StreamBert** (provider et liste de routes de lecture intégrée) : non repris par ce portage. Le propriétaire du dépôt le maintient séparément ; le système de providers accepte tout provider supplémentaire sans changer le reste de l'application.
-- `AniListIdentityProvider` et `KinopoiskIdentityProvider` : ils ne servent qu'à StreamBert, donc non repris non plus.
+- **StreamBert** : non repris par ce portage, mais ajouté ensuite dans DarkFlix par la PR n°3 (`providers/streambert/` : `StreamBertProvider`, `StreamBertRoutes`, `StreamBertIdentityResolver`, enregistré dans `ProviderRegistry`). Rien n'est à en récupérer dans `df45fbb`.
+- `AniListIdentityProvider` et `KinopoiskIdentityProvider` : leur rôle (résoudre les identifiants AniList et Kinopoisk pour StreamBert) est repris par `StreamBertIdentityResolver`.
 - La liste fixe d'hôtes de lecteurs d'Anime-Sama : l'allow-list est calculée à partir de l'hôte d'embed renvoyé par le site, de ses sous-domaines et des hôtes officiels, en HTTPS, sans hôte local. Elle est donc moins stricte qu'une liste figée.
 - Les anciens écrans (accueil, fiche, épisodes, Media3) : DarkFlix a ses propres écrans, déjà remplacés par ViewModels.
 
