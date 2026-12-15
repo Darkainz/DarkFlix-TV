@@ -176,6 +176,8 @@ private fun EmbedContent(
                     onFailure = { failure -> viewModel.reportEmbedFailure(failure.message) },
                     allowedNavigationHosts = source.navigationAllowedHosts,
                     adBlockEnabled = playerSettings.adBlockEnabled,
+                    // The page's stream is played natively when it can be captured (and did not fail before).
+                    onStreamCaptured = if (viewModel.canCapture(source)) viewModel::playCaptured else null,
                 )
             }
         }

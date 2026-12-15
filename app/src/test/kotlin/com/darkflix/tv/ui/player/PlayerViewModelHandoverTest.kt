@@ -2,12 +2,14 @@ package com.darkflix.tv.ui.player
 
 import android.content.SharedPreferences
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.playback.CapturedStream
 import com.darkflix.tv.playback.EpisodeDirection
 import com.darkflix.tv.playback.FakeLibraryDao
 import com.darkflix.tv.playback.FakeStreamProvider
@@ -19,6 +21,7 @@ import com.darkflix.tv.playback.managerOf
 import com.darkflix.tv.playback.season
 import com.darkflix.tv.playback.series
 import com.darkflix.tv.playback.source
+import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,9 +81,13 @@ class PlayerViewModelHandoverTest {
         PlaybackRequest(media, season(1, episodes), episode(1), source("a", "vf-1", language = "VF")),
     )
 
-    private fun newViewModel(store: ViewModelStore, onEpisodeChanged: ((String, String?) -> Unit)?) = PlayerViewModel(
+    private fun newViewModel(
+        store: ViewModelStore,
+        key: String = sessionKey,
+        onEpisodeChanged: ((String, String?) -> Unit)?,
+    ) = PlayerViewModel(
         engine = engine,
-        sessionKey = sessionKey,
+        sessionKey = key,
         sessions = sessions,
         providerManager = managerOf(provider),
         library = library,
@@ -186,6 +193,73 @@ class PlayerViewModelHandoverTest {
         assertEquals(1, engine.players.size)
         assertEquals(1, engine.players.single().count("prepare"))
     }
+
+    private fun embedSessionKey() = sessions.put(
+        PlaybackRequest(
+            media, season(1, episodes), episode(1),
+            source("a", "web-1", language = "VF", kind = StreamKind.WEB_EMBED),
+        ),
+    )
+
+    private val captured = CapturedStream(
+        url = "https://cdn.example/stream/master.m3u8",
+        headers = mapOf("Referer" to "https://a.example/"),
+    )
+
+    @Test
+    fun `a stream captured from a web embed is played natively`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), embedSessionKey()) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        assertTrue("the embed starts as a page", vm.state.value.isEmbed)
+        assertTrue(engine.players.isEmpty())
+
+        vm.playCaptured(captured)
+        runCurrent()
+
+        assertFalse("now a native stream", vm.state.value.isEmbed)
+        assertEquals(StreamKind.HLS, vm.state.value.request?.source?.kind)
+        assertEquals(captured.url, vm.state.value.request?.source?.url)
+        assertEquals(captured.headers, vm.state.value.request?.source?.headers)
+        assertEquals(1, engine.players.single().count("prepare"))
+        clearAll()
+    }
+
+    @Test
+    fun `a captured stream that fails to play brings the web page back and is not captured again`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), embedSessionKey()) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        vm.playCaptured(captured)
+        runCurrent()
+        val player = engine.players.single()
+
+        try {
+            player.listener?.onPlayerError(playbackError())
+            runCurrent()
+
+            assertTrue("back on the page", vm.state.value.isEmbed)
+            assertNull("no error dialog: the page is the fallback", vm.state.value.error)
+            assertTrue("native player released", player.released)
+            assertFalse("the page must not hand its stream over again", vm.canCapture(vm.state.value.request!!.source))
+        } finally {
+            clearAll()
+        }
+    }
+
+    @Test
+    fun `a manifest that is not http or https is refused`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), embedSessionKey()) { _, _ -> }
+        vm.attach()
+        runCurrent()
+
+        vm.playCaptured(CapturedStream("file:///sdcard/x.m3u8", emptyMap()))
+        runCurrent()
+
+        assertTrue(vm.state.value.isEmbed)
+        assertTrue(engine.players.isEmpty())
+        clearAll()
+    }
 }
 
 /** An [ExoPlayer] stand-in: a dynamic proxy that records calls and answers the few getters the view model reads. */
@@ -193,6 +267,7 @@ private class FakePlayer {
     val calls = mutableListOf<String>()
     var positionMs = 0L
     var released = false
+    var listener: Player.Listener? = null
 
     fun count(name: String) = calls.count { it == name }
 
@@ -208,6 +283,7 @@ private class FakePlayer {
             calls += method.name
             when (method.name) {
                 "release" -> released = true
+                "addListener" -> listener = args?.firstOrNull() as? Player.Listener
                 "getTrackSelectionParameters" -> return@InvocationHandler TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT
                 "getCurrentPosition" -> return@InvocationHandler positionMs
                 "getDuration" -> return@InvocationHandler 1_200_000L
@@ -216,6 +292,17 @@ private class FakePlayer {
             defaultFor(method.returnType)
         },
     ) as ExoPlayer
+}
+
+/**
+ * A [PlaybackException] without running its constructor, which reads android.os.SystemClock (not available in
+ * JVM unit tests). The view model only reads the error code from it.
+ */
+private fun playbackError(): PlaybackException {
+    val unsafeClass = Class.forName("sun.misc.Unsafe")
+    val field = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+    val unsafe = field.get(null)
+    return unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, PlaybackException::class.java) as PlaybackException
 }
 
 private fun defaultFor(type: Class<*>): Any? = when (type) {
