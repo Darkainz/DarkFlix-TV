@@ -164,6 +164,7 @@ private fun EmbedContent(
     onChooseSource: () -> Unit,
 ) {
     val source = state.request?.source ?: return
+    val playerSettings by appContainer().playerPreferences.settings.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(DfxBackground)) {
         // Keyed by source: "Source suivante" may bring another embed, which needs a fresh WebView.
         key(source.providerId, source.id, source.url) {
@@ -173,6 +174,7 @@ private fun EmbedContent(
                     headers = source.headers,
                     onBack = onBack,
                     onFailure = { failure -> viewModel.reportEmbedFailure(failure.message) },
+                    adBlockEnabled = playerSettings.adBlockEnabled,
                 )
             }
         }

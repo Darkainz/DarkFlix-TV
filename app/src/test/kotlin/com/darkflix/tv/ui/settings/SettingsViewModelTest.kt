@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -91,6 +92,24 @@ class SettingsViewModelTest {
         assertEquals("Cache vidé.", vm.uiState.value.message)
         vm.dismissMessage()
         assertNull(vm.uiState.value.message)
+    }
+
+    @Test
+    fun `the ad blocking switch is on by default and flips only its own setting`() = runTest {
+        val player = MutableStateFlow(PlayerSettings(maxVideoHeight = 720))
+        val vm = viewModel(InMemoryProviderSettings(), player)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        assertTrue(vm.uiState.value.player.adBlockEnabled)
+
+        vm.updatePlayerSettings(SettingsViewModel::toggleAdBlock)
+        assertFalse(vm.uiState.value.player.adBlockEnabled)
+        assertEquals(720, vm.uiState.value.player.maxVideoHeight)
+        assertTrue(vm.uiState.value.player.autoplayNextEpisode)
+
+        vm.updatePlayerSettings(SettingsViewModel::toggleAdBlock)
+        assertTrue(vm.uiState.value.player.adBlockEnabled)
+        assertEquals("Bloquer les publicités du lecteur web", SettingsViewModel.AD_BLOCK_TITLE)
+        assertTrue(SettingsViewModel.AD_BLOCK_HINT.isNotBlank() && '\n' !in SettingsViewModel.AD_BLOCK_HINT)
     }
 
     private val tmdb = FakeProvider(
