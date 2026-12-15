@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.SearchProgress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -56,18 +57,33 @@ data class SearchUiState(
     val filter: SearchFilter = SearchFilter.ALL,
     val phase: SearchPhase = SearchPhase.Idle,
     val results: List<SearchResultUi> = emptyList(),
-    /** "Kitsu : La source ne répond pas." for each failed provider. */
+    /** "Kitsu : La source ne répond pas." for each provider that failed for a technical reason. */
     val failureNotes: List<String> = emptyList(),
+    /**
+     * One note per provider that refused its token or key ("TMDB : jeton refusé ou invalide — vérifiez
+     * la configuration dans Réglages."). Kept apart from [failureNotes]: the user has to act on these.
+     */
+    val authNotes: List<String> = emptyList(),
     val recentSearches: List<String> = emptyList(),
 ) {
     /** Search finished and found nothing. */
     val isEmpty: Boolean get() = phase == SearchPhase.Done && results.isEmpty()
 }
 
+/**
+ * "TMDB : jeton refusé ou invalide — vérifiez la configuration dans Réglages." The wording comes from the
+ * error (token or API key); no response body, token or URL is ever part of it.
+ */
+internal fun unauthorizedNote(providerName: String, error: ProviderError): String {
+    val reason = error.message.trim().trimEnd('.').replaceFirstChar { it.lowercase() }
+    return "$providerName : $reason — vérifiez la configuration dans Réglages."
+}
+
 private data class ResultsState(
     val phase: SearchPhase = SearchPhase.Idle,
     val results: List<SearchResultUi> = emptyList(),
     val failureNotes: List<String> = emptyList(),
+    val authNotes: List<String> = emptyList(),
 )
 
 /**
@@ -104,6 +120,7 @@ class SearchViewModel(
             phase = r.phase,
             results = r.results,
             failureNotes = r.failureNotes,
+            authNotes = r.authNotes,
             recentSearches = recents,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), SearchUiState())
@@ -161,7 +178,10 @@ class SearchViewModel(
         results = results.map { media ->
             SearchResultUi(media, media.sources.mapNotNull { providerNames[it.providerId] }.distinct())
         },
-        failureNotes = failures.map { (id, error) -> "${providerNames[id] ?: id} : ${error.message}" },
+        failureNotes = failures.filterValues { it !is ProviderError.Unauthorized }
+            .map { (id, error) -> "${providerNames[id] ?: id} : ${error.message}" },
+        authNotes = failures.filterValues { it is ProviderError.Unauthorized }
+            .map { (id, error) -> unauthorizedNote(providerNames[id] ?: id, error) },
     )
 
     companion object {

@@ -14,7 +14,8 @@ import java.text.Normalizer
  *
  * The merged item keeps every [com.darkflix.tv.domain.model.ProviderRef], so the details page and the
  * player can ask each source. Scalar fields come from the provider with the highest metadata priority
- * that knows them; lists are unioned.
+ * that knows them; lists are unioned. The synopsis is the exception: [SynopsisSelector] picks the best
+ * one (not blank, not a placeholder, substantial, French when comparable), whatever its source.
  */
 class MediaMerger(
     private val priorityOf: (providerId: String) -> Int,
@@ -33,10 +34,12 @@ class MediaMerger(
         val ranked = items.sortedByDescending { item -> item.sources.maxOfOrNull { priorityOf(it.providerId) } ?: 0 }
         val primary = ranked.first()
         fun <T> firstKnown(selector: (Media) -> T?): T? = ranked.firstNotNullOfOrNull(selector)
+        val synopsis = SynopsisSelector.select(ranked.map { SynopsisCandidate(it.synopsis, it.synopsisLanguage) })
         return primary.copy(
             id = mergedId(ranked),
             type = mergedType(ranked),
-            synopsis = ranked.firstOrNull { it.synopsis.isNotBlank() }?.synopsis.orEmpty(),
+            synopsis = synopsis?.text.orEmpty(),
+            synopsisLanguage = synopsis?.let(SynopsisSelector::languageOf),
             alternativeTitles = ranked.flatMap { it.alternativeTitles + it.title }
                 .filterNot { it.equals(primary.title, ignoreCase = true) }
                 .distinctBy(::normalizeTitle),

@@ -92,6 +92,8 @@ sealed interface ProviderError {
     data class Network(override val message: String = "Connexion impossible.") : ProviderError
     data class Http(val code: Int, override val message: String = "Erreur serveur ($code).") : ProviderError
     data class Parsing(override val message: String = "Réponse illisible.") : ProviderError
+    /** The source answered 401/403: the token or API key is wrong, expired or revoked. */
+    data class Unauthorized(override val message: String = "Jeton refusé ou invalide.") : ProviderError
     data class NotConfigured(override val message: String = "Source non configurée.") : ProviderError
     data class NotFound(override val message: String = "Contenu introuvable.") : ProviderError
     data class Timeout(override val message: String = "La source ne répond pas.") : ProviderError

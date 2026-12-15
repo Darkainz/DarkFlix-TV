@@ -175,7 +175,8 @@ class TmdbProviderTest {
         assertEquals("tmdb:tv:7:s1", season.id)
         assertEquals(10, season.episodeCount)
         assertEquals("tmdb", season.providerId)
-        assertTrue(requests.single().path!!.contains("append_to_response=credits%2Cexternal_ids"))
+        // No overview in this body: the single extra request is the English fallback (see the dedicated tests).
+        assertTrue(requests.first().path!!.contains("append_to_response=credits%2Cexternal_ids"))
     }
 
     @Test
@@ -202,9 +203,6 @@ class TmdbProviderTest {
 
     @Test
     fun `http errors become failures`() = runTest {
-        handler = { MockResponse().setResponseCode(401) }
-        val r401 = provider().search("x") as ProviderResult.Failure
-        assertEquals(401, (r401.error as ProviderError.Http).code)
         handler = { MockResponse().setResponseCode(500) }
         val r500 = provider().catalog(CatalogSection.SERIES) as ProviderResult.Failure
         assertEquals(500, (r500.error as ProviderError.Http).code)
@@ -224,5 +222,96 @@ class TmdbProviderTest {
         p.catalog(CatalogSection.TRENDING)
         p.catalog(CatalogSection.TRENDING)
         assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun `401 and 403 are an authentication failure without leaking the response or the token`() = runTest {
+        for (code in listOf(401, 403)) {
+            handler = { MockResponse().setResponseCode(code).setBody("""{"status_message":"Invalid API key: secret-detail"}""") }
+            val failure = provider(token = "tok-secret").search("x") as ProviderResult.Failure
+            assertTrue("HTTP $code", failure.error is ProviderError.Unauthorized)
+            assertEquals("Jeton refusé ou invalide.", failure.error.message)
+            assertTrue(!failure.error.message.contains("secret"))
+        }
+    }
+
+    private val frenchDetails = """{"id":9,"title":"Titre français","overview":"  ","poster_path":"/fr.jpg",
+        "release_date":"2020-05-01","genres":[{"id":18,"name":"Drame"}],
+        "credits":{"cast":[{"name":"A","character":"X"}]}}"""
+
+    private fun languageOf(request: RecordedRequest) = request.requestUrl!!.queryParameter("language")
+
+    @Test
+    fun `blank French overview is retried once in English and keeps the French metadata`() = runTest {
+        handler = { request ->
+            when (languageOf(request)) {
+                "fr-FR" -> json(frenchDetails)
+                "en-US" -> json("""{"id":9,"title":"English title","overview":"  English synopsis.  ","genres":[{"id":18,"name":"Drama"}]}""")
+                else -> MockResponse().setResponseCode(400)
+            }
+        }
+        val media = (provider().details(ProviderRef("tmdb", "movie:9")) as ProviderResult.Success).value
+
+        assertEquals(listOf("fr-FR", "en-US"), requests.map(::languageOf))
+        assertTrue(requests[1].path!!.startsWith("/3/movie/9?"))
+        assertTrue("the fallback only needs the overview", "append_to_response" !in requests[1].path!!)
+        assertEquals("English synopsis.", media.synopsis)
+        assertEquals("en", media.synopsisLanguage)
+        assertEquals("Titre français", media.title)
+        assertEquals(listOf("Drame"), media.genres)
+        assertEquals(1, media.cast.size)
+        assertEquals(2020, media.releaseYear)
+        assertEquals("https://image.tmdb.org/t/p/w342/fr.jpg", media.posterUrl)
+    }
+
+    @Test
+    fun `a French overview needs no extra request and is tagged French`() = runTest {
+        handler = { json("""{"id":9,"title":"Titre","overview":"Une bande d'amis recherche un artefact disparu."}""") }
+        val media = (provider().details(ProviderRef("tmdb", "movie:9")) as ProviderResult.Success).value
+
+        assertEquals(1, requests.size)
+        assertEquals("Une bande d'amis recherche un artefact disparu.", media.synopsis)
+        assertEquals("fr", media.synopsisLanguage)
+    }
+
+    @Test
+    fun `a failing or empty English fallback keeps the French result`() = runTest {
+        handler = { request ->
+            if (languageOf(request) == "fr-FR") json(frenchDetails) else MockResponse().setResponseCode(500)
+        }
+        val failed = (provider().details(ProviderRef("tmdb", "movie:9")) as ProviderResult.Success).value
+        assertEquals("", failed.synopsis)
+        assertNull(failed.synopsisLanguage)
+        assertEquals("Titre français", failed.title)
+
+        requests.clear()
+        handler = { request ->
+            if (languageOf(request) == "fr-FR") json(frenchDetails) else json("""{"id":9,"overview":"N/A"}""")
+        }
+        val placeholder = (provider("tok2").details(ProviderRef("tmdb", "movie:9")) as ProviderResult.Success).value
+        assertEquals("", placeholder.synopsis)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `an authentication failure on details is reported and makes no English retry`() = runTest {
+        handler = { MockResponse().setResponseCode(401) }
+        val failure = provider().details(ProviderRef("tmdb", "tv:9")) as ProviderResult.Failure
+        assertTrue(failure.error is ProviderError.Unauthorized)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun `list endpoints never retry blank overviews`() = runTest {
+        handler = { json("""{"results":[{"id":1,"media_type":"movie","title":"Film","overview":""}]}""") }
+        val p = provider()
+        val found = (p.search("film") as ProviderResult.Success).value
+        p.catalog(CatalogSection.MOVIES)
+        p.catalog(CatalogSection.TRENDING)
+
+        assertEquals("", found.single().synopsis)
+        assertNull(found.single().synopsisLanguage)
+        assertEquals(setOf("fr-FR"), requests.map(::languageOf).toSet())
+        assertEquals(3, requests.size)
     }
 }

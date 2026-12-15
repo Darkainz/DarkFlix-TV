@@ -14,6 +14,7 @@ import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderInfo
 import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.SynopsisSelector
 import com.darkflix.tv.provider.map
 import kotlinx.serialization.json.Json
 
@@ -96,12 +97,32 @@ class TmdbProvider internal constructor(
         val (kind, id) = parseRef(ref) ?: return notFound()
         val params = base() + ("append_to_response" to "credits,external_ids")
         return when (val result = api.get("${kind.path}/$id", params, token, DETAILS_TTL, TmdbTitle.serializer())) {
-            is ProviderResult.Success ->
-                TmdbMapper.toMedia(result.value, kind, includeDetails = true)
-                    ?.let { ProviderResult.Success(it) } ?: notFound()
+            is ProviderResult.Success -> {
+                val media = TmdbMapper.toMedia(result.value, kind, includeDetails = true) ?: return notFound()
+                ProviderResult.Success(withEnglishOverviewIfMissing(media, result.value, kind, id, token))
+            }
             is ProviderResult.Failure -> result
             ProviderResult.Unsupported -> ProviderResult.Unsupported
         }
+    }
+
+    /**
+     * TMDB returns an empty overview when a title has no French translation. This is the only place
+     * that asks again: one extra request in English, details only, keeping every French field (title,
+     * genres, cast...). Any failure of the extra request keeps the French result as is.
+     */
+    private suspend fun withEnglishOverviewIfMissing(
+        media: Media,
+        french: TmdbTitle,
+        kind: TmdbKind,
+        id: Int,
+        token: String,
+    ): Media {
+        if (!french.overview.isNullOrBlank()) return media
+        val english = (api.get("${kind.path}/$id", mapOf("language" to FALLBACK_LANGUAGE), token, DETAILS_TTL, TmdbTitle.serializer())
+            as? ProviderResult.Success)?.value?.overview?.trim()
+        if (!SynopsisSelector.isUsable(english)) return media
+        return media.copy(synopsis = english.orEmpty(), synopsisLanguage = TmdbMapper.LANGUAGE_ENGLISH)
     }
 
     override suspend fun episodes(ref: ProviderRef, season: Season): ProviderResult<List<Episode>> {
@@ -157,6 +178,7 @@ class TmdbProvider internal constructor(
     private companion object {
         const val DEFAULT_BASE_URL = "https://api.themoviedb.org/3"
         const val LANGUAGE = "fr-FR"
+        const val FALLBACK_LANGUAGE = "en-US"
         const val REGION = "FR"
         const val SEARCH_TTL = 30 * 60_000L
         const val LIST_TTL = 6 * 3_600_000L

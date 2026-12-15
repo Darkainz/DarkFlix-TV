@@ -21,6 +21,8 @@ internal enum class TmdbKind(val path: String) {
 /** Conversion of TMDB DTOs into DarkFlix domain models. Pure functions, easy to test. */
 internal object TmdbMapper {
     const val PROVIDER_ID = "tmdb"
+    const val LANGUAGE_FRENCH = "fr"
+    const val LANGUAGE_ENGLISH = "en"
     private const val IMAGE_BASE = "https://image.tmdb.org/t/p/"
     private const val GENRE_ANIMATION = 16
     private const val GENRE_DOCUMENTARY = 99
@@ -46,7 +48,16 @@ internal object TmdbMapper {
     /** Kind of a list entry: explicit `media_type` (trending, search) or the endpoint it came from. */
     fun kindOf(item: TmdbTitle, fallback: TmdbKind?): TmdbKind? = TmdbKind.fromPath(item.mediaType) ?: fallback
 
-    fun toMedia(item: TmdbTitle, kind: TmdbKind, includeDetails: Boolean = false): Media? {
+    /**
+     * [overviewLanguage] tags the overview with the language it was requested in ("fr" for the fr-FR
+     * requests, "en" for the English fallback); TMDB returns an empty overview rather than a foreign one.
+     */
+    fun toMedia(
+        item: TmdbTitle,
+        kind: TmdbKind,
+        includeDetails: Boolean = false,
+        overviewLanguage: String = LANGUAGE_FRENCH,
+    ): Media? {
         val title = (if (kind == TmdbKind.MOVIE) item.title else item.name)
             ?.takeIf { it.isNotBlank() } ?: return null
         val genreIds = item.genreIds.ifEmpty { item.genres.map { it.id } }
@@ -61,7 +72,8 @@ internal object TmdbMapper {
             title = title,
             type = type,
             alternativeTitles = listOfNotNull(original?.takeIf { it.isNotBlank() && it != title }),
-            synopsis = item.overview.orEmpty(),
+            synopsis = item.overview?.trim().orEmpty(),
+            synopsisLanguage = overviewLanguage.takeIf { !item.overview.isNullOrBlank() },
             genres = item.genres.map { it.name }.filter { it.isNotBlank() },
             releaseYear = date?.take(4)?.toIntOrNull(),
             posterUrl = posterUrl(item.posterPath),

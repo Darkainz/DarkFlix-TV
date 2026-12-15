@@ -49,7 +49,7 @@ internal suspend fun OkHttpClient.fetchJson(request: Request, json: Json): Provi
     }
 
 internal fun httpError(code: Int): ProviderError = when (code) {
-    401, 403 -> ProviderError.Http(code, "Clé d’API refusée par le serveur Jellyfin.")
+    401, 403 -> ProviderError.Unauthorized("Clé d’API refusée ou invalide.")
     404 -> ProviderError.NotFound()
     else -> ProviderError.Http(code)
 }
