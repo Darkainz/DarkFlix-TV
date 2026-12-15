@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -236,6 +237,12 @@ private fun WebView.configure() {
     settings.javaScriptCanOpenWindowsAutomatically = false
     // Embeds refuse or degrade for the "; wv" WebView marker: send what a browser would.
     settings.userAgentString = EmbedHardening.browserUserAgent(settings.userAgentString)
+    // Embeds nest the real player in an iframe and their bot checks keep a cookie there; Android's WebView
+    // refuses third-party cookies by default, a browser does not.
+    CookieManager.getInstance().apply {
+        setAcceptCookie(true)
+        setAcceptThirdPartyCookies(this@configure, true)
+    }
 }
 
 /** Refuses every window the page tries to open (pop-ups and pop-unders). */
