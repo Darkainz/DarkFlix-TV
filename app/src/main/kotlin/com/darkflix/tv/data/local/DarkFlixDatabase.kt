@@ -11,6 +11,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** Generic expiring key/value cache (provider responses, search results, catalog rows). */
@@ -169,18 +171,16 @@ interface LibraryDao {
 
 @Database(
     entities = [
-        CacheEntryEntity::class,
         MediaSnapshotEntity::class,
         FavoriteEntity::class,
         RecentlyViewedEntity::class,
         WatchProgressEntity::class,
         SearchHistoryEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class DarkFlixDatabase : RoomDatabase() {
-    abstract fun cacheDao(): CacheDao
     abstract fun libraryDao(): LibraryDao
 
     companion object {
@@ -194,7 +194,40 @@ abstract class DarkFlixDatabase : RoomDatabase() {
                     DarkFlixDatabase::class.java,
                     "darkflix-library",
                 )
+                    .addMigrations(MIGRATION_1_2)
                     // Installing an older build over a newer one must not crash at launch.
+                    .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
+                    .build()
+                    .also { instance = it }
+            }
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("DROP TABLE IF EXISTS cache_entries")
+            }
+        }
+    }
+}
+
+@Database(
+    entities = [CacheEntryEntity::class],
+    version = 1,
+    exportSchema = true,
+)
+abstract class DarkFlixCacheDatabase : RoomDatabase() {
+    abstract fun cacheDao(): CacheDao
+
+    companion object {
+        @Volatile
+        private var instance: DarkFlixCacheDatabase? = null
+
+        fun create(context: Context): DarkFlixCacheDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    DarkFlixCacheDatabase::class.java,
+                    "darkflix-cache",
+                )
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()
                     .also { instance = it }

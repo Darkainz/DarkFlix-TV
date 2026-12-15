@@ -109,6 +109,7 @@ class JellyfinProviderTest {
     fun normalizeAddsSchemeAndStripsSlash() {
         assertEquals("http://192.168.1.10:8096/", JellyfinServer.normalize(" 192.168.1.10:8096/ ")!!.toString())
         assertEquals("https://jf.example.com/jellyfin", JellyfinServer.normalize("https://jf.example.com/jellyfin/")!!.toString())
+        assertNull(JellyfinServer.normalize("http://jf.example.com/jellyfin"))
         assertNull(JellyfinServer.normalize("file:///etc"))
         assertNull(JellyfinServer.normalize("  "))
     }
@@ -116,7 +117,11 @@ class JellyfinProviderTest {
     @Test
     fun searchMapsItemsAndSendsTokenHeader() = runTest {
         routes = { json(itemsBody) }
-        val result = (provider().search("matrix") as ProviderResult.Success).value
+        val configuredUrl = config["serverUrl"]!!.trim()
+        assertTrue("MockWebServer URL should normalize: $configuredUrl", JellyfinServer.normalize(configuredUrl) != null)
+        val response = provider().search("matrix")
+        assertTrue("expected search success, got $response", response is ProviderResult.Success)
+        val result = (response as ProviderResult.Success).value
         val req = requests.single()
         assertEquals("secret-key", req.getHeader("X-Emby-Token"))
         assertEquals("matrix", req.requestUrl!!.queryParameter("searchTerm"))

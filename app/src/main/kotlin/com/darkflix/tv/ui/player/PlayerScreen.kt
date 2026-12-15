@@ -74,12 +74,13 @@ fun PlayerScreen(
     sessionKey: String,
     onBack: () -> Unit,
     onChooseSource: () -> Unit,
+    onEpisodeChanged: (String, String?) -> Unit = { _, _ -> },
 ) {
     val container = appContainer()
     val context = LocalContext.current
     val viewModel: PlayerViewModel = viewModel(
         key = "player:$sessionKey",
-        factory = PlayerViewModel.factory(context, sessionKey, container),
+        factory = PlayerViewModel.factory(context, sessionKey, container, onEpisodeChanged),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()

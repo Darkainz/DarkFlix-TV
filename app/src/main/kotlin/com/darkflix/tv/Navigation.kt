@@ -77,6 +77,9 @@ fun DarkFlixNavigation() {
                     sessionKey = route.sessionKey,
                     onBack = navigator::pop,
                     onChooseSource = { navigator.replaceTop(SourcesRoute(route.mediaId, route.seasonId, route.episodeId)) },
+                    onEpisodeChanged = { seasonId, episodeId ->
+                        navigator.replaceTop(PlayerRoute(route.sessionKey, route.mediaId, seasonId.takeIf { it.isNotBlank() }, episodeId))
+                    },
                 )
             }
         },

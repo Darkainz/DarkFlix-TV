@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and below. The library (favorites, progress) is backed up; secrets and caches are not. -->
+<!-- Android 11 and below. Library and player preferences are backed up; provider secrets and cache DB are excluded. -->
 <full-backup-content>
     <include domain="database" path="darkflix-library" />
     <include domain="sharedpref" path="darkflix_player.xml" />
+    <exclude domain="database" path="darkflix-cache" />
     <exclude domain="sharedpref" path="darkflix_providers.xml" />
 </full-backup-content>

@@ -116,6 +116,7 @@ class PlayerViewModel(
     private val preferences: PlayerPreferences,
     httpClient: OkHttpClient,
     private val applicationScope: CoroutineScope,
+    private val onEpisodeChanged: (String, String?) -> Unit = { _, _ -> },
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -328,6 +329,10 @@ class PlayerViewModel(
                 is ContinuationResult.Ready -> {
                     saveProgress(forced = true)
                     sessions.replace(sessionKey, result.request)
+                    onEpisodeChanged(
+                        result.request.season?.id ?: "",
+                        result.request.episode?.id,
+                    )
                     triedSources = emptySet()
                     load(result.request, result.request.startPositionMs, resetTries = true)
                 }
@@ -609,7 +614,12 @@ class PlayerViewModel(
         private const val STREAM_READ_TIMEOUT_SECONDS = 30L
         const val AUTOPLAY_COUNTDOWN_SECONDS = 10
 
-        fun factory(context: Context, sessionKey: String, container: AppContainer): ViewModelProvider.Factory =
+        fun factory(
+            context: Context,
+            sessionKey: String,
+            container: AppContainer,
+            onEpisodeChanged: (String, String?) -> Unit = { _, _ -> },
+        ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
                     PlayerViewModel(
@@ -621,6 +631,7 @@ class PlayerViewModel(
                         preferences = container.playerPreferences,
                         httpClient = container.httpClient,
                         applicationScope = container.applicationScope,
+                        onEpisodeChanged = onEpisodeChanged,
                     )
                 }
             }

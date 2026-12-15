@@ -1,6 +1,6 @@
-# LiliWatch
+# DarkFlix TV
 
-LiliWatch is an Android TV anime catalogue and playback app built with Kotlin and Jetpack Compose. It uses Kitsu to recognize titles, Anime-Sama to confirm catalogue availability and provide episode data, and AndroidX Media3 for playback. TMDB is an optional source for episode artwork.
+DarkFlix TV is an Android TV discovery and playback app built with Kotlin and Jetpack Compose. It aggregates providers for search, catalogues, metadata and playback through a single provider system. The current sources are TMDB, Kitsu, Internet Archive, Jellyfin and the legacy Anime-Sama adapter.
 
 > This project is a prototype. Catalogue availability and playback depend on the upstream services and may change.
 
@@ -26,9 +26,9 @@ On macOS or Linux:
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Optional TMDB artwork
+## TMDB provider
 
-TMDB artwork is optional; the app can use its other artwork sources without a TMDB token. For local development, provide a TMDB read access token using one of these methods:
+TMDB supplies search, catalogue and metadata for configured title types. The app can use the other providers without a TMDB token, but TMDB operations remain unavailable until a read access token is configured. For local development, provide a TMDB read access token using one of these methods:
 
 - Set the `TMDB_READ_ACCESS_TOKEN` environment variable or Gradle property.
 - Add `tmdb.readAccessToken=YOUR_TOKEN` to the ignored `local.properties` file.

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import com.darkflix.tv.BuildConfig
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.data.local.DarkFlixCacheDatabase
 import com.darkflix.tv.data.local.DarkFlixDatabase
 import com.darkflix.tv.data.local.RoomCacheStore
 import com.darkflix.tv.playback.PlayerPreferences
@@ -60,8 +61,9 @@ class AppContainer(context: Context) {
         .build()
 
     val database: DarkFlixDatabase = DarkFlixDatabase.create(appContext)
+    val cacheDatabase: DarkFlixCacheDatabase = DarkFlixCacheDatabase.create(appContext)
 
-    val providerCache = TwoLevelProviderCache(RoomCacheStore(database.cacheDao()))
+    val providerCache = TwoLevelProviderCache(RoomCacheStore(cacheDatabase.cacheDao()))
 
     val providerSettings = SharedPreferencesProviderSettings(appContext)
 

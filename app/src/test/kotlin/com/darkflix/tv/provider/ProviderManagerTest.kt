@@ -20,6 +20,7 @@ class ProviderManagerTest {
         priority: Int = 0,
         enabledByDefault: Boolean = true,
         capabilities: Set<ProviderCapability> = ProviderCapability.entries.toSet(),
+        configFields: List<ProviderConfigField> = emptyList(),
         private val searchDelay: Long = 0,
         private val searchResults: List<Media> = emptyList(),
         private val throwOnSearch: Boolean = false,
@@ -34,6 +35,7 @@ class ProviderManagerTest {
             supportedTypes = MediaType.entries.toSet(),
             metadataPriority = priority,
             enabledByDefault = enabledByDefault,
+            configFields = configFields,
         )
 
         override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
@@ -65,6 +67,17 @@ class ProviderManagerTest {
         timeoutMillis = timeout,
     )
 
+    private fun cachedManager(
+        providers: List<MediaProvider>,
+        settings: InMemoryProviderSettings,
+        cache: TwoLevelProviderCache,
+    ) = ProviderManager(
+        providers = providers,
+        settings = settings,
+        cache = cache,
+        timeoutMillis = 1_000,
+    )
+
     @Test
     fun `search emits progressively and merges identical titles`() = runTest {
         val fast = FakeProvider("a", searchResults = listOf(movie("a", "Heat")))
@@ -89,6 +102,28 @@ class ProviderManagerTest {
 
         assertEquals(listOf("Alien"), last.results.map { it.title })
         assertTrue(last.failures["stuck"] is ProviderError.Timeout)
+    }
+
+    @Test
+    fun `a provider can ask for a longer timeout than the default`() = runTest {
+        val slowButAllowed = object : MediaProvider {
+            override val info = ProviderInfo(
+                id = "slow",
+                displayName = "slow",
+                capabilities = setOf(ProviderCapability.SEARCH),
+                supportedTypes = MediaType.entries.toSet(),
+                timeoutMillis = 5_000,
+            )
+            override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
+                delay(2_000)
+                return ProviderResult.Success(listOf(movie("slow", "Alien")))
+            }
+        }
+
+        val last = manager(slowButAllowed, timeout = 500).search("alien").last()
+
+        assertEquals(listOf("Alien"), last.results.map { it.title })
+        assertTrue(last.failures.isEmpty())
     }
 
     @Test
@@ -164,5 +199,24 @@ class ProviderManagerTest {
         val source = StreamSource("a", "1", "Direct", "https://x/a.mp4", StreamKind.PROGRESSIVE)
         val result = manager(FakeProvider("a")).resolve(source)
         assertEquals(source, (result as ProviderResult.Success).value)
+    }
+
+    @Test
+    fun `changing provider config does not reuse aggregate cache`() = runTest {
+        val provider = FakeProvider(
+            "jellyfin",
+            configFields = listOf(ProviderConfigField("serverUrl", "Serveur")),
+            searchResults = listOf(movie("jellyfin", "Before")),
+        )
+        val settings = InMemoryProviderSettings(config = mutableMapOf("jellyfin.serverUrl" to "http://10.0.0.2"))
+        val cache = TwoLevelProviderCache(store = null)
+        val providerManager = cachedManager(listOf(provider), settings, cache)
+
+        assertEquals("Before", providerManager.search("before").last().results.single().title)
+        settings.setConfigValue("jellyfin", "serverUrl", "http://10.0.0.3")
+        provider.searchCalls = 0
+        providerManager.search("before").last()
+
+        assertEquals(1, provider.searchCalls)
     }
 }

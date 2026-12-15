@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.security.MessageDigest
 
 /**
  * Single entry point between the app and its content sources.
@@ -84,7 +85,8 @@ class ProviderManager(
             send(SearchProgress(trimmed, emptyList(), emptySet(), emptyMap(), done = true, noProviders = active.isEmpty()))
             return@channelFlow
         }
-        val cacheKey = "search:v1:${types.sorted().joinToString(",")}:${active.joinToString(",") { it.info.id }}:" +
+        val cacheKey = "search:v2:${types.sorted().joinToString(",")}:${active.joinToString(",") { it.info.id }}:" +
+            activeCacheIdentity(active) + ":" +
             MediaMerger.normalizeTitle(trimmed)
         readCachedList(cacheKey)?.let { cached ->
             send(SearchProgress(trimmed, cached, emptySet(), emptyMap(), done = true))
@@ -153,7 +155,8 @@ class ProviderManager(
     suspend fun catalog(section: CatalogSection, forceRefresh: Boolean = false): CatalogResult {
         val active = enabled(ProviderCapability.CATALOG)
         if (active.isEmpty()) return CatalogResult(section, emptyList(), emptyMap())
-        val cacheKey = "catalog:v1:${section.name}:${active.joinToString(",") { it.info.id }}"
+        val cacheKey = "catalog:v2:${section.name}:${active.joinToString(",") { it.info.id }}:" +
+            activeCacheIdentity(active)
         if (!forceRefresh) {
             readCachedList(cacheKey)?.let { return CatalogResult(section, it, emptyMap(), fromCache = true) }
         }
@@ -274,7 +277,8 @@ class ProviderManager(
         timeout: Long = timeoutMillis,
         block: suspend MediaProvider.() -> ProviderResult<T>,
     ): ProviderResult<T> = try {
-        withTimeout(timeout) { provider.block() }
+        // A provider may need more time than the default (rate-limited sources); never less.
+        withTimeout(maxOf(timeout, provider.info.timeoutMillis ?: 0L)) { provider.block() }
     } catch (timeout: TimeoutCancellationException) {
         ProviderResult.Failure(ProviderError.Timeout())
     } catch (cancelled: CancellationException) {
@@ -289,6 +293,17 @@ class ProviderManager(
 
     private suspend fun writeCachedList(key: String, value: List<Media>, ttl: Long) {
         runCatching { json.encodeToString(mediaListSerializer, value) }.getOrNull()?.let { cache.put(key, it, ttl) }
+    }
+
+    private fun activeCacheIdentity(active: List<MediaProvider>): String {
+        val identity = active.sortedBy { it.info.id }.joinToString("|") { provider ->
+            val fields = provider.info.configFields.sortedBy { it.key }.joinToString(",") { field ->
+                "${field.key}=${settings.configValue(provider.info.id, field.key).orEmpty()}"
+            }
+            "${provider.info.id}{$fields}"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }.take(16)
     }
 
     companion object {

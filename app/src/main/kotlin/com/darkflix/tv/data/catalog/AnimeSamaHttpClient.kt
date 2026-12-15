@@ -48,8 +48,8 @@ class AnimeSamaHttpClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build(),
     private val limiter: AnimeSamaRateLimiter = AnimeSamaRateLimiter.Shared,
 ) {

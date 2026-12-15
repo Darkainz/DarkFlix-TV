@@ -22,7 +22,7 @@ class MediaMerger(
     fun merge(results: List<Media>): List<Media> {
         val groups = mutableListOf<MutableList<Media>>()
         for (item in results) {
-            val group = groups.firstOrNull { members -> members.any { sameTitle(it, item) } }
+            val group = groups.firstOrNull { members -> members.all { sameTitle(it, item) } }
             if (group == null) groups += mutableListOf(item) else group += item
         }
         return groups.map(::combine)
@@ -45,6 +45,7 @@ class MediaMerger(
             posterUrl = firstKnown { it.posterUrl },
             backdropUrl = firstKnown { it.backdropUrl },
             rating = firstKnown { it.rating },
+            runtimeMinutes = firstKnown { it.runtimeMinutes },
             cast = ranked.firstOrNull { it.cast.isNotEmpty() }?.cast.orEmpty(),
             seasons = ranked.firstOrNull { it.seasons.isNotEmpty() }?.seasons.orEmpty(),
             externalIds = ranked.map { it.externalIds }.reduce { acc, ids -> acc.fillFrom(ids) },

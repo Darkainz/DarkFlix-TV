@@ -11,7 +11,7 @@ Ce document décrit l'architecture cible et le rôle de chaque composant. L'anal
 3. **Aucune donnée inventée.** Une information inconnue reste `null` ou vide, et l'écran l'omet.
 4. **Résilience.** Chaque source a son propre délai maximal. Une source lente ou en panne n'empêche jamais les autres de répondre, et les erreurs sont typées (`ProviderError`).
 5. **Hors-ligne d'abord pour la bibliothèque.** Favoris, progression et historique vivent dans Room, avec un instantané de chaque titre.
-6. **Sources légales.** API officielles, domaine public, serveur personnel. Les sources à risque sont désactivées par défaut.
+6. **Sources activables.** Chaque source peut être activée ou désactivée dans les Réglages.
 
 ## 2. Vue d'ensemble
 
@@ -37,12 +37,12 @@ flowchart TB
         KITSU[Kitsu<br/>animes]
         IA[Internet Archive<br/>domaine public · flux]
         JF[Jellyfin<br/>serveur personnel · flux]
-        AS[Anime-Sama<br/>hérité · désactivé]
+        AS[Anime-Sama<br/>animes VOSTFR/VF · flux]
         NEXT[Futur provider…]
     end
 
     subgraph DATA["Données"]
-        ROOM[(Room<br/>darkflix-library)]
+        ROOM[(Room<br/>darkflix-library + darkflix-cache)]
         CACHE[TwoLevelProviderCache<br/>mémoire + Room]
         HTTP[OkHttp partagé<br/>cache disque 50 Mo]
     end
@@ -170,7 +170,7 @@ Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la sou
 | Kitsu | recherche, catalogue, métadonnées | animes | aucune | oui |
 | Internet Archive | recherche, catalogue, métadonnées, flux | films, documentaires, dessins animés du domaine public | aucune | oui |
 | Jellyfin | recherche, catalogue, métadonnées, flux | tous | adresse du serveur + clé d'API | oui (inactive tant que non configurée) |
-| Anime-Sama | recherche, métadonnées, flux | animes | aucune | **non** (voir l'analyse, §5) |
+| Anime-Sama | recherche, métadonnées, flux | animes | aucune | oui (comme dans LiliWatch) |
 
 ### Ajouter une source
 
@@ -231,7 +231,7 @@ sequenceDiagram
     PL->>L: saveProgress() toutes les 10 s
 ```
 
-## 7. Persistance (Room, version 1, schéma exporté dans `app/schemas`)
+## 7. Persistance (deux bases Room, schémas exportés dans `app/schemas`)
 
 | Table | Contenu |
 |---|---|
@@ -240,9 +240,9 @@ sequenceDiagram
 | `recently_viewed` | Fiches consultées |
 | `watch_progress` | Position par film ou par épisode (clé `mediaId\|S<n>\|E<n>`), terminé à 92 % |
 | `search_history` | Recherches récentes |
-| `cache_entries` | Cache persistant des réponses (avec expiration) |
+| `cache_entries` (base `darkflix-cache`) | Cache persistant des réponses (avec expiration) |
 
-Les préférences de lecture (`darkflix_player`) et la bibliothèque sont sauvegardées par Android Backup. Les réglages des sources (`darkflix_providers`, qui contiennent les clés d'API) ne le sont jamais.
+`darkflix-library` (version 2) contient les données de l'utilisateur ; la migration 1→2 en a retiré le cache, déplacé dans `darkflix-cache` (version 1) pour qu'il ne soit pas sauvegardé. Les préférences de lecture (`darkflix_player`) et la bibliothèque `darkflix-library` sont sauvegardées par Android Backup. Le cache provider `darkflix-cache` et les réglages des sources (`darkflix_providers`, qui contiennent les clés d'API) ne le sont jamais.
 
 ## 8. Lecture
 

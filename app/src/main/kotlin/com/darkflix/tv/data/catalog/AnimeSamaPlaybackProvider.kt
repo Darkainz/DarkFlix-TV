@@ -26,7 +26,29 @@ internal fun parseLienUrl(json: String): String? {
 internal fun isHttpUrl(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
     return (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) &&
-        !uri.host.isNullOrBlank()
+        !uri.host.isNullOrBlank() && !isBlockedDestination(uri.host)
+}
+
+internal fun isBlockedDestination(host: String): Boolean {
+    val normalized = host.lowercase().trimEnd('.').removePrefix("[").removeSuffix("]")
+    if (normalized == "localhost" || normalized.endsWith(".localhost") ||
+        normalized.endsWith(".local") || normalized.endsWith(".lan") ||
+        normalized.endsWith(".docker.internal")
+    ) return true
+    if (normalized.contains(':')) {
+        return normalized == "::1" || normalized == "0:0:0:0:0:0:0:1" ||
+            normalized.startsWith("::ffff:127.") || normalized.startsWith("fc") || normalized.startsWith("fd") ||
+            normalized.startsWith("fe8") || normalized.startsWith("fe9") ||
+            normalized.startsWith("fea") || normalized.startsWith("feb")
+    }
+    val octets = normalized.split('.').mapNotNull { it.toIntOrNull() }
+    if (octets.size != 4 || octets.any { it !in 0..255 }) return false
+    return octets[0] == 10 ||
+        octets[0] == 0 ||
+        (octets[0] == 172 && octets[1] in 16..31) ||
+        (octets[0] == 192 && octets[1] == 168) ||
+        octets[0] == 127 ||
+        (octets[0] == 169 && octets[1] == 254)
 }
 
 private fun hasMediaExtension(url: String): Boolean {

@@ -42,5 +42,8 @@ class AnimeSamaPlaybackParsingTest {
         assertFalse(isHttpUrl("https:///a"))
         assertFalse(isHttpUrl("example.com/a"))
         assertFalse(isHttpUrl("data:text/html,hi"))
+        assertFalse(isHttpUrl("https://127.0.0.1/a"))
+        assertFalse(isHttpUrl("http://192.168.1.10/a"))
+        assertFalse(isHttpUrl("http://[::1]/a"))
     }
 }

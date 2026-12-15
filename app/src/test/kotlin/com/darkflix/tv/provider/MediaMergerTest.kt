@@ -20,6 +20,7 @@ class MediaMergerTest {
         ids: ExternalIds = ExternalIds(),
         poster: String? = null,
         alternatives: List<String> = emptyList(),
+        runtimeMinutes: Int? = null,
     ) = Media(
         id = "$provider:$title",
         title = title,
@@ -27,6 +28,7 @@ class MediaMergerTest {
         releaseYear = year,
         externalIds = ids,
         posterUrl = poster,
+        runtimeMinutes = runtimeMinutes,
         alternativeTitles = alternatives,
         sources = listOf(ProviderRef(provider, title)),
     )
@@ -121,5 +123,30 @@ class MediaMergerTest {
     @Test
     fun `unknown poster stays null`() {
         assertNull(merger.merge(listOf(media("tmdb", "X"), media("jellyfin", "X"))).single().posterUrl)
+    }
+
+    @Test
+    fun `title-only record does not bridge conflicting tmdb ids`() {
+        val merged = merger.merge(
+            listOf(
+                media("tmdb", "X", ids = ExternalIds(tmdbId = "1")),
+                media("kitsu", "X"),
+                media("jellyfin", "X", ids = ExternalIds(tmdbId = "2")),
+            ),
+        )
+
+        assertEquals(2, merged.size)
+    }
+
+    @Test
+    fun `runtime falls back to the next known provider value`() {
+        val merged = merger.merge(
+            listOf(
+                media("tmdb", "X", poster = "tmdb.jpg"),
+                media("jellyfin", "X", runtimeMinutes = 95),
+            ),
+        )
+
+        assertEquals(95, merged.single().runtimeMinutes)
     }
 }
