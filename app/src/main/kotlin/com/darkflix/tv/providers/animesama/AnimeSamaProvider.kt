@@ -3,11 +3,15 @@ package com.darkflix.tv.providers.animesama
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
+import com.darkflix.tv.data.catalog.activeAnimeSamaHost
 import com.darkflix.tv.data.catalog.filterAnimeSamaSeasonsForLanguage
 import com.darkflix.tv.data.catalog.isAnimeSamaCatalogUrl
 import com.darkflix.tv.data.metadata.matchKitsuMetadata
 import com.darkflix.tv.data.search.AnimeCatalogAvailability
+import com.darkflix.tv.data.search.AnimeSearchFailure
+import com.darkflix.tv.data.search.AnimeSearchFailureKind
 import com.darkflix.tv.data.search.AnimeSearchPhase
+import com.darkflix.tv.data.search.toAnimeSamaFailure
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -35,7 +39,6 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import java.io.IOException
-import java.net.SocketTimeoutException
 
 /**
  * Anime-Sama adapter (LiliWatch anime source, enabled by default as in LiliWatch).
@@ -69,6 +72,7 @@ class AnimeSamaProvider internal constructor(
             return ProviderResult.Success(emptyList())
         }
         return guarded {
+            deps.domain?.ensureLoaded()
             // The repository emits progressively; only its final state is the verified answer.
             val finalState = deps.searchRepository.search(query).flowOn(Dispatchers.IO).lastOrNull()
                 ?: return@guarded ProviderResult.Success(emptyList())
@@ -76,7 +80,11 @@ class AnimeSamaProvider internal constructor(
                 .filter { it.availability == AnimeCatalogAvailability.AVAILABLE && it.catalogEntry != null }
                 .map { candidate -> candidate.anime.withProviderId() }
             if (finalState.phase == AnimeSearchPhase.ERROR && available.isEmpty()) {
-                ProviderResult.Failure(ProviderError.Network(finalState.message ?: "Anime-Sama est indisponible."))
+                // A typed error (Network, Timeout, Http, Parsing) with a French message the search screen shows.
+                ProviderResult.Failure(
+                    finalState.failure?.toProviderError()
+                        ?: ProviderError.Network(finalState.message ?: "Anime-Sama est indisponible."),
+                )
             } else {
                 ProviderResult.Success(available)
             }
@@ -93,6 +101,7 @@ class AnimeSamaProvider internal constructor(
     override suspend fun details(ref: ProviderRef): ProviderResult<Media> {
         if (ref.providerId != ANIME_SAMA_ID) return ProviderResult.Failure(ProviderError.NotFound())
         return guarded {
+            deps.domain?.ensureLoaded()
             loadMedia(ref)?.let { ProviderResult.Success(it) }
                 ?: ProviderResult.Failure(ProviderError.NotFound("La fiche n’a pas pu être chargée."))
         }
@@ -108,7 +117,7 @@ class AnimeSamaProvider internal constructor(
         val entry = AnimeSamaSearchEntry(
             slug = ref.itemId,
             title = ref.itemId,
-            detailUrl = ref.locator ?: "https://anime-sama.tv/catalogue/${ref.itemId}/",
+            detailUrl = ref.locator ?: "https://$activeAnimeSamaHost/catalogue/${ref.itemId}/",
             posterUrl = null,
         )
         val details = withContext(Dispatchers.IO) { deps.site.getDetails(entry) } ?: return null
@@ -190,6 +199,8 @@ class AnimeSamaProvider internal constructor(
     // ---------------------------------------------------------------- episodes
 
     override suspend fun episodes(ref: ProviderRef, season: Season): ProviderResult<List<Episode>> {
+        // A cached season URL may be on a former host: the persisted domain must be known before it is checked.
+        deps.domain?.ensureLoaded()
         val seasonUrl = season.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
             ?: return ProviderResult.Failure(ProviderError.NotFound("Saison sans source Anime-Sama."))
         if (season.episodes.isNotEmpty()) return ProviderResult.Success(season.episodes)
@@ -232,6 +243,7 @@ class AnimeSamaProvider internal constructor(
         val ref = request.ref?.takeIf { it.providerId == ANIME_SAMA_ID }
             ?: return ProviderResult.Success(emptyList())
         return guarded {
+            deps.domain?.ensureLoaded()
             val media = loadMedia(ref)
                 ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Fiche Anime-Sama introuvable."))
             val wantsFilm = media.isFilm || request.media.isFilm || request.media.type == MediaType.MOVIE
@@ -329,13 +341,17 @@ class AnimeSamaProvider internal constructor(
         ProviderResult.Failure(error.toProviderError())
     }
 
-    private fun Exception.toProviderError(): ProviderError = when (this) {
-        is AnimeSamaHttpException ->
-            if (statusCode == 404) ProviderError.NotFound() else ProviderError.Http(statusCode)
-        is SocketTimeoutException -> ProviderError.Timeout()
-        is IOException -> ProviderError.Network()
-        is SerializationException -> ProviderError.Parsing()
+    private fun Exception.toProviderError(): ProviderError = when {
+        this is AnimeSamaHttpException && statusCode == 404 -> ProviderError.NotFound()
+        this is IOException || this is SerializationException -> toAnimeSamaFailure().toProviderError()
         else -> ProviderError.Unknown()
+    }
+
+    private fun AnimeSearchFailure.toProviderError(): ProviderError = when (kind) {
+        AnimeSearchFailureKind.TIMEOUT -> ProviderError.Timeout(message)
+        AnimeSearchFailureKind.HTTP -> ProviderError.Http(httpStatus ?: 0, message)
+        AnimeSearchFailureKind.PARSING -> ProviderError.Parsing(message)
+        AnimeSearchFailureKind.NETWORK -> ProviderError.Network(message)
     }
 
     private companion object {
