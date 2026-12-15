@@ -32,3 +32,6 @@ secrets.properties
 
 # Claude Code local state (agent worktrees, settings)
 /.claude/
+
+# Android Studio / IDE state (machine specific)
+/.idea/

@@ -1,1 +1,9 @@
+# Line endings: the repository stores LF. Only Windows batch files keep CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
 *.pdf binary
+*.png binary
+*.webp binary
+*.jar binary
+*.jks binary
+*.keystore binary
