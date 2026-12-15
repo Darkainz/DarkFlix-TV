@@ -4,6 +4,7 @@ import com.darkflix.tv.data.catalog.AnimeSamaCatalogSearchSource
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSlugMatch
+import com.darkflix.tv.data.catalog.EmptyResponseException
 import com.darkflix.tv.data.catalog.expandAnimeSearchAlias
 import com.darkflix.tv.data.metadata.KitsuMetadata
 import com.darkflix.tv.data.metadata.MetadataProvider
@@ -671,5 +672,10 @@ class AnimeSearchRepository(
 internal fun animeSamaSearchQuery(title: String): String =
     normalizeAnimeTitle(title).replace(' ', '-').trim('-')
 
-/** True when no HTTP answer came back at all (DNS, connection, TLS, timeout): asking again is pointless. */
-private fun Throwable.isConnectionFailure(): Boolean = this is IOException && this !is AnimeSamaHttpException
+/**
+ * True when no usable answer came back because the connection itself failed (DNS, connect, TLS, timeout): asking
+ * again with another wording is pointless. An HTTP error or an empty answer says something about this endpoint
+ * only, so another query may still work.
+ */
+private fun Throwable.isConnectionFailure(): Boolean =
+    this is IOException && this !is AnimeSamaHttpException && this !is EmptyResponseException

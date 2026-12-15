@@ -5,6 +5,7 @@ import com.darkflix.tv.data.catalog.AnimeSamaDetails
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSlugMatch
+import com.darkflix.tv.data.catalog.EmptyResponseException
 import com.darkflix.tv.data.metadata.KitsuEpisodeMetadata
 import com.darkflix.tv.data.metadata.KitsuMetadata
 import com.darkflix.tv.data.metadata.MetadataProvider
@@ -184,13 +185,14 @@ class AnimeSearchRepositoryTest {
     }
 
     @Test
-    fun aFirstSearchFailureIsRecoveredByTheHyphenatedRetry() = runTest {
+    fun anEmptySiteAnswerIsRecoveredByTheHyphenatedRetry() = runTest {
         val metadata = anime("blue-lock", "Blue Lock", "TV", emptyList())
         val entry = AnimeSamaSearchEntry("blue-lock", "Blue Lock", "https://anime-sama.tv/catalogue/blue-lock/", null)
         val kitsu = FakeMetadataProvider(mapOf("blue lock" to listOf(metadata)))
         val catalog = FakeCatalogSource(
             responses = mapOf("blue-lock" to listOf(entry)),
             failingQueries = setOf("blue lock"),
+            failure = EmptyResponseException(),
         )
 
         val result = repository(kitsu, catalog).search("Blue Lock").toList().last()
@@ -544,6 +546,7 @@ class AnimeSearchRepositoryTest {
         private val directMatches: Map<String, AnimeSamaSlugMatch> = emptyMap(),
         private val detailFailure: IOException? = null,
         private val failingQueries: Set<String> = emptySet(),
+        private val failure: IOException = IOException("offline"),
         private val slugFailure: IOException? = null,
     ) : AnimeSamaCatalogSearchSource {
         val queries = mutableListOf<String>()
@@ -561,7 +564,7 @@ class AnimeSearchRepositoryTest {
             if (searchDelayMs > 0) delay(searchDelayMs)
             searchFailure?.let { throw it }
             val key = query.trim().lowercase().replace(Regex("\\s+"), " ")
-            if (key in failingQueries) throw IOException("offline")
+            if (key in failingQueries) throw failure
             return responses[key] ?: entries
         }
 
