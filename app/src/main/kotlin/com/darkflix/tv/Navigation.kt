@@ -34,6 +34,9 @@ import com.darkflix.tv.ui.search.SearchScreen
 import com.darkflix.tv.ui.search.SearchViewModel
 import com.darkflix.tv.ui.settings.SettingsScreen
 import com.darkflix.tv.ui.settings.SettingsViewModel
+import com.darkflix.tv.ui.setup.TmdbSetupScreen
+import com.darkflix.tv.ui.setup.TmdbSetupViewModel
+import com.darkflix.tv.ui.setup.needsTmdbSetup
 
 /**
  * The whole app navigation: one back stack of [NavKey] routes (ids only), one ViewModel per entry
@@ -43,7 +46,10 @@ import com.darkflix.tv.ui.settings.SettingsViewModel
 @Composable
 fun DarkFlixNavigation() {
     val container = appContainer()
-    val backStack = rememberNavBackStack(HomeRoute)
+    val startRoute: NavKey = remember {
+        if (needsTmdbSetup(container.providerSettings, container.setupState)) SetupRoute else HomeRoute
+    }
+    val backStack = rememberNavBackStack(startRoute)
     val navigator = remember(backStack) { Navigator(backStack) }
 
     NavDisplay(
@@ -54,6 +60,7 @@ fun DarkFlixNavigation() {
             rememberViewModelStoreNavEntryDecorator(),
         ),
         entryProvider = entryProvider {
+            entry<SetupRoute> { SetupEntry(container, navigator) }
             entry<HomeRoute> { HomeEntry(container, navigator) }
             entry<SearchRoute> { SearchEntry(container, navigator) }
             entry<BrowseRoute> { route -> BrowseEntry(route, container, navigator) }
@@ -96,6 +103,12 @@ private class Navigator(private val backStack: NavBackStack<NavKey>) {
     /** Back: pops the top entry; on the root the system handles it (the app closes). */
     fun pop() {
         if (backStack.size > 1) backStack.removeLastOrNull()
+    }
+
+    /** Ends the first-launch set-up: the stack becomes Home alone, so Back cannot return to the set-up screen. */
+    fun finishSetup() {
+        backStack.add(HomeRoute)
+        while (backStack.size > 1) backStack.removeAt(0)
     }
 
     /**
@@ -141,6 +154,17 @@ private fun browseDestination(section: String): TopLevelDestination? = when (sec
     CatalogSection.SERIES.name -> TopLevelDestination.SERIES
     CatalogSection.ANIME.name -> TopLevelDestination.ANIME
     else -> null
+}
+
+@Composable
+private fun SetupEntry(container: AppContainer, navigator: Navigator) {
+    val viewModel: TmdbSetupViewModel = viewModel(
+        key = "setup",
+        factory = viewModelFactory {
+            initializer { TmdbSetupViewModel(container.providerSettings, container.setupState) }
+        },
+    )
+    TmdbSetupScreen(viewModel = viewModel, onFinished = navigator::finishSetup)
 }
 
 @Composable
@@ -218,6 +242,7 @@ private fun SettingsEntry(container: AppContainer, navigator: Navigator) {
                     playerSettings = container.playerPreferences.settings,
                     updatePlayer = container.playerPreferences::update,
                     versionName = BuildConfig.VERSION_NAME,
+                    markSetupCompleted = container.setupState::markTmdbSetupCompleted,
                 )
             }
         },
