@@ -16,6 +16,8 @@ data class Media(
     val type: MediaType,
     val alternativeTitles: List<String> = emptyList(),
     val synopsis: String = "",
+    /** Primary language tag of [synopsis] ("fr", "en") when its source knows it; null when unknown. */
+    val synopsisLanguage: String? = null,
     val genres: List<String> = emptyList(),
     val releaseYear: Int? = null,
     val posterUrl: String? = null,

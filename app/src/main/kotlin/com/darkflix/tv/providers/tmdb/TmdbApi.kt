@@ -73,8 +73,8 @@ internal class TmdbApi(
                 client.newCall(request).await().use { response ->
                     when {
                         response.isSuccessful -> ProviderResult.Success(response.body?.string().orEmpty())
-                        response.code == 401 ->
-                            ProviderResult.Failure(ProviderError.Http(401, "Jeton TMDB refusé."))
+                        response.code == 401 || response.code == 403 ->
+                            ProviderResult.Failure(ProviderError.Unauthorized())
                         response.code == 404 -> ProviderResult.Failure(ProviderError.NotFound())
                         else -> ProviderResult.Failure(ProviderError.Http(response.code))
                     }

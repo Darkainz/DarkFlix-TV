@@ -156,6 +156,12 @@ private fun SearchStatus(state: SearchUiState) {
                 color = DarkFlixTextPrimary,
             )
         }
+        state.authNotes.forEach { note ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = DarkFlixAccentOrange, modifier = Modifier.size(20.dp))
+                Text(text = note, style = MaterialTheme.typography.bodyMedium, color = DarkFlixTextPrimary)
+            }
+        }
         state.failureNotes.forEach { note ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = DarkFlixAccentOrange, modifier = Modifier.size(16.dp))
