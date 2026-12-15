@@ -69,6 +69,16 @@ class EmbedHardeningTest {
     }
 
     @Test
+    fun `the frame autoplay plays paused videos then clicks a known play button once`() {
+        val script = EmbedHardening.FRAME_AUTOPLAY_SCRIPT
+
+        assertTrue(script.contains("v.play()"))
+        assertTrue(script.contains(".jw-icon-display"))
+        assertTrue(script.contains("clicked"))
+        assertTrue(script.contains("__dfxAutoplay"))
+    }
+
+    @Test
     fun `the newly listed ad networks are blocked, look-alikes are not`() {
         assertTrue(AdBlocker.shouldBlock("https://ads.mgid.com/x"))
         assertTrue(AdBlocker.shouldBlock("https://syndication.adcash.com/x"))
