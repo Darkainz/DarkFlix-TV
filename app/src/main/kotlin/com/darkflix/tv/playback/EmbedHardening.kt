@@ -148,7 +148,7 @@ object EmbedHardening {
      */
     val SITE_HIDE_SELECTORS: Map<String, List<String>> = mapOf(
         "vidnest.fun" to listOf(".popup-selector", "#overlay-id"),
-        "frembed.uno" to listOf(".popup-selector"),
+        "frembed.cv" to listOf(".popup-selector"),
     )
 
     /** `<style>` injection script for [host], or null when no site rule applies. */

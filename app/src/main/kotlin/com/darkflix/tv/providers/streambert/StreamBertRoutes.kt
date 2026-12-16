@@ -21,9 +21,9 @@ enum class StreamBertSource(
     VIDRIFT("Vidrift", "embed.vidrift.net"),
     VIDNEST("Vidnest", "vidnest.fun"),
     DEVIDEOSRC("DeVideoSrc", "devideosrc.co"),
-    FREMBED("Frembed", "frembed.uno"),
+    FREMBED("Frembed", "frembed.cv"),
     KINOHUB("KinoHub", "on.kinohub.vip"),
-    HIANIME("HiAnime", "hianime.at"),
+    HIANIME("HiAnime", "hianime.fm"),
 }
 
 data class StreamBertIdentity(
@@ -60,7 +60,7 @@ fun resolveStreamBertMediaKind(
 
 fun buildStreamBertSourceUrl(source: StreamBertSource, identity: StreamBertIdentity): String? {
     if (source == StreamBertSource.HIANIME) {
-        return "https://hianime.at".takeIf { identity.type == StreamBertMediaKind.ANIME }
+        return "https://hianime.fm".takeIf { identity.type == StreamBertMediaKind.ANIME }
     }
 
     val url = when (identity.type) {
@@ -122,7 +122,7 @@ private fun movieUrl(source: StreamBertSource, identity: StreamBertIdentity): St
         StreamBertSource.VIDNEST -> tmdbId?.let { "https://vidnest.fun/movie/$it" }
         StreamBertSource.DEVIDEOSRC -> identity.imdbId.validImdbId()
             ?.let { "https://devideosrc.co/custom/movie/$it" }
-        StreamBertSource.FREMBED -> tmdbId?.let { "https://frembed.uno/embed/movie/$it" }
+        StreamBertSource.FREMBED -> tmdbId?.let { "https://frembed.cv/embed/movie/$it" }
         StreamBertSource.KINOHUB -> identity.kinopoiskId.validNumericId()
             ?.let { "https://on.kinohub.vip/movie/$it" }
         StreamBertSource.HIANIME -> null
@@ -149,7 +149,7 @@ private fun episodeUrl(source: StreamBertSource, identity: StreamBertIdentity): 
         }
         StreamBertSource.DEVIDEOSRC -> identity.imdbId.validImdbId()
             ?.let { "https://devideosrc.co/custom/serial/$it/$season/$episode" }
-        StreamBertSource.FREMBED -> tmdbId?.let { "https://frembed.uno/embed/serie/$it?sa=$season&epi=$episode" }
+        StreamBertSource.FREMBED -> tmdbId?.let { "https://frembed.cv/embed/serie/$it?sa=$season&epi=$episode" }
         StreamBertSource.KINOHUB,
         StreamBertSource.HIANIME -> null
     }

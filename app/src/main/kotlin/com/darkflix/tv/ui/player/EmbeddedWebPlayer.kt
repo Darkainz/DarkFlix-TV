@@ -139,6 +139,12 @@ fun EmbeddedWebPlayer(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     WebView(context).apply {
+                        // Without explicit MATCH_PARENT the view gets WRAP_CONTENT, and Chromium then resolves
+                        // every CSS 100% / 100vh height to 0: full-height player iframes become invisible.
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         holder.webView = this
                         configure(cleanOverlays = currentAdBlockEnabled)
                         isFocusable = true

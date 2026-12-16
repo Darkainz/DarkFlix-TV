@@ -41,7 +41,7 @@ class StreamBertRoutesTest {
             StreamBertSource.VIDRIFT to "https://embed.vidrift.net/embed/movie/123?title=true&hide=next%2Cepisodes%2Ccast",
             StreamBertSource.VIDNEST to "https://vidnest.fun/movie/123",
             StreamBertSource.DEVIDEOSRC to "https://devideosrc.co/custom/movie/tt1234567?autoplay=1&muted=0",
-            StreamBertSource.FREMBED to "https://frembed.uno/embed/movie/123",
+            StreamBertSource.FREMBED to "https://frembed.cv/embed/movie/123",
             StreamBertSource.KINOHUB to "https://on.kinohub.vip/movie/98765",
             StreamBertSource.HIANIME to null,
         )
@@ -66,7 +66,7 @@ class StreamBertRoutesTest {
             StreamBertSource.VIDRIFT to "https://embed.vidrift.net/embed/tv/123/2/5?title=true&hide=next%2Cepisodes%2Ccast",
             StreamBertSource.VIDNEST to "https://vidnest.fun/tv/123/2/5",
             StreamBertSource.DEVIDEOSRC to "https://devideosrc.co/custom/serial/tt1234567/2/5?autoplay=1&muted=0",
-            StreamBertSource.FREMBED to "https://frembed.uno/embed/serie/123?sa=2&epi=5",
+            StreamBertSource.FREMBED to "https://frembed.cv/embed/serie/123?sa=2&epi=5",
             StreamBertSource.KINOHUB to null,
             StreamBertSource.HIANIME to null,
         )
@@ -79,7 +79,7 @@ class StreamBertRoutesTest {
         )
         val expectedAnime = expectedSeries.toMutableMap().apply {
             put(StreamBertSource.VIDNEST, "https://vidnest.fun/anime/456/5/dub")
-            put(StreamBertSource.HIANIME, "https://hianime.at")
+            put(StreamBertSource.HIANIME, "https://hianime.fm")
         }
         assertEquals(expectedAnime, StreamBertSource.entries.associateWith { buildStreamBertSourceUrl(it, anime) })
     }
@@ -161,9 +161,9 @@ class StreamBertRoutesTest {
                     "embed.vidrift.net",
                     "vidnest.fun",
                     "devideosrc.co",
-                    "frembed.uno",
+                    "frembed.cv",
                     "on.kinohub.vip",
-                    "hianime.at",
+                    "hianime.fm",
                 ),
                 sources.mapNotNull { it.navigationAllowedHosts.firstOrNull() }.toSet(),
             )
