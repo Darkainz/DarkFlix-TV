@@ -3,6 +3,7 @@ package com.darkflix.tv.ui.player
 import android.app.Activity
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.view.View
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -55,7 +55,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
+import com.darkflix.tv.playback.VideoFit
+import androidx.media3.ui.AspectRatioFrameLayout
+import android.media.audiofx.LoudnessEnhancer
 import com.darkflix.tv.core.appContainer
 import com.darkflix.tv.playback.EpisodeDirection
 import com.darkflix.tv.playback.PlaybackFormatting
@@ -164,7 +169,8 @@ private fun EmbedContent(
     onChooseSource: () -> Unit,
 ) {
     val source = state.request?.source ?: return
-    val playerSettings by appContainer().playerPreferences.settings.collectAsStateWithLifecycle()
+    val preferences = appContainer().playerPreferences
+    val playerSettings by preferences.settings.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(DfxBackground)) {
         // Keyed by source: "Source suivante" may bring another embed, which needs a fresh WebView.
         key(source.providerId, source.id, source.url) {
@@ -173,9 +179,15 @@ private fun EmbedContent(
                     url = source.url,
                     headers = source.headers,
                     onBack = onBack,
+                    title = state.request?.media?.title.orEmpty(),
+                    season = state.request?.season,
+                    episode = state.request?.episode,
                     onFailure = { failure -> viewModel.reportEmbedFailure(failure.message) },
                     allowedNavigationHosts = source.navigationAllowedHosts,
                     adBlockEnabled = playerSettings.adBlockEnabled,
+                    playerSettings = playerSettings,
+                    onSettings = preferences::update,
+                    onChooseSource = onChooseSource,
                     // The page's stream is played natively when it can be captured (and did not fail before).
                     onStreamCaptured = if (viewModel.canCapture(source)) viewModel::playCaptured else null,
                 )
@@ -198,6 +210,11 @@ private fun NativePlayerContent(
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsVisible by remember { mutableStateOf(false) }
+    var subtitlesFirst by remember { mutableStateOf(false) }
+    val preferences = appContainer().playerPreferences
+    val playerSettings by preferences.settings.collectAsStateWithLifecycle()
+    val stepMs = playerSettings.seekStepSeconds * 1000L
+    VolumeBoost(player, playerSettings.volumeBoostDb)
     var interaction by remember { mutableIntStateOf(0) }
     var timelineFocused by remember { mutableStateOf(false) }
     // A seek from the bare video shows the controls with the timeline focused, so a held key keeps seeking.
@@ -227,12 +244,12 @@ private fun NativePlayerContent(
             true
         }
         KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-            viewModel.seekBy(FORWARD_MS)
+            viewModel.seekBy(stepMs)
             reveal()
             true
         }
         KeyEvent.KEYCODE_MEDIA_REWIND -> {
-            viewModel.seekBy(-REWIND_MS)
+            viewModel.seekBy(-stepMs)
             reveal()
             true
         }
@@ -264,11 +281,11 @@ private fun NativePlayerContent(
                 reveal()
             }
             PlaybackKeyAction.SEEK_BACKWARD -> {
-                viewModel.seekStep(-1, repeatCount)
+                viewModel.seekStep(-1, repeatCount, stepMs)
                 reveal(focusTimeline = true)
             }
             PlaybackKeyAction.SEEK_FORWARD -> {
-                viewModel.seekStep(1, repeatCount)
+                viewModel.seekStep(1, repeatCount, stepMs)
                 reveal(focusTimeline = true)
             }
             PlaybackKeyAction.SEEK_TIMELINE_BACKWARD,
@@ -346,15 +363,34 @@ private fun NativePlayerContent(
                     keepScreenOn = true
                     isFocusable = true
                     isFocusableInTouchMode = true
+                    // A zoomed picture overflows the screen: the subtitles stay inside what is visible.
+                    findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
+                        .addOnLayoutChangeListener { frame, _, _, _, _, _, _, _, _ ->
+                            post {
+                                subtitleView?.setPadding(
+                                    maxOf(0, -frame.left),
+                                    maxOf(0, -frame.top),
+                                    maxOf(0, frame.right - width),
+                                    maxOf(0, frame.bottom - height),
+                                )
+                            }
+                        }
                 }
             },
-            update = { view -> view.player = player },
+            update = { view ->
+                view.player = player
+                view.resizeMode = when (playerSettings.videoFit) {
+                    VideoFit.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    VideoFit.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    VideoFit.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                }
+            },
             onRelease = { view -> view.player = null },
         )
 
         val request = state.request
         val showChrome = controlsVisible || settingsVisible || blockingOverlay
-        if (showChrome) ChromeGradients()
+        if (controlsVisible && !settingsVisible && !blockingOverlay) ChromeGradients()
 
         if (request != null) {
             AnimatedVisibility(
@@ -364,10 +400,15 @@ private fun NativePlayerContent(
                 modifier = Modifier.align(Alignment.TopStart),
             ) {
                 PlayerTopBar(
-                    title = request.media.title,
-                    headline = PlaybackFormatting.episodeHeadline(request.season, request.episode),
                     sourceLabel = sourceLine(request.source),
-                    isPaused = !state.isPlaying && !state.isBuffering && !blockingOverlay,
+                    onBack = {
+                        if (settingsVisible) {
+                            settingsVisible = false
+                            reveal()
+                        } else {
+                            currentOnBack()
+                        }
+                    },
                 )
             }
         }
@@ -386,6 +427,9 @@ private fun NativePlayerContent(
         ) {
             TransportBar(
                 state = state,
+                title = state.request?.media?.title.orEmpty(),
+                season = state.request?.season,
+                episode = state.request?.episode,
                 actions = TransportActions(
                     onPlayPause = {
                         viewModel.togglePlayPause()
@@ -401,11 +445,15 @@ private fun NativePlayerContent(
                     },
                     onPrevious = if (state.hasPrevious) ({ viewModel.changeEpisode(EpisodeDirection.PREVIOUS) }) else null,
                     onNext = if (state.hasNext) ({ viewModel.changeEpisode(EpisodeDirection.NEXT) }) else null,
-                    onOpenSettings = { settingsVisible = true },
+                    onOpenSettings = { subtitles ->
+                        subtitlesFirst = subtitles
+                        settingsVisible = true
+                    },
                     onInteraction = { interaction++ },
                 ),
                 playFocusRequester = playFocus,
                 timelineFocusRequester = timelineFocus,
+                stepSeconds = playerSettings.seekStepSeconds,
             )
         }
 
@@ -433,15 +481,19 @@ private fun NativePlayerContent(
                         onQuality = viewModel::selectQuality,
                         onAudio = viewModel::selectAudio,
                         onSubtitle = viewModel::selectSubtitle,
+                        onSettings = preferences::update,
+                        onChooseSource = onChooseSource,
                     ),
                     firstFocus = settingsFocus,
+                    settings = playerSettings,
+                    subtitlesFirst = subtitlesFirst,
                     modifier = Modifier.width(panelWidth).fillMaxHeight(),
                 )
             }
         }
 
         state.notice?.let { notice ->
-            NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp))
+            NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp))
         }
 
         val error = state.error
@@ -470,17 +522,47 @@ private fun NativePlayerContent(
     }
 }
 
+/** Raises the native player's output above the stream's own level, while it is on screen. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun VolumeBoost(player: ExoPlayer?, gainDb: Int) {
+    DisposableEffect(player, gainDb) {
+        if (player == null || gainDb <= 0) return@DisposableEffect onDispose {}
+        // Not every TV offers the effect: without it, playback goes on at its normal level.
+        fun enhance(sessionId: Int): LoudnessEnhancer? = sessionId.takeIf { it != C.AUDIO_SESSION_ID_UNSET }?.let {
+            runCatching {
+                LoudnessEnhancer(it).apply {
+                    setTargetGain(gainDb * 100)
+                    enabled = true
+                }
+            }.getOrNull()
+        }
+        var enhancer = enhance(player.audioSessionId)
+        val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                enhancer?.release()
+                enhancer = enhance(audioSessionId)
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            enhancer?.release()
+        }
+    }
+}
+
 @Composable
 private fun ChromeGradients() {
     Box(Modifier.fillMaxSize()) {
         Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(190.dp).background(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(0.15f).background(
                 Brush.verticalGradient(listOf(DfxBackground.copy(alpha = 0.75f), DfxBackground.copy(alpha = 0.28f), Color.Transparent)),
             ),
         )
         Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(220.dp).background(
-                Brush.verticalGradient(listOf(Color.Transparent, DfxBackground.copy(alpha = 0.3f), DfxBackground.copy(alpha = 0.6f))),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.55f).background(
+                Brush.verticalGradient(listOf(Color.Transparent, DfxBackground.copy(alpha = 0.65f), DfxBackground.copy(alpha = 0.92f))),
             ),
         )
     }

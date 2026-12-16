@@ -13,12 +13,6 @@ object DarkFlixShapes {
     val Dialog = RoundedCornerShape(14.dp)
     val Badge = RoundedCornerShape(4.dp)
 
-    // Legacy aliases retained until their call sites migrate.
-    val Button = Pill
-    val Tab = Pill
-    val Chip = Pill
-    val SettingsValue = Pill
-    val Rail = Panel
 }
 
 /**
@@ -30,6 +24,9 @@ object DarkFlixFocus {
     const val ListItemScale = 1.02f
     const val ButtonScale = 1.05f
     const val ChipScale = 1.04f
+
+    /** Vertical grid padding: a lazy grid clips its edges, the scaled card and halo need this room. */
+    val GridInset = 24.dp
 }
 
 /** Layout tokens: TV overscan-safe margins and common gaps. */
@@ -44,11 +41,6 @@ object DarkFlixSpacing {
     val TopBarHeight = 36.dp
     val TopBarTop = 20.dp
 
-    /** Legacy spacing retained until existing screens migrate to CardGap or ButtonGap. */
-    val ItemGap = 18.dp
-    /** Width of the collapsed navigation rail; replaced with the top bar at step 4. */
-    val RailCollapsed = 84.dp
-    val RailExpanded = 260.dp
 }
 
 /** Sizes of the recurring artwork formats. */

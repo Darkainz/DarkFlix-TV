@@ -42,10 +42,11 @@ import com.darkflix.tv.ui.components.FocusMemory
 import com.darkflix.tv.ui.components.focusMemory
 import com.darkflix.tv.ui.components.rememberFocusMemory
 import com.darkflix.tv.ui.components.resolvePlayAction
+import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.Bone
 
 /** Pending confirmation of the library screen. */
 private enum class PendingConfirm { CLEAR_HISTORY, CLEAR_RECENT }
@@ -90,7 +91,7 @@ fun LibraryScreen(
         Text(
             text = "Bibliothèque",
             style = MaterialTheme.typography.headlineLarge,
-            color = DarkFlixTextPrimary,
+            color = Bone,
             modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
         )
         Row(
@@ -122,7 +123,7 @@ fun LibraryScreen(
             Text(
                 text = "Appui long sur un titre pour le retirer de votre liste.",
                 style = MaterialTheme.typography.labelMedium,
-                color = DarkFlixTextMuted,
+                color = Mist,
                 modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
             )
         }
@@ -205,8 +206,8 @@ private fun MediaTab(
     TabState(state, emptyMessage) { items ->
         LazyVerticalGrid(
             columns = GridCells.Adaptive(DarkFlixSizes.PosterWidth + 8.dp),
-            contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+            contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixFocus.GridInset),
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
             modifier = Modifier
                 .fillMaxSize()
@@ -235,8 +236,8 @@ private fun ProgressTab(
     TabState(state, emptyMessage) { items ->
         LazyVerticalGrid(
             columns = GridCells.Adaptive(DarkFlixSizes.LandscapeWidth + 8.dp),
-            contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+            contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixFocus.GridInset),
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
             modifier = Modifier
                 .fillMaxSize()

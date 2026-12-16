@@ -18,11 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -42,6 +44,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -50,38 +53,87 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.darkflix.tv.domain.model.Episode
+import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.playback.PlaybackFormatting
+import androidx.compose.ui.graphics.Brush
+import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.playback.TrackOptions
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.DarkFlixEyebrowStyle
+import com.darkflix.tv.ui.theme.OnEmber
+import androidx.tv.material3.LocalContentColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.CompositionLocalProvider
 
-/** Top bar: brand, title, "S1 · E3 · Titre", source, and a "En pause" chip. */
+/** Top bar: the return action and, discreetly, the source being played. */
 @Composable
-internal fun PlayerTopBar(title: String, headline: String, sourceLabel: String?, isPaused: Boolean) {
+internal fun PlayerTopBar(onBack: () -> Unit, sourceLabel: String? = null) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 28.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TitleBlock(title = title, headline = headline)
-            if (!sourceLabel.isNullOrBlank()) {
-                Text(sourceLabel, style = MaterialTheme.typography.bodySmall, color = DfxMuted, maxLines = 1)
-            }
+        Button(
+            modifier = Modifier.size(32.dp).semantics { contentDescription = "Retour" },
+            onClick = onBack,
+            shape = ButtonDefaults.shape(shape = CircleShape),
+            colors = ButtonDefaults.colors(
+                containerColor = DfxSurfaceContainer,
+                contentColor = DfxOnSurface,
+                focusedContainerColor = DfxPrimary,
+                focusedContentColor = OnEmber,
+            ),
+            border = ButtonDefaults.border(focusedBorder = Border(border = BorderStroke(2.dp, DfxFocus), shape = CircleShape)),
+            contentPadding = PaddingValues(0.dp),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
         }
-        if (isPaused) {
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(DfxSurface.copy(alpha = 0.9f))
-                    .border(1.dp, DfxOutline, CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(DfxPrimary))
-                Text("En pause", style = MaterialTheme.typography.labelMedium, color = DfxOnSurface)
-            }
+        Spacer(Modifier.weight(1f))
+        if (!sourceLabel.isNullOrBlank()) {
+            Text(
+                text = sourceLabel,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = DfxMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+    }
+}
+
+private fun playerEpisodeLabel(season: Season?, episode: Episode?): String {
+    val seasonNumber = season?.number ?: episode?.seasonNumber
+    return buildList {
+        seasonNumber?.let { add("Saison $it") }
+        episode?.let {
+            add("Épisode ${it.number}")
+            if (it.title.isNotBlank() && !it.title.equals("Épisode ${it.number}", ignoreCase = true)) add(it.title)
+        }
+    }.joinToString(" · ")
+}
+
+/** Episode line in Ember above the title, as on a film poster. */
+@Composable
+private fun CinemaTitle(title: String, season: Season?, episode: Episode?) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        playerEpisodeLabel(season, episode).takeIf(String::isNotBlank)?.let {
+            Text(
+                text = it.uppercase(),
+                style = DarkFlixEyebrowStyle,
+                color = DfxPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp),
+            color = DfxOnSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -96,24 +148,29 @@ internal class TransportActions(
     val onTimelineFocusChanged: (Boolean) -> Unit,
     val onPrevious: (() -> Unit)?,
     val onNext: (() -> Unit)?,
-    val onOpenSettings: () -> Unit,
+    val onOpenSettings: (subtitles: Boolean) -> Unit,
     val onInteraction: () -> Unit,
 )
 
-/** Bottom controls: timeline, -10 / play / +30, episodes and the settings button. */
+/** Bottom controls: title, timeline, then playback on the left and settings on the right. */
 @Composable
 internal fun TransportBar(
     state: PlayerUiState,
+    title: String,
+    season: Season?,
+    episode: Episode?,
     actions: TransportActions,
     playFocusRequester: FocusRequester,
     timelineFocusRequester: FocusRequester,
+    stepSeconds: Int,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 700.dp
         Column(
             Modifier.fillMaxWidth().padding(horizontal = if (compact) 22.dp else 48.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            CinemaTitle(title, season, episode)
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -124,49 +181,218 @@ internal fun TransportBar(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     onFocusChanged = actions.onTimelineFocusChanged,
-                    modifier = Modifier.weight(1f).focusRequester(timelineFocusRequester),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(timelineFocusRequester)
+                        // The buttons sit on the sides: without this, Down skips past Play.
+                        .focusProperties { down = playFocusRequester },
                 )
-                TimeText(PlaybackFormatting.formatDuration(state.durationMs), DfxMuted)
-            }
-            Box(Modifier.fillMaxWidth().height(if (compact) 48.dp else 56.dp)) {
-                Row(
-                    Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OptionalTransportButton("◀|", "Épisode précédent", compact, actions.onPrevious, actions.onInteraction)
-                    TransportButton("−10", "Reculer de 10 secondes", compact = compact, onFocused = actions.onInteraction) {
-                        actions.onSeekBy(-REWIND_MS)
-                    }
-                    TransportButton(
-                        glyph = if (state.isPlaying) PAUSE_GLYPH else PLAY_GLYPH,
-                        label = if (state.isPlaying) "Pause" else "Lecture",
-                        primary = true,
-                        compact = compact,
-                        modifier = Modifier.focusRequester(playFocusRequester),
-                        onFocused = actions.onInteraction,
-                        onClick = actions.onPlayPause,
-                    )
-                    TransportButton("+30", "Avancer de 30 secondes", compact = compact, onFocused = actions.onInteraction) {
-                        actions.onSeekBy(FORWARD_MS)
-                    }
-                    OptionalTransportButton("|▶", "Épisode suivant", compact, actions.onNext, actions.onInteraction)
+                val remainingMs = if (PlaybackFormatting.isKnownDuration(state.durationMs)) {
+                    (state.durationMs - state.positionMs).coerceAtLeast(0L)
+                } else {
+                    state.durationMs
                 }
-                SettingsButton(
-                    compact = compact,
-                    modifier = Modifier.align(Alignment.CenterEnd),
+                val sign = if (PlaybackFormatting.isKnownDuration(state.durationMs)) "−" else ""
+                TimeText("$sign${PlaybackFormatting.formatDuration(remainingMs)}", DfxMuted)
+            }
+            // A single track leaves nothing to choose, and the panel has no audio section for it.
+            Row(
+                Modifier.fillMaxWidth().height(56.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp),
+            ) {
+                PlayerButton(
+                    icon = if (state.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
+                    label = if (state.isPlaying) "Pause" else "Lecture",
+                    modifier = Modifier.focusRequester(playFocusRequester),
                     onFocused = actions.onInteraction,
-                    onClick = actions.onOpenSettings,
+                    onClick = actions.onPlayPause,
+                )
+                PlayerButton(
+                    PlayerIcons.Replay,
+                    "Reculer de $stepSeconds secondes",
+                    badge = "$stepSeconds",
+                    onFocused = actions.onInteraction,
+                    onClick = { actions.onSeekBy(-stepSeconds * 1000L) },
+                )
+                PlayerButton(
+                    PlayerIcons.Forward,
+                    "Avancer de $stepSeconds secondes",
+                    badge = "$stepSeconds",
+                    onFocused = actions.onInteraction,
+                    onClick = { actions.onSeekBy(stepSeconds * 1000L) },
+                )
+                actions.onPrevious?.let {
+                    PlayerButton(PlayerIcons.Previous, "Épisode précédent", onFocused = actions.onInteraction, onClick = it)
+                }
+                actions.onNext?.let {
+                    PlayerButton(PlayerIcons.Next, "Épisode suivant", onFocused = actions.onInteraction, onClick = it)
+                }
+                Spacer(Modifier.weight(1f))
+                PlayerButton(
+                    PlayerIcons.Subtitles,
+                    "Sous-titres",
+                    onFocused = actions.onInteraction,
+                    onClick = { actions.onOpenSettings(true) },
+                )
+                PlayerButton(
+                    PlayerIcons.Settings,
+                    "Réglages",
+                    onFocused = actions.onInteraction,
+                    onClick = { actions.onOpenSettings(false) },
                 )
             }
-            val quality = state.videoHeight?.let(TrackOptions::qualityLabel) ?: "Détection…"
-            val mode = state.selectedQuality?.let(TrackOptions::qualityLabel) ?: "Auto"
-            Text(
-                text = "$quality · $mode" + if (state.speed != 1f) " · ${state.speed}x" else "",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = DfxMuted,
-                modifier = Modifier.align(Alignment.End),
+        }
+    }
+}
+
+/** Round icon button: a solid light disc marks the selection, readable over any picture. */
+@Composable
+private fun PlayerButton(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    Button(
+        modifier = modifier.size(48.dp).semantics { contentDescription = label }.onFocusChanged { if (it.isFocused) onFocused() },
+        onClick = onClick,
+        shape = ButtonDefaults.shape(shape = CircleShape),
+        colors = ButtonDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = DfxOnSurface,
+            focusedContainerColor = DfxOnSurface,
+            focusedContentColor = DfxBackground,
+        ),
+        scale = ButtonDefaults.scale(focusedScale = 1.12f),
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        PlayerGlyph(icon, badge)
+    }
+}
+
+/** The icon of a transport button, with the skip length inside the circular arrows. */
+@Composable
+private fun PlayerGlyph(icon: ImageVector, badge: String?) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+        if (badge != null) {
+            Text(badge, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold))
+        }
+    }
+}
+
+/**
+ * Bar for a video driven by keys alone (web player): nothing on it takes the focus, which stays on the
+ * page. [menu] says which button or panel line is selected.
+ */
+@Composable
+internal fun RemoteTransportBar(
+    playback: EmbedPlayback,
+    title: String,
+    season: Season?,
+    episode: Episode?,
+    menu: WebMenu,
+    values: (WebRow) -> String?,
+    stepSeconds: Int,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.4f to Color.Black.copy(alpha = 0.8f),
+                    0.75f to Color.Black.copy(alpha = 0.96f),
+                    1f to Color.Black,
+                ),
             )
+            .padding(start = 48.dp, end = 48.dp, top = 56.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        menu.row?.let { WebSettingsList(it, values, Modifier.align(Alignment.End)) }
+        CinemaTitle(title, season, episode)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            TimeText(PlaybackFormatting.formatTime(playback.positionMs), DfxOnSurface)
+            SeekBar(
+                positionMs = playback.positionMs,
+                durationMs = playback.durationMs,
+                onFocusChanged = {},
+                modifier = Modifier.weight(1f),
+                focusable = false,
+            )
+            val remaining = (playback.durationMs - playback.positionMs).coerceAtLeast(0L)
+            TimeText("−${PlaybackFormatting.formatDuration(remaining)}", DfxMuted)
+        }
+        Row(
+            Modifier.fillMaxWidth().height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            WebButtonGlyph(menu, WebButton.PLAY, if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play)
+            WebButtonGlyph(menu, WebButton.STEP_BACK, PlayerIcons.Replay, "$stepSeconds")
+            WebButtonGlyph(menu, WebButton.STEP_FORWARD, PlayerIcons.Forward, "$stepSeconds")
+            Spacer(Modifier.weight(1f))
+            WebButtonGlyph(menu, WebButton.SUBTITLES, PlayerIcons.Subtitles)
+            WebButtonGlyph(menu, WebButton.SETTINGS, PlayerIcons.Settings)
+        }
+    }
+}
+
+@Composable
+private fun WebButtonGlyph(menu: WebMenu, button: WebButton, icon: ImageVector, badge: String? = null) {
+    val selected = menu.button == button && menu.row == null
+    Box(
+        Modifier.size(if (selected) 54.dp else 48.dp).clip(CircleShape).background(if (selected) DfxOnSurface else Color.Transparent),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (selected) DfxBackground else DfxOnSurface) {
+            PlayerGlyph(icon, badge)
+        }
+    }
+}
+
+@Composable
+private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .width(380.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(DfxSurface)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        WebRow.entries.forEach { row ->
+            val active = row == selected
+            val color = if (active) DfxBackground else DfxOnSurface
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (active) DfxOnSurface else Color.Transparent)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val name = when (row) {
+                    WebRow.SUBTITLES -> "Sous-titres"
+                    WebRow.SPEED -> "Vitesse"
+                    WebRow.FIT -> "Image"
+                    WebRow.STEP -> "Saut"
+                    WebRow.SOURCE -> "Changer de source"
+                }
+                Text(name, style = MaterialTheme.typography.bodyMedium, color = color)
+                Text(
+                    if (row == WebRow.SOURCE) "›" else values(row)?.let { "‹ $it ›" } ?: "Gérés par la page",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = color,
+                )
+            }
         }
     }
 }
@@ -175,7 +401,11 @@ internal fun TransportBar(
 private fun TimeText(text: String, color: Color) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium),
+        style = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 16.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+        ),
         color = color,
     )
 }
@@ -190,6 +420,7 @@ private fun SeekBar(
     durationMs: Long,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    focusable: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
     Canvas(
@@ -200,7 +431,7 @@ private fun SeekBar(
                 focused = it.isFocused
                 onFocusChanged(it.isFocused)
             }
-            .focusable()
+            .focusable(focusable)
             .then(if (focused) Modifier.border(2.dp, DfxFocus, RoundedCornerShape(8.dp)) else Modifier),
     ) {
         val inset = 8.dp.toPx()
@@ -208,101 +439,15 @@ private fun SeekBar(
         val trackWidth = (size.width - inset * 2).coerceAtLeast(0f)
         val progressWidth = trackWidth * PlaybackFormatting.fraction(positionMs, durationMs)
         val trackTop = (size.height - trackHeight) / 2
-        drawRoundRect(DfxSurfaceHigh, Offset(inset, trackTop), Size(trackWidth, trackHeight), CornerRadius(trackHeight / 2))
+        drawRoundRect(Bone.copy(alpha = 0.2f), Offset(inset, trackTop), Size(trackWidth, trackHeight), CornerRadius(trackHeight / 2))
         if (progressWidth > 0f) {
             drawRoundRect(DfxPrimary, Offset(inset, trackTop), Size(progressWidth, trackHeight), CornerRadius(trackHeight / 2))
         }
         drawCircle(
-            color = if (focused) DfxFocus else DfxPrimary,
-            radius = if (focused) 9.dp.toPx() else 6.dp.toPx(),
+            color = Bone,
+            radius = 9.dp.toPx(),
             center = Offset(inset + progressWidth, size.height / 2),
         )
-    }
-}
-
-@Composable
-private fun OptionalTransportButton(
-    glyph: String,
-    label: String,
-    compact: Boolean,
-    onClick: (() -> Unit)?,
-    onFocused: () -> Unit,
-) {
-    if (onClick != null) {
-        TransportButton(glyph, label, compact = compact, onFocused = onFocused, onClick = onClick)
-    } else {
-        Spacer(Modifier.size(if (compact) 34.dp else 42.dp))
-    }
-}
-
-@Composable
-private fun TransportButton(
-    glyph: String,
-    label: String,
-    modifier: Modifier = Modifier,
-    primary: Boolean = false,
-    compact: Boolean = false,
-    onFocused: () -> Unit,
-    onClick: () -> Unit,
-) {
-    val size = when {
-        primary && compact -> 46.dp
-        primary -> 56.dp
-        compact -> 34.dp
-        else -> 42.dp
-    }
-    Button(
-        modifier = modifier.size(size).semantics { contentDescription = label }.onFocusChanged { if (it.isFocused) onFocused() },
-        onClick = onClick,
-        shape = ButtonDefaults.shape(shape = CircleShape),
-        colors = ButtonDefaults.colors(
-            containerColor = if (primary) DfxPrimary else DfxSurfaceContainer,
-            contentColor = if (primary) Color.White else DfxSecondaryText,
-            focusedContainerColor = if (primary) DfxPrimary else DfxSurfaceHigh,
-            focusedContentColor = DfxOnSurface,
-        ),
-        border = ButtonDefaults.border(focusedBorder = Border(border = BorderStroke(2.dp, DfxFocus), shape = CircleShape)),
-        contentPadding = PaddingValues(0.dp),
-    ) {
-        when (glyph) {
-            PLAY_GLYPH -> Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
-            PAUSE_GLYPH -> PauseBars(Modifier.size(if (compact) 16.dp else 18.dp))
-            else -> Text(
-                text = glyph,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = if (compact) 12.sp else 14.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PauseBars(modifier: Modifier) {
-    Canvas(modifier) {
-        val barWidth = size.width * 0.28f
-        val gap = size.width * 0.18f
-        val left = (size.width - (barWidth * 2f + gap)) / 2f
-        drawRoundRect(Color.White, Offset(left, 0f), Size(barWidth, size.height), CornerRadius(barWidth / 3))
-        drawRoundRect(Color.White, Offset(left + barWidth + gap, 0f), Size(barWidth, size.height), CornerRadius(barWidth / 3))
-    }
-}
-
-@Composable
-private fun SettingsButton(compact: Boolean, modifier: Modifier, onFocused: () -> Unit, onClick: () -> Unit) {
-    Button(
-        modifier = modifier.size(if (compact) 42.dp else 48.dp).onFocusChanged { if (it.isFocused) onFocused() },
-        onClick = onClick,
-        shape = ButtonDefaults.shape(shape = CircleShape),
-        colors = ButtonDefaults.colors(
-            containerColor = DfxSurfaceContainer,
-            contentColor = DfxOnSurface,
-            focusedContainerColor = DfxSurfaceHigh,
-            focusedContentColor = DfxOnSurface,
-        ),
-        border = ButtonDefaults.border(focusedBorder = Border(border = BorderStroke(2.dp, DfxFocus), shape = CircleShape)),
-        contentPadding = PaddingValues(0.dp),
-    ) {
-        Icon(Icons.Filled.Settings, contentDescription = "Réglages de lecture", modifier = Modifier.size(22.dp))
     }
 }
 
@@ -345,7 +490,3 @@ internal fun NoticeBanner(message: String, modifier: Modifier = Modifier) {
 }
 
 internal const val CONTROLS_HINT = "D-pad · OK pour contrôler"
-private const val PLAY_GLYPH = "play"
-private const val PAUSE_GLYPH = "pause"
-internal const val REWIND_MS = 10_000L
-internal const val FORWARD_MS = 30_000L

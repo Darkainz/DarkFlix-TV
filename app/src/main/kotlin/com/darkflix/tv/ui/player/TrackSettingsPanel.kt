@@ -1,5 +1,9 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.playback.VideoFit
+import com.darkflix.tv.playback.VOLUME_BOOSTS_DB
+import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
+import com.darkflix.tv.playback.PlayerSettings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +33,8 @@ internal class TrackSettingsActions(
     val onQuality: (Int?) -> Unit,
     val onAudio: (TrackKey) -> Unit,
     val onSubtitle: (TrackKey?) -> Unit,
+    val onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
+    val onChooseSource: () -> Unit,
 )
 
 /** Side panel: speed, subtitles, audio track and video quality. */
@@ -37,6 +43,8 @@ internal fun TrackSettingsPanel(
     state: PlayerUiState,
     actions: TrackSettingsActions,
     firstFocus: FocusRequester,
+    settings: PlayerSettings,
+    subtitlesFirst: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -52,13 +60,14 @@ internal fun TrackSettingsPanel(
             Text("Lecture", style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp), color = DfxOnSurface)
         }
 
+        val focusedSpeed = PLAYBACK_SPEEDS.firstOrNull { it == state.speed } ?: 1f
         DfxSettingsSection("Vitesse de lecture") {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SPEEDS.forEachIndexed { index, speed ->
+                PLAYBACK_SPEEDS.forEach { speed ->
                     DfxSettingsOption(
-                        text = "${speed}x",
+                        text = speedLabel(speed),
                         selected = state.speed == speed,
-                        modifier = Modifier.weight(1f).then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier),
+                        modifier = Modifier.weight(1f).then(if (speed == focusedSpeed && !subtitlesFirst) Modifier.focusRequester(firstFocus) else Modifier),
                         onClick = { actions.onSpeed(speed) },
                     )
                 }
@@ -66,7 +75,12 @@ internal fun TrackSettingsPanel(
         }
 
         DfxSettingsSection("Sous-titres") {
-            DfxSettingsOption("Désactivés", selected = state.subtitlesOff, onClick = { actions.onSubtitle(null) })
+            DfxSettingsOption(
+                "Désactivés",
+                selected = state.subtitlesOff,
+                modifier = if (subtitlesFirst) Modifier.focusRequester(firstFocus) else Modifier,
+                onClick = { actions.onSubtitle(null) },
+            )
             state.subtitleOptions.forEach { option ->
                 DfxSettingsOption(option.label, selected = option.selected, onClick = { actions.onSubtitle(option.key) })
             }
@@ -104,6 +118,24 @@ internal fun TrackSettingsPanel(
             }
         }
 
+        ChoiceSection("Image", VideoFit.entries, settings.videoFit, { it.label }) { fit ->
+            actions.onSettings { it.copy(videoFit = fit) }
+        }
+        ChoiceSection("Saut", SEEK_STEPS_SECONDS, settings.seekStepSeconds, { "$it s" }) { step ->
+            actions.onSettings { it.copy(seekStepSeconds = step) }
+        }
+        ChoiceSection(
+            "Amplification du volume",
+            VOLUME_BOOSTS_DB,
+            settings.volumeBoostDb,
+            { if (it == 0) "Non" else "+$it dB" },
+        ) { boost ->
+            actions.onSettings { it.copy(volumeBoostDb = boost) }
+        }
+        DfxSettingsSection("Source") {
+            DfxSettingsOption("Changer de source", onClick = actions.onChooseSource)
+        }
+
         Text(
             "D-pad pour naviguer · OK pour choisir · Retour pour fermer",
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
@@ -113,4 +145,22 @@ internal fun TrackSettingsPanel(
     }
 }
 
-private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+internal val PLAYBACK_SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+
+internal fun speedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}x"
+
+@Composable
+private fun <T> ChoiceSection(title: String, values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    DfxSettingsSection(title) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            values.forEach { value ->
+                DfxSettingsOption(
+                    text = label(value),
+                    selected = value == selected,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelect(value) },
+                )
+            }
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.player
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,14 +24,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Border
@@ -41,9 +44,19 @@ import androidx.tv.material3.Text
 import com.darkflix.tv.core.appContainer
 import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.key
-import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
+import com.darkflix.tv.ui.components.DarkFlixBadge
+import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.DarkFlixSettingsRowTitleStyle
+import com.darkflix.tv.ui.theme.DarkFlixShapes
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Glass15
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.OnEmber
+import java.util.Locale
 
 /**
  * Source picker for a movie (seasonId/episodeId null) or an episode: lists the streams found by every
@@ -77,7 +90,14 @@ fun SourcesScreen(
         if (state.resolvingKey != null) viewModel.cancelResolve() else onBack()
     }
 
-    Box(Modifier.fillMaxSize().background(DfxBackground)) {
+    // Once the user has pressed a key, the focus is theirs: the end of the search no longer moves it.
+    var userNavigated by remember { mutableStateOf(false) }
+    Box(
+        Modifier.fillMaxSize().background(DfxBackground).onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) userNavigated = true
+            false
+        },
+    ) {
         Column(
             Modifier.fillMaxSize().padding(horizontal = 56.dp, vertical = 36.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -97,7 +117,7 @@ fun SourcesScreen(
                     secondaryLabel = "Retour",
                     onSecondary = onBack,
                 )
-                else -> SourcesContent(state, viewModel, onBack)
+                else -> SourcesContent(state, viewModel, userNavigated, onBack)
             }
         }
         if (state.resolvingKey != null) {
@@ -112,15 +132,21 @@ fun SourcesScreen(
 }
 
 @Composable
-private fun SourcesContent(state: SourcesUiState, viewModel: SourcesViewModel, onBack: () -> Unit) {
+private fun SourcesContent(
+    state: SourcesUiState,
+    viewModel: SourcesViewModel,
+    userNavigated: Boolean,
+    onBack: () -> Unit,
+) {
     val bestFocus = remember { FocusRequester() }
     // Not saveable on purpose: coming back from the player focuses the best source again.
     var initialFocusDone by remember { mutableStateOf(false) }
     val bestKey = state.allSources.firstOrNull { it.isPlayable }?.key
 
-    LaunchedEffect(bestKey) {
-        if (bestKey != null && !initialFocusDone) {
-            initialFocusDone = runCatching { bestFocus.requestFocus() }.isSuccess
+    LaunchedEffect(bestKey, state.searching) {
+        // Focus the best source as soon as there is one, then once more when the search ends.
+        if (bestKey != null && (!initialFocusDone || (!state.searching && !userNavigated))) {
+            initialFocusDone = runCatching { bestFocus.requestFocus() }.isSuccess || initialFocusDone
         }
     }
 
@@ -166,6 +192,7 @@ private fun SourcesContent(state: SourcesUiState, viewModel: SourcesViewModel, o
                     source = source,
                     resolving = state.resolvingKey == source.key,
                     modifier = if (source.key == bestKey) Modifier.focusRequester(bestFocus) else Modifier,
+                    providerName = group.providerName,
                     onClick = { viewModel.select(source) },
                 )
             }
@@ -218,9 +245,9 @@ private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) DfxPrimary else DfxSurfaceContainer,
-            contentColor = Color.White,
+            contentColor = if (selected) OnEmber else Color.White,
             focusedContainerColor = if (selected) DfxPrimary else DfxSurfaceHigh,
-            focusedContentColor = Color.White,
+            focusedContentColor = if (selected) OnEmber else Color.White,
         ),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, DfxFocus), shape = shape)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
@@ -234,84 +261,84 @@ private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SourceCard(source: StreamSource, resolving: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        enabled = source.isPlayable,
+private fun SourceCard(
+    source: StreamSource,
+    providerName: String,
+    resolving: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    // Same focus treatment as a settings row. An unavailable source stays focusable (its reason can be
+    // read) but is dimmed and ignores OK.
+    DarkFlixCard(
+        onClick = { if (source.isPlayable) onClick() },
         modifier = modifier.fillMaxWidth().widthIn(max = 1100.dp),
-        shape = ClickableSurfaceDefaults.shape(shape = shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = DfxSurface,
-            contentColor = DfxOnSurface,
-            focusedContainerColor = DfxSurfaceHigh,
-            focusedContentColor = DfxOnSurface,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, DfxOutline), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, DfxFocus), shape = shape),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
+        shape = DarkFlixShapes.SettingsRow,
+        focusedScale = 1f,
+        containerColor = Glass08,
+        focusedContainerColor = Glass15,
+        focusedGlowAlpha = 0.35f,
+        baseRingWidth = 0.dp,
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            Modifier
+                .fillMaxWidth()
+                .alpha(if (source.isPlayable) 1f else 0.5f)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = source.label.ifBlank { "Source" },
-                    style = MaterialTheme.typography.titleMedium,
+                    text = source.label.ifBlank { providerName },
+                    style = DarkFlixSettingsRowTitleStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 source.unavailabilityReason?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = DfxMuted)
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = Mist)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    sourceTags(source).forEach { Tag(it) }
+                sourceMetadata(source).takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Mist,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            Text(
-                text = when {
-                    resolving -> "Préparation…"
-                    source.isPlayable -> "Lire"
-                    else -> "Indisponible"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = DfxSecondaryText,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                sourceVersionBadge(source.language)?.let {
+                    DarkFlixBadge(text = it, containerColor = Ember, contentColor = OnEmber)
+                }
+                Text(
+                    text = when {
+                        resolving -> "Préparation…"
+                        source.isPlayable -> "Lire"
+                        else -> "Indisponible"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DfxSecondaryText,
+                )
+            }
         }
     }
 }
 
-/** Quality, language, subtitles and player type, as short tags. Unknown facts are simply omitted. */
-private fun sourceTags(source: StreamSource): List<String> = buildList {
-    source.qualityLabel?.takeIf { it.isNotBlank() }?.let(::add)
-    PlaybackFormatting.languageLabel(source.language)?.let(::add)
-    val subtitles = source.subtitles.size
-    if (subtitles > 0) add("$subtitles sous-titre${if (subtitles > 1) "s" else ""}")
-    add(
-        when (source.kind) {
-            StreamKind.HLS -> "HLS"
-            StreamKind.DASH -> "DASH"
-            StreamKind.PROGRESSIVE -> "Fichier"
-            StreamKind.WEB_EMBED -> "Lecteur web"
-        },
-    )
-}
+/** Only facts carried by the source are displayed; the host is derived from its actual URL. */
+private fun sourceMetadata(source: StreamSource): String = listOfNotNull(
+    source.language
+        ?.takeIf { sourceVersionBadge(it) == null }
+        ?.let(PlaybackFormatting::languageLabel),
+    source.qualityLabel?.trim()?.takeIf { it.isNotEmpty() },
+    Uri.parse(source.url).host?.takeIf { it.isNotBlank() },
+).joinToString(" · ")
 
-@Composable
-private fun Tag(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-        color = DfxSecondaryText,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(DfxSurfaceContainer)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-    )
+private fun sourceVersionBadge(language: String?): String? = when (language?.trim()?.uppercase(Locale.ROOT)) {
+    "VF", "VFF", "VFQ", "VF1", "VF2", "TRUEFRENCH", "FRENCH" -> "VF"
+    "VOSTFR" -> "VOSTFR"
+    else -> null
 }
 
 @Composable

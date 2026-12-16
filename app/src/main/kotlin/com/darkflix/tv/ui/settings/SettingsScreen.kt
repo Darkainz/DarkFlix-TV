@@ -1,42 +1,64 @@
 package com.darkflix.tv.ui.settings
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import com.darkflix.tv.ui.components.ConfirmDialog
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.SettingsRow
 import com.darkflix.tv.ui.components.TextInputDialog
 import com.darkflix.tv.ui.components.requestFocusSafely
 import com.darkflix.tv.ui.setup.TmdbToken
-import com.darkflix.tv.ui.theme.DarkFlixAccentOrange
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.Corona
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
-import com.darkflix.tv.ui.theme.DarkFlixSuccess
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceElevated
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Error
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.OnEmber
+import com.darkflix.tv.ui.theme.Success
+import com.darkflix.tv.ui.theme.Void
+import kotlinx.coroutines.launch
 
 /** Field being edited in the text input dialog. */
 private data class EditingField(val providerId: String, val field: ConfigFieldUi, val providerName: String)
@@ -62,71 +84,197 @@ private enum class DataAction(val title: String, val message: String, val confir
     ),
 }
 
+private enum class SettingsCategory(val label: String) {
+    SOURCES("Sources"),
+    PLAYBACK("Lecture"),
+    DATA("Données"),
+    ABOUT("À propos"),
+}
+
+private enum class SettingsFocusPane { HEADER, CATEGORIES, SETTINGS }
+
 /** Réglages: Sources, Lecture, Données, À propos. */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel) {
+fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<EditingField?>(null) }
     var pendingAction by remember { mutableStateOf<DataAction?>(null) }
-    val firstFocus = remember { FocusRequester() }
+    var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.SOURCES) }
+    var focusedPane by remember { mutableStateOf(SettingsFocusPane.CATEGORIES) }
+    val categoryFocus = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
+    val firstSettingFocus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { firstFocus.requestFocusSafely() }
+    val settingsListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = DarkFlixSpacing.ScreenHorizontal,
-            end = DarkFlixSpacing.ScreenHorizontal,
-            top = DarkFlixSpacing.ScreenVertical,
-            bottom = 64.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    LaunchedEffect(Unit) { categoryFocus.getValue(selectedCategory).requestFocusSafely() }
+    LaunchedEffect(selectedCategory) { settingsListState.scrollToItem(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || editing != null || pendingAction != null) {
+                    false
+                } else {
+                    when {
+                        focusedPane == SettingsFocusPane.CATEGORIES &&
+                            event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (!firstSettingFocus.requestFocusSafely()) {
+                                // The first row was scrolled out of composition: bring it back, then retry.
+                                scope.launch {
+                                    settingsListState.scrollToItem(0)
+                                    var attempts = 0
+                                    while (!firstSettingFocus.requestFocusSafely() && attempts++ < 3) {
+                                        withFrameNanos { }
+                                    }
+                                }
+                            }
+                            true
+                        }
+                        focusedPane == SettingsFocusPane.SETTINGS &&
+                            event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            categoryFocus.getValue(selectedCategory).requestFocusSafely()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            .padding(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixSpacing.ScreenVertical),
     ) {
-        item(key = "title") {
-            Text("Réglages", style = MaterialTheme.typography.headlineLarge, color = DarkFlixTextPrimary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap),
+        ) {
+            DarkFlixButton(
+                text = "Retour",
+                onClick = onBack,
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                modifier = Modifier.onFocusChanged {
+                    if (it.isFocused) focusedPane = SettingsFocusPane.HEADER
+                },
+            )
+            Text("Réglages", style = MaterialTheme.typography.headlineLarge, color = Bone)
         }
-        section(
-            "sources",
-            "Sources",
-            state.sourcesMessage ?: "Activez les sources de contenu et renseignez leurs paramètres.",
-        )
-        state.providers.forEachIndexed { index, provider ->
-            item(key = "provider:${provider.id}") {
-                ProviderBlock(
-                    provider = provider,
-                    toggleModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                    onToggle = { viewModel.setProviderEnabled(provider.id, !provider.enabled) },
-                    onEditField = { field ->
-                        viewModel.dismissSourcesMessage()
-                        editing = EditingField(provider.id, field, provider.name)
-                    },
-                    onRemoveToken = { pendingAction = DataAction.TMDB_TOKEN },
-                )
+
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(
+                modifier = Modifier.width(SETTINGS_CATEGORY_WIDTH),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SettingsCategory.entries.forEach { category ->
+                    SettingsCategoryButton(
+                        text = category.label,
+                        selected = selectedCategory == category,
+                        modifier = Modifier.focusRequester(categoryFocus.getValue(category)),
+                        onFocus = {
+                            selectedCategory = category
+                            focusedPane = SettingsFocusPane.CATEGORIES
+                        },
+                        onClick = { selectedCategory = category },
+                    )
+                }
             }
-        }
-        section("playback", "Lecture", null)
-        item(key = "playback") { PlaybackSettings(state, viewModel) }
-        section("data", "Données", state.message)
-        item(key = "data") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsRow(
-                    title = "Vider le cache",
-                    description = "Rangées d’accueil, recherches et métadonnées mises en cache.",
-                    onClick = { pendingAction = DataAction.CACHE },
-                )
-                SettingsRow(
-                    title = "Effacer l’historique",
-                    description = "Positions de lecture et titres vus récemment.",
-                    onClick = { pendingAction = DataAction.HISTORY },
-                )
-                SettingsRow(title = "Effacer les recherches récentes", onClick = { pendingAction = DataAction.SEARCHES })
-            }
-        }
-        section("about", "À propos", null)
-        item(key = "about") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsRow(title = "Version", value = state.versionName, onClick = {})
-                SettingsRow(title = "Données de films et séries", description = TMDB_ATTRIBUTION, onClick = {})
+
+            LazyColumn(
+                state = settingsListState,
+                modifier = Modifier.weight(1f).fillMaxSize(),
+                contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(key = "category-heading") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            selectedCategory.label.uppercase(),
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp),
+                            color = Bone,
+                        )
+                        val subtitle = when (selectedCategory) {
+                            SettingsCategory.SOURCES -> state.sourcesMessage
+                                ?: "Activez les sources de contenu et renseignez leurs paramètres."
+                            SettingsCategory.DATA -> state.message
+                            else -> null
+                        }
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = BoneSoft)
+                        }
+                    }
+                }
+                when (selectedCategory) {
+                    SettingsCategory.SOURCES -> state.providers.forEachIndexed { index, provider ->
+                        item(key = "provider:${provider.id}") {
+                            ProviderBlock(
+                                provider = provider,
+                                toggleModifier = if (index == 0) Modifier.focusRequester(firstSettingFocus) else Modifier,
+                                onRowFocused = { focusedPane = SettingsFocusPane.SETTINGS },
+                                onToggle = { viewModel.setProviderEnabled(provider.id, !provider.enabled) },
+                                onEditField = { field ->
+                                    viewModel.dismissSourcesMessage()
+                                    editing = EditingField(provider.id, field, provider.name)
+                                },
+                                onRemoveToken = { pendingAction = DataAction.TMDB_TOKEN },
+                            )
+                        }
+                    }
+                    SettingsCategory.PLAYBACK -> item(key = "playback") {
+                        PlaybackSettings(state, viewModel, firstSettingFocus) {
+                            focusedPane = SettingsFocusPane.SETTINGS
+                        }
+                    }
+                    SettingsCategory.DATA -> item(key = "data") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsRow(
+                                title = "Vider le cache",
+                                description = "Rangées d’accueil, recherches et métadonnées mises en cache.",
+                                modifier = Modifier.focusRequester(firstSettingFocus).onFocusChanged {
+                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
+                                },
+                                onClick = { pendingAction = DataAction.CACHE },
+                            )
+                            SettingsRow(
+                                title = "Effacer l’historique",
+                                description = "Positions de lecture et titres vus récemment.",
+                                modifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
+                                },
+                                onClick = { pendingAction = DataAction.HISTORY },
+                            )
+                            SettingsRow(
+                                title = "Effacer les recherches récentes",
+                                modifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
+                                },
+                                onClick = { pendingAction = DataAction.SEARCHES },
+                            )
+                        }
+                    }
+                    SettingsCategory.ABOUT -> item(key = "about") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsRow(
+                                title = "Version",
+                                value = state.versionName,
+                                modifier = Modifier.focusRequester(firstSettingFocus).onFocusChanged {
+                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
+                                },
+                                onClick = {},
+                            )
+                            SettingsRow(
+                                title = "Données de films et séries",
+                                description = TMDB_ATTRIBUTION,
+                                modifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
+                                },
+                                onClick = {},
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -159,14 +307,42 @@ fun SettingsScreen(viewModel: SettingsViewModel) {
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.section(key: String, title: String, subtitle: String?) {
-    item(key = "section:$key") {
-        Column(modifier = Modifier.padding(top = 22.dp, bottom = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, color = DarkFlixTextPrimary)
-            if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = DarkFlixTextSecondary)
-            }
-        }
+@Composable
+private fun SettingsCategoryButton(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    DarkFlixCard(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocus()
+            },
+        shape = DarkFlixShapes.Pill,
+        focusedScale = 1f,
+        containerColor = if (selected) Bone else Glass08,
+        focusedContainerColor = if (selected) Bone else Ember,
+        focusedGlowAlpha = 0.35f,
+        baseRingWidth = 0.dp,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleLarge,
+            color = when {
+                selected -> Void
+                focused -> OnEmber
+                else -> Mist
+            },
+            maxLines = 1,
+            modifier = Modifier.align(Alignment.CenterStart).fillMaxWidth().padding(horizontal = 16.dp),
+        )
     }
 }
 
@@ -174,6 +350,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.section(key: String, 
 private fun ProviderBlock(
     provider: ProviderSettingsUi,
     toggleModifier: Modifier,
+    onRowFocused: () -> Unit,
     onToggle: () -> Unit,
     onEditField: (ConfigFieldUi) -> Unit,
     onRemoveToken: () -> Unit,
@@ -182,7 +359,7 @@ private fun ProviderBlock(
         modifier = Modifier
             .fillMaxWidth()
             .clip(DarkFlixShapes.Card)
-            .background(DarkFlixSurfaceElevated.copy(alpha = 0.5f))
+            .background(Glass08.copy(alpha = 0.04f))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -191,15 +368,15 @@ private fun ProviderBlock(
             description = provider.description.ifBlank { null },
             checked = provider.enabled,
             onClick = onToggle,
-            modifier = toggleModifier,
+            modifier = toggleModifier.onFocusChanged { if (it.isFocused) onRowFocused() },
         )
         Text(
             text = provider.statusLine,
             style = MaterialTheme.typography.labelMedium,
             color = when {
-                !provider.enabled -> DarkFlixTextMuted
-                provider.fields.all { it.isSet } -> DarkFlixSuccess
-                else -> DarkFlixAccentOrange
+                !provider.enabled -> Mist
+                provider.fields.all { it.isSet } -> Success
+                else -> Corona
             },
             modifier = Modifier.padding(start = 20.dp),
         )
@@ -211,10 +388,10 @@ private fun ProviderBlock(
                 onClick = { onEditField(field) },
                 modifier = Modifier
                     .padding(start = 20.dp)
-                    .widthIn(max = 1200.dp),
+                    .widthIn(max = 1200.dp)
+                    .onFocusChanged { if (it.isFocused) onRowFocused() },
             )
         }
-        // The TMDB token is never displayed, so removing it needs its own explicit action.
         if (provider.id == TmdbToken.PROVIDER_ID && provider.fields.any { it.field.key == TmdbToken.KEY && it.isSet }) {
             SettingsRow(
                 title = "Supprimer le jeton",
@@ -222,19 +399,30 @@ private fun ProviderBlock(
                 onClick = onRemoveToken,
                 modifier = Modifier
                     .padding(start = 20.dp)
-                    .widthIn(max = 1200.dp),
+                    .widthIn(max = 1200.dp)
+                    .onFocusChanged { if (it.isFocused) onRowFocused() },
             )
         }
     }
 }
 
 @Composable
-private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewModel) {
+private fun PlaybackSettings(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+    firstFocus: FocusRequester,
+    onRowFocused: () -> Unit,
+) {
     val player = state.player
+    val firstRowModifier = Modifier.focusRequester(firstFocus).onFocusChanged {
+        if (it.isFocused) onRowFocused()
+    }
+    val rowModifier = Modifier.onFocusChanged { if (it.isFocused) onRowFocused() }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SettingsRow(
             title = "Langue audio préférée",
             value = SettingsViewModel.labelOf(SettingsViewModel.LANGUAGE_CHOICES, player.preferredAudioLanguage),
+            modifier = firstRowModifier,
             onClick = {
                 viewModel.updatePlayerSettings {
                     it.copy(preferredAudioLanguage = SettingsViewModel.next(SettingsViewModel.LANGUAGE_CHOICES, it.preferredAudioLanguage))
@@ -245,11 +433,13 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
             title = "Sous-titres",
             description = "Afficher les sous-titres quand la source en propose.",
             checked = player.subtitlesEnabled,
+            modifier = rowModifier,
             onClick = { viewModel.updatePlayerSettings { it.copy(subtitlesEnabled = !it.subtitlesEnabled) } },
         )
         SettingsRow(
             title = "Langue des sous-titres",
             value = SettingsViewModel.labelOf(SettingsViewModel.LANGUAGE_CHOICES, player.preferredSubtitleLanguage),
+            modifier = rowModifier,
             onClick = {
                 viewModel.updatePlayerSettings {
                     it.copy(preferredSubtitleLanguage = SettingsViewModel.next(SettingsViewModel.LANGUAGE_CHOICES, it.preferredSubtitleLanguage))
@@ -259,6 +449,7 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
         SettingsRow(
             title = "Qualité maximale",
             value = SettingsViewModel.labelOf(SettingsViewModel.QUALITY_CHOICES, player.maxVideoHeight),
+            modifier = rowModifier,
             onClick = {
                 viewModel.updatePlayerSettings {
                     it.copy(maxVideoHeight = SettingsViewModel.next(SettingsViewModel.QUALITY_CHOICES, it.maxVideoHeight))
@@ -268,12 +459,14 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
         SettingsRow(
             title = "Lecture automatique de l’épisode suivant",
             checked = player.autoplayNextEpisode,
+            modifier = rowModifier,
             onClick = { viewModel.updatePlayerSettings { it.copy(autoplayNextEpisode = !it.autoplayNextEpisode) } },
         )
         SettingsRow(
             title = SettingsViewModel.AD_BLOCK_TITLE,
             description = SettingsViewModel.AD_BLOCK_HINT,
             checked = player.adBlockEnabled,
+            modifier = rowModifier,
             onClick = { viewModel.updatePlayerSettings(SettingsViewModel::toggleAdBlock) },
         )
     }
@@ -281,3 +474,5 @@ private fun PlaybackSettings(state: SettingsUiState, viewModel: SettingsViewMode
 
 /** TMDB attribution required by its terms of use. */
 const val TMDB_ATTRIBUTION = "Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB."
+
+private val SETTINGS_CATEGORY_WIDTH = 210.dp

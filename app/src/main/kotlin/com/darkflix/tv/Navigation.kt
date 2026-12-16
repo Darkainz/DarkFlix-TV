@@ -112,7 +112,7 @@ private class Navigator(private val backStack: NavBackStack<NavKey>) {
     }
 
     /**
-     * Top-level switch from the rail: the stack becomes Home (+ [target]), so Back from any top-level
+     * Top-level switch from the top bar: the stack becomes Home (+ [target]), so Back from any top-level
      * screen returns to Home and Back from Home leaves the app.
      */
     fun switchTopLevel(target: NavKey) {
@@ -137,7 +137,7 @@ private class Navigator(private val backStack: NavBackStack<NavKey>) {
     fun openDetails(mediaId: String) = push(DetailsRoute(mediaId))
 }
 
-/** Route of a rail destination. */
+/** Route of a top-bar destination. */
 private fun TopLevelDestination.route(): NavKey = when (this) {
     TopLevelDestination.HOME -> HomeRoute
     TopLevelDestination.SEARCH -> SearchRoute
@@ -148,7 +148,7 @@ private fun TopLevelDestination.route(): NavKey = when (this) {
     TopLevelDestination.SETTINGS -> SettingsRoute
 }
 
-/** Rail item highlighted for a browse section (none for sections without a rail entry). */
+/** Top-bar tab highlighted for a browse section (none for sections without a tab). */
 private fun browseDestination(section: String): TopLevelDestination? = when (section) {
     CatalogSection.MOVIES.name -> TopLevelDestination.MOVIES
     CatalogSection.SERIES.name -> TopLevelDestination.SERIES
@@ -248,7 +248,7 @@ private fun SettingsEntry(container: AppContainer, navigator: Navigator) {
         },
     )
     TopLevelScaffold(TopLevelDestination.SETTINGS, navigator::switchTopLevel) {
-        SettingsScreen(viewModel = viewModel)
+        SettingsScreen(viewModel = viewModel, onBack = navigator::pop)
     }
 }
 

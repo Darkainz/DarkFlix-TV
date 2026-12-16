@@ -3,7 +3,20 @@ package com.darkflix.tv.ui.player
 import android.annotation.SuppressLint
 import android.os.Build
 import android.view.KeyEvent
+import android.content.Context
 import android.os.Message
+import com.darkflix.tv.playback.EmbedRemote
+import com.darkflix.tv.playback.VideoFit
+import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
+import com.darkflix.tv.playback.PlayerSettings
+import com.darkflix.tv.playback.EmbedTracks
+import androidx.compose.runtime.SideEffect
+import com.darkflix.tv.domain.model.Episode
+import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.playback.EmbedPlayback
+import androidx.webkit.JavaScriptReplyProxy
+import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.CookieManager
@@ -44,7 +57,8 @@ import com.darkflix.tv.playback.EmbedHardening
 import com.darkflix.tv.playback.StreamCapturer
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Mist
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
 
@@ -84,6 +98,13 @@ fun EmbeddedWebPlayer(
     timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     allowedNavigationHosts: Set<String> = emptySet(),
     adBlockEnabled: Boolean = true,
+    /** Title and episode shown on DarkFlix's own bar once the remote drives the page's video. */
+    title: String = "",
+    season: Season? = null,
+    episode: Episode? = null,
+    playerSettings: PlayerSettings = PlayerSettings(),
+    onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit = {},
+    onChooseSource: () -> Unit = {},
     /** When set, the first HLS manifest the page asks for is reported here so it can be played natively. */
     onStreamCaptured: ((CapturedStream) -> Unit)? = null,
 ) {
@@ -102,6 +123,12 @@ fun EmbeddedWebPlayer(
         StreamMedia.embedNavigationHosts(url, allowedNavigationHosts)
     }
     val holder = remember(url) { WebViewHolder() }
+    val remote = remember(url) { WebRemote() }
+    SideEffect {
+        remote.onSettings = onSettings
+        remote.onChooseSource = onChooseSource
+        remote.apply(playerSettings)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, holder) {
@@ -141,7 +168,7 @@ fun EmbeddedWebPlayer(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
-                    WebView(context).apply {
+                    RemoteWebView(context, remote).apply {
                         // Without explicit MATCH_PARENT the view gets WRAP_CONTENT, and Chromium then resolves
                         // every CSS 100% / 100vh height to 0: full-height player iframes become invisible.
                         layoutParams = ViewGroup.LayoutParams(
@@ -151,6 +178,7 @@ fun EmbeddedWebPlayer(
                         holder.webView = this
                         configure(cleanOverlays = currentAdBlockEnabled)
                         isFocusable = true
+                        remote.attach(this)
                         setOnKeyListener { _, keyCode, event ->
                             if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                                 currentOnBack()
@@ -194,10 +222,230 @@ fun EmbeddedWebPlayer(
         }
         if (allowed && !pageLoaded && failed == null) {
             Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                DarkFlixLoadingIndicator(label = "Chargement du lecteur web…")
+                DarkFlixLoadingIndicator(label = "Chargement du lecteur web…", tint = Ember)
             }
         }
+        WebRemoteBar(remote, title, season, episode, Modifier.align(Alignment.BottomCenter))
         if (allowed && adBlockEnabled) AdBlockHint(count = blockedCount, modifier = Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/**
+ * A WebView hands key events straight to the page, past [View.setOnKeyListener]: the remote has to take
+ * them here, before Chromium does.
+ */
+private class RemoteWebView(context: Context, private val remote: WebRemote) : WebView(context) {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        remote.handleKey(event.keyCode, event) || super.dispatchKeyEvent(event)
+}
+
+/**
+ * D-pad control of the video inside the page (see [EmbedRemote]) and of DarkFlix's bar over it. While no
+ * video has started, keys go to the page, which may need them for its own play button or check.
+ */
+private class WebRemote {
+    var playback by mutableStateOf<EmbedPlayback?>(null)
+        private set
+    var tracks by mutableStateOf(EmbedTracks())
+        private set
+    var menu by mutableStateOf(WebMenu())
+        private set
+    var speed by mutableStateOf(1f)
+        private set
+
+    /** Bumped by every handled key, so the bar shows again. */
+    var keyPresses by mutableIntStateOf(0)
+        private set
+
+    /** Counts accepted reports: identical paused ones do not change [playback]. */
+    var reports by mutableIntStateOf(0)
+        private set
+
+    var settings by mutableStateOf(PlayerSettings())
+        private set
+    var onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit = {}
+    var onChooseSource: () -> Unit = {}
+
+    private var frame: JavaScriptReplyProxy? = null
+    private var lastReportAt = 0L
+    private var swallowBackUp = false
+
+    fun apply(next: PlayerSettings) {
+        if (next.videoFit != settings.videoFit) frame?.postMessage(EmbedRemote.fit(next.videoFit.css))
+        settings = next
+    }
+
+    fun attach(view: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            return
+        }
+        WebViewCompat.addWebMessageListener(view, EmbedRemote.OBJECT_NAME, setOf("*")) { _, message, _, _, reply ->
+            val pageTracks = EmbedRemote.parseTracks(message.data)
+            if (pageTracks != null) {
+                if (reply == frame) tracks = pageTracks
+                return@addWebMessageListener
+            }
+            val report = EmbedRemote.parse(message.data) ?: return@addWebMessageListener
+            val now = SystemClock.elapsedRealtime()
+            // Several frames can hold a video: keep the longest one while it still reports.
+            val current = playback
+            val selects = reply != frame && report.positionMs > 0 &&
+                (
+                    current == null || now - lastReportAt > STALE_REPORT_MS ||
+                        (current.durationMs < SHORT_VIDEO_MS && report.durationMs > current.durationMs)
+                    )
+            if (reply == frame || selects) {
+                if (selects) {
+                    tracks = EmbedTracks()
+                    reply.postMessage(EmbedRemote.UNMUTE)
+                    reply.postMessage(EmbedRemote.fit(settings.videoFit.css))
+                    reply.postMessage(EmbedRemote.rate(speed))
+                }
+                frame = reply
+                lastReportAt = now
+                playback = report
+                reports++
+            }
+        }
+        WebViewCompat.addDocumentStartJavaScript(view, EmbedRemote.SCRIPT, setOf("*"))
+    }
+
+    /** The frame stopped reporting: its state is no longer shown. */
+    fun expire() {
+        frame = null
+        playback = null
+        menu = WebMenu()
+    }
+
+    /** The bar hid: the next arrow seeks again. */
+    fun closeMenu() {
+        menu = WebMenu()
+    }
+
+    fun handleKey(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && swallowBackUp) {
+            swallowBackUp = false
+            return true
+        }
+        // A frame that stopped reporting (navigation, video removed) gives the keys back to the page.
+        val target = frame?.takeIf { SystemClock.elapsedRealtime() - lastReportAt <= STALE_REPORT_MS } ?: return false
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val command = when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> EmbedRemote.TOGGLE
+            KeyEvent.KEYCODE_MEDIA_PLAY -> EmbedRemote.PLAY
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> EmbedRemote.PAUSE
+            KeyEvent.KEYCODE_MEDIA_REWIND -> EmbedRemote.seek(-stepMs())
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> EmbedRemote.seek(stepMs())
+            else -> null
+        }
+        if (command != null) {
+            if (down) {
+                keyPresses++
+                if (command != EmbedRemote.TOGGLE || event.repeatCount == 0) target.postMessage(command)
+            }
+            return true
+        }
+        val key = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> WebKey.UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> WebKey.DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> WebKey.LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> WebKey.RIGHT
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> WebKey.OK
+            KeyEvent.KEYCODE_BACK -> WebKey.BACK
+            else -> return false
+        }
+        val step = webMenuKey(menu, key, WebRow.entries) ?: return false
+        if (down) {
+            if (key == WebKey.BACK) swallowBackUp = true
+            keyPresses++
+            menu = step.menu
+            // A held OK must not repeat its action.
+            if (key != WebKey.OK || event.repeatCount == 0) run(step.action, target)
+        }
+        return true
+    }
+
+    private fun stepMs() = settings.seekStepSeconds * 1000L
+
+    private fun run(action: WebAction, target: JavaScriptReplyProxy) {
+        when (action) {
+            WebAction.None -> Unit
+            WebAction.Toggle -> target.postMessage(EmbedRemote.TOGGLE)
+            is WebAction.Seek -> target.postMessage(EmbedRemote.seek(action.direction * stepMs()))
+            WebAction.ChooseSource -> onChooseSource()
+            is WebAction.Change -> change(action.row, action.delta, target)
+        }
+    }
+
+    private fun change(row: WebRow, delta: Int, target: JavaScriptReplyProxy) {
+        when (row) {
+            WebRow.SPEED -> {
+                speed = cycle(PLAYBACK_SPEEDS, speed, delta)
+                target.postMessage(EmbedRemote.rate(speed))
+            }
+            WebRow.FIT -> onSettings { it.copy(videoFit = cycle(VideoFit.entries, it.videoFit, delta)) }
+            WebRow.STEP -> onSettings { it.copy(seekStepSeconds = cycle(SEEK_STEPS_SECONDS, it.seekStepSeconds, delta)) }
+            WebRow.SUBTITLES -> if (tracks.labels.isNotEmpty()) {
+                val next = cycle(listOf(-1) + tracks.labels.indices, tracks.active, delta)
+                tracks = tracks.copy(active = next)
+                target.postMessage(EmbedRemote.track(next))
+            }
+            WebRow.SOURCE -> Unit
+        }
+    }
+}
+
+private fun <T> cycle(values: List<T>, current: T, delta: Int): T =
+    values[(values.indexOf(current) + delta).mod(values.size)]
+
+/** DarkFlix's bar over the web video: shown after a key, while paused and while its menu is open. */
+@Composable
+private fun WebRemoteBar(
+    remote: WebRemote,
+    title: String,
+    season: Season?,
+    episode: Episode?,
+    modifier: Modifier = Modifier,
+) {
+    var recentlyUsed by remember(remote) { mutableStateOf(false) }
+    LaunchedEffect(remote, remote.keyPresses) {
+        if (remote.keyPresses > 0) {
+            recentlyUsed = true
+            delay(if (remote.menu == WebMenu()) REMOTE_BAR_VISIBLE_MS else MENU_VISIBLE_MS)
+            recentlyUsed = false
+            remote.closeMenu()
+        }
+    }
+    LaunchedEffect(remote, remote.reports) {
+        delay(STALE_REPORT_MS)
+        remote.expire()
+    }
+    val playback = remote.playback ?: return
+    if (recentlyUsed || !playback.isPlaying) {
+        RemoteTransportBar(
+            playback = playback,
+            title = title,
+            season = season,
+            episode = episode,
+            menu = remote.menu,
+            values = { row ->
+                when (row) {
+                    WebRow.SUBTITLES -> if (remote.tracks.labels.isEmpty()) {
+                        null
+                    } else {
+                        remote.tracks.labels.getOrNull(remote.tracks.active) ?: "Désactivés"
+                    }
+                    WebRow.SPEED -> speedLabel(remote.speed)
+                    WebRow.FIT -> remote.settings.videoFit.label
+                    WebRow.STEP -> "${remote.settings.seekStepSeconds} s"
+                    WebRow.SOURCE -> ""
+                }
+            },
+            stepSeconds = remote.settings.seekStepSeconds,
+            modifier = modifier,
+        )
     }
 }
 
@@ -217,7 +465,7 @@ private fun AdBlockHint(count: Int, modifier: Modifier = Modifier) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodySmall,
-            color = DarkFlixTextMuted,
+            color = Mist,
             modifier = modifier.padding(16.dp),
         )
     }
@@ -354,6 +602,10 @@ private fun emptyResponse(): WebResourceResponse =
 
 private const val DEFAULT_TIMEOUT_MS = 15_000L
 private const val HINT_VISIBLE_MS = 4_000L
+private const val REMOTE_BAR_VISIBLE_MS = 4_000L
+private const val STALE_REPORT_MS = 2_000L
+private const val MENU_VISIBLE_MS = 8_000L
+private const val SHORT_VIDEO_MS = 10 * 60_000L
 
 private val AUTOPLAY_SCRIPT = """
     (() => {

@@ -23,6 +23,7 @@ import com.darkflix.tv.ui.components.TvScreenHeader
 import com.darkflix.tv.ui.components.UiState
 import com.darkflix.tv.ui.components.focusMemory
 import com.darkflix.tv.ui.components.rememberFocusMemory
+import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
 
@@ -72,8 +73,8 @@ private fun MediaGrid(items: List<Media>, focus: FocusMemory, onOpen: (Media) ->
     LaunchedEffect(Unit) { focus.restore() }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(DarkFlixSizes.PosterWidth + 8.dp),
-        contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+        contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixFocus.GridInset),
+        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
         verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
         modifier = Modifier.fillMaxSize(),
     ) {

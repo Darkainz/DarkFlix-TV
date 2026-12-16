@@ -7,7 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import com.darkflix.tv.ui.theme.DarkFlixBackground
+import com.darkflix.tv.ui.theme.Void
 import com.darkflix.tv.ui.theme.DarkFlixTheme
 
 class MainActivity : ComponentActivity() {
@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(DarkFlixBackground),
+                        .background(Void),
                 ) {
                     DarkFlixNavigation()
                 }

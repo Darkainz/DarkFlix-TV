@@ -6,6 +6,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** How the picture fills the screen: whole frame, cropped to fill, or stretched. */
+enum class VideoFit(val label: String, val css: String) {
+    FIT("Ajustée", "contain"),
+    ZOOM("Remplie", "cover"),
+    STRETCH("Étirée", "fill"),
+}
+
+/** Skip lengths offered for the rewind and forward controls. */
+val SEEK_STEPS_SECONDS = listOf(5, 10, 30)
+
+/** Extra gain offered by the native player, in decibels. */
+val VOLUME_BOOSTS_DB = listOf(0, 6, 10)
+
 /** Playback choices remembered between sessions. */
 data class PlayerSettings(
     /** ISO 639-1 code ("fr", "ja", "en"), or null for the stream default. */
@@ -18,6 +31,9 @@ data class PlayerSettings(
     val autoplayNextEpisode: Boolean = true,
     /** Blocks known ad and tracker hosts in the embedded web player (see [AdBlocker]). */
     val adBlockEnabled: Boolean = true,
+    val videoFit: VideoFit = VideoFit.FIT,
+    val seekStepSeconds: Int = 10,
+    val volumeBoostDb: Int = 0,
 )
 
 class PlayerPreferences internal constructor(private val prefs: SharedPreferences) {
@@ -37,6 +53,9 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             .putInt(KEY_MAX_HEIGHT, next.maxVideoHeight ?: 0)
             .putBoolean(KEY_AUTOPLAY, next.autoplayNextEpisode)
             .putBoolean(KEY_AD_BLOCK, next.adBlockEnabled)
+            .putString(KEY_FIT, next.videoFit.name)
+            .putInt(KEY_SEEK_STEP, next.seekStepSeconds)
+            .putInt(KEY_BOOST, next.volumeBoostDb)
             .apply()
         state.value = next
     }
@@ -50,6 +69,10 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             maxVideoHeight = prefs.getInt(KEY_MAX_HEIGHT, 0).takeIf { it > 0 },
             autoplayNextEpisode = prefs.getBoolean(KEY_AUTOPLAY, defaults.autoplayNextEpisode),
             adBlockEnabled = prefs.getBoolean(KEY_AD_BLOCK, defaults.adBlockEnabled),
+            videoFit = VideoFit.entries.firstOrNull { it.name == prefs.getString(KEY_FIT, null) } ?: defaults.videoFit,
+            seekStepSeconds = prefs.getInt(KEY_SEEK_STEP, defaults.seekStepSeconds)
+                .takeIf { it in SEEK_STEPS_SECONDS } ?: defaults.seekStepSeconds,
+            volumeBoostDb = prefs.getInt(KEY_BOOST, 0).takeIf { it in VOLUME_BOOSTS_DB } ?: 0,
         )
     }
 
@@ -60,5 +83,8 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
         const val KEY_MAX_HEIGHT = "max_video_height"
         const val KEY_AUTOPLAY = "autoplay_next"
         const val KEY_AD_BLOCK = "ad_block_enabled"
+        const val KEY_FIT = "video_fit"
+        const val KEY_SEEK_STEP = "seek_step_seconds"
+        const val KEY_BOOST = "volume_boost_db"
     }
 }

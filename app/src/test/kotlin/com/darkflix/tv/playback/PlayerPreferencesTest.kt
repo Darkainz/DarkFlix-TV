@@ -44,7 +44,7 @@ class PlayerPreferencesTest {
         assertEquals(720, reread.maxVideoHeight)
         assertFalse(reread.autoplayNextEpisode)
         assertFalse(reread.adBlockEnabled)
-        assertEquals(setOf("audio_language", "subtitle_language", "subtitles_enabled", "max_video_height", "autoplay_next", "ad_block_enabled"), store.values.keys)
+        assertEquals(setOf("audio_language", "subtitle_language", "subtitles_enabled", "max_video_height", "autoplay_next", "ad_block_enabled", "video_fit", "seek_step_seconds", "volume_boost_db"), store.values.keys)
     }
 }
 

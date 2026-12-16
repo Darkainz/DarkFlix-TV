@@ -5,28 +5,31 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -36,8 +39,8 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.ui.components.DarkFlixBadge
 import com.darkflix.tv.ui.components.DarkFlixCard
-import com.darkflix.tv.ui.components.DarkFlixChip
 import com.darkflix.tv.ui.components.FallbackImage
+import com.darkflix.tv.ui.components.FocusMemory
 import com.darkflix.tv.ui.components.FocusedMessage
 import com.darkflix.tv.ui.components.InlineError
 import com.darkflix.tv.ui.components.LoadingScreen
@@ -46,18 +49,20 @@ import com.darkflix.tv.ui.components.TvScreenHeader
 import com.darkflix.tv.ui.components.UiState
 import com.darkflix.tv.ui.components.WatchProgressBar
 import com.darkflix.tv.ui.components.episodeThumbnailUrls
+import com.darkflix.tv.ui.components.focusMemory
 import com.darkflix.tv.ui.components.progressFor
-import com.darkflix.tv.ui.components.requestFocusSafely
-import com.darkflix.tv.ui.theme.DarkFlixBackground
+import com.darkflix.tv.ui.components.rememberFocusMemory
+import com.darkflix.tv.ui.theme.Void
 import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixShapes
-import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
-import com.darkflix.tv.ui.theme.DarkFlixSuccess
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
-import androidx.compose.runtime.withFrameNanos
+import com.darkflix.tv.ui.theme.Success
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.OnEmber
 
 /**
  * Seasons as tabs and the episodes of the selected season, loaded on demand. The focus starts on the
@@ -73,7 +78,7 @@ fun EpisodesScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkFlixBackground),
+            .background(Void),
     ) {
         EpisodesBody(state, viewModel, onBack, onPlayEpisode)
     }
@@ -120,6 +125,8 @@ private fun EpisodesContent(
     onRetry: () -> Unit,
     onPlayEpisode: (String, String) -> Unit,
 ) {
+    // Above the season states, so the last focused card survives loading and back navigation.
+    val focus = rememberFocusMemory()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -138,8 +145,8 @@ private fun EpisodesContent(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(state.seasons, key = { it.id }) { season ->
-                    DarkFlixChip(
-                        text = seasonLabel(season),
+                    SeasonChip(
+                        season = season,
                         selected = season.id == state.selectedSeasonId,
                         onClick = { onSelectSeason(season.id) },
                     )
@@ -155,15 +162,16 @@ private fun EpisodesContent(
                 UiState.Empty -> Text(
                     text = "Aucun épisode disponible pour cette saison.",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = DarkFlixTextSecondary,
+                    color = BoneSoft,
                     modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
                 )
-                is UiState.Content -> EpisodeList(
+                is UiState.Content -> EpisodeGrid(
                     media = media,
                     season = state.selectedSeason,
                     episodes = episodes.data,
                     progress = state.progress,
                     focusEpisodeId = state.nextEpisodeId,
+                    focus = focus,
                     onPlay = { episode -> state.selectedSeasonId?.let { onPlayEpisode(it, episode.id) } },
                 )
             }
@@ -172,123 +180,182 @@ private fun EpisodesContent(
 }
 
 @Composable
-private fun EpisodeList(
+private fun EpisodeGrid(
     media: Media,
     season: Season?,
     episodes: List<Episode>,
     progress: List<WatchProgress>,
     focusEpisodeId: String?,
+    focus: FocusMemory,
     onPlay: (Episode) -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val initialFocus = remember(season?.id) { FocusRequester() }
+    val listState = rememberLazyGridState()
     val focusIndex = episodes.indexOfFirst { it.id == focusEpisodeId }.coerceAtLeast(0)
-
-    // Initial focus on the next episode to watch (once per season), not on the season tabs.
-    LaunchedEffect(season?.id) {
-        listState.scrollToItem(focusIndex)
-        repeat(FOCUS_RETRY_FRAMES) {
-            if (initialFocus.requestFocusSafely()) return@LaunchedEffect
-            withFrameNanos { }
+    val currentEpisodeId = episodes
+        .mapNotNull { episode ->
+            progressFor(episode, season, progress)
+                ?.takeIf { !it.completed }
+                ?.let { episode.id to it.updatedAt }
         }
+        .maxByOrNull { it.second }
+        ?.first
+
+    LaunchedEffect(season?.id) {
+        val remembered = episodes.indexOfFirst { "episode:${it.id}" == focus.lastKey }
+        listState.scrollToItem(if (remembered >= 0) remembered else focusIndex)
+        focus.restore()
     }
 
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(4),
         state = listState,
         modifier = Modifier
             .fillMaxSize()
             .focusRestorer(),
-        contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixFocus.GridInset),
+        horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
+        verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
     ) {
-        items(episodes.size, key = { episodes[it].id }) { index ->
-            val episode = episodes[index]
-            EpisodeRow(
+        itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
+            val episodeProgress = progressFor(episode, season, progress)
+            EpisodeCard(
                 episode = episode,
                 thumbnails = episodeThumbnailUrls(episode, season, media),
-                progress = progressFor(episode, season, progress),
+                progress = episodeProgress,
+                isCurrent = episode.id == currentEpisodeId,
                 onClick = { onPlay(episode) },
-                modifier = if (index == focusIndex) Modifier.focusRequester(initialFocus) else Modifier,
+                modifier = Modifier.focusMemory(focus, "episode:${episode.id}", isDefault = index == focusIndex),
             )
         }
     }
 }
 
 @Composable
-private fun EpisodeRow(
+private fun EpisodeCard(
     episode: Episode,
     thumbnails: List<String>,
     progress: WatchProgress?,
+    isCurrent: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     DarkFlixCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        focusedScale = DarkFlixFocus.ListItemScale,
+        focusedScale = DarkFlixFocus.CardScale,
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
-                modifier = Modifier
-                    .width(DarkFlixSizes.EpisodeThumbWidth)
-                    .height(DarkFlixSizes.EpisodeThumbHeight)
-                    .clip(DarkFlixShapes.Card),
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
-                FallbackImage(
-                    urls = thumbnails,
-                    contentDescription = null,
-                    fallbackLabel = "Épisode ${episode.number}",
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (progress?.completed == true) {
-                    DarkFlixBadge(
-                        text = "Vu",
-                        containerColor = DarkFlixSuccess,
-                        contentColor = androidx.compose.ui.graphics.Color.Black,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp),
+                Box(
+                    modifier = Modifier
+                        .width(205.dp)
+                        .height(115.dp)
+                        .clip(DarkFlixShapes.Card),
+                ) {
+                    FallbackImage(
+                        urls = thumbnails,
+                        contentDescription = null,
+                        fallbackLabel = "Épisode ${episode.number}",
+                        modifier = Modifier.fillMaxSize(),
                     )
-                } else if (progress != null && progress.fraction > 0f) {
-                    WatchProgressBar(
-                        fraction = progress.fraction,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                    )
+                    if (progress?.completed == true) {
+                        DarkFlixBadge(
+                            text = "Vu",
+                            containerColor = Success,
+                            contentColor = androidx.compose.ui.graphics.Color.Black,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp),
+                        )
+                    } else if (progress != null && progress.fraction > 0f) {
+                        WatchProgressBar(
+                            fraction = progress.fraction,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(8.dp),
+                        )
+                    }
+                    if (isCurrent) {
+                        DarkFlixBadge(
+                            text = "EN COURS",
+                            containerColor = Ember,
+                            contentColor = OnEmber,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp),
+                        )
+                    }
                 }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "É${episode.number}",
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                color = Ember,
+                maxLines = 1,
+            )
+            Text(
+                text = episodeTitle(episode),
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
+                color = Bone,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val details = listOfNotNull(
+                MediaFormat.runtime(episode.durationMinutes),
+                progress?.takeIf { !it.completed && it.positionMs > 0 }?.let { MediaFormat.remaining(it.remainingMs) },
+            ).joinToString(" · ")
+            if (details.isNotBlank()) {
+                Text(text = details, style = MaterialTheme.typography.labelMedium, color = BoneSoft)
+            }
+            if (episode.summary.isNotBlank()) {
                 Text(
-                    text = episodeTitle(episode),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = DarkFlixTextPrimary,
-                    maxLines = 1,
+                    text = episode.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Mist,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val details = listOfNotNull(
-                    MediaFormat.runtime(episode.durationMinutes),
-                    progress?.takeIf { !it.completed && it.positionMs > 0 }?.let { MediaFormat.remaining(it.remainingMs) },
-                ).joinToString(" · ")
-                if (details.isNotBlank()) {
-                    Text(text = details, style = MaterialTheme.typography.labelMedium, color = DarkFlixTextMuted)
-                }
-                if (episode.summary.isNotBlank()) {
-                    Text(
-                        text = episode.summary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = DarkFlixTextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun SeasonChip(
+    season: Season,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    DarkFlixCard(
+        onClick = onClick,
+        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+        shape = DarkFlixShapes.Pill,
+        focusedScale = 1f,
+        containerColor = if (selected) Bone else Glass08,
+        focusedContainerColor = Ember,
+        baseRingWidth = 0.dp,
+    ) {
+        Text(
+            text = seasonLabel(season),
+            style = MaterialTheme.typography.labelMedium,
+            color = when {
+                focused -> OnEmber
+                selected -> Void
+                else -> Mist
+            },
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp),
+            maxLines = 1,
+        )
     }
 }
 
@@ -303,5 +370,3 @@ internal fun episodeTitle(episode: Episode): String {
         title.equals("Episode ${episode.number}", ignoreCase = true)
     return if (generic) "Épisode ${episode.number}" else "${episode.number}. $title"
 }
-
-private const val FOCUS_RETRY_FRAMES = 10

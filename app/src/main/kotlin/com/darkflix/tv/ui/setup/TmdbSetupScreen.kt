@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,17 +27,20 @@ import androidx.tv.material3.Text
 import com.darkflix.tv.ui.components.DarkFlixButton
 import com.darkflix.tv.ui.components.DarkFlixButtonStyle
 import com.darkflix.tv.ui.components.DarkFlixTextField
+import com.darkflix.tv.ui.components.Eclipse
 import com.darkflix.tv.ui.components.requestFocusSafely
-import com.darkflix.tv.ui.theme.DarkFlixBackground
-import com.darkflix.tv.ui.theme.DarkFlixError
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.Corona
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
-import com.darkflix.tv.ui.theme.DarkFlixSubtleBorder
-import com.darkflix.tv.ui.theme.DarkFlixSuccess
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.DarkFlixLogoStyle
+import com.darkflix.tv.ui.theme.Error
+import com.darkflix.tv.ui.theme.Glass15
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.Success
+import com.darkflix.tv.ui.theme.Umbra
+import com.darkflix.tv.ui.theme.Void
 import kotlinx.coroutines.delay
 
 /**
@@ -63,7 +67,7 @@ fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkFlixBackground)
+            .background(Void)
             .padding(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixSpacing.ScreenVertical),
         contentAlignment = Alignment.Center,
     ) {
@@ -72,24 +76,28 @@ fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
                 .widthIn(max = 760.dp)
                 .fillMaxWidth()
                 .clip(DarkFlixShapes.Dialog)
-                .background(DarkFlixSurface)
-                .border(1.dp, DarkFlixSubtleBorder, DarkFlixShapes.Dialog)
+                .background(Umbra)
+                .border(1.dp, Glass15, DarkFlixShapes.Dialog)
                 .padding(horizontal = 32.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("DarkFlix", style = MaterialTheme.typography.headlineMedium, color = DarkFlixTextPrimary)
-            Text("Configurer TMDB", style = MaterialTheme.typography.headlineSmall, color = DarkFlixTextPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Eclipse(Modifier.size(36.dp))
+                Text("DARKFLIX", style = DarkFlixLogoStyle, color = Bone)
+            }
+            Text("Entrez dans le noir.", style = MaterialTheme.typography.headlineSmall, color = Corona)
+            Text("Configurer TMDB", style = MaterialTheme.typography.headlineSmall, color = Bone)
             Text(
                 text = "Un jeton d’accès en lecture TMDB permet d’afficher le catalogue (tendances, films, séries) " +
                     "et les métadonnées : affiches, synopsis, casting et saisons. Vous pouvez aussi continuer sans : " +
                     "les autres sources restent disponibles.",
                 style = MaterialTheme.typography.bodyLarge,
-                color = DarkFlixTextSecondary,
+                color = BoneSoft,
             )
             Text(
                 text = "Le jeton reste chiffré sur cet appareil. Il n’est jamais affiché ni intégré à l’application.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = DarkFlixTextMuted,
+                color = Mist,
             )
             DarkFlixTextField(
                 value = state.token,
@@ -104,7 +112,7 @@ fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (message.isError) DarkFlixError else DarkFlixSuccess,
+                    color = if (message.isError) Error else Success,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
