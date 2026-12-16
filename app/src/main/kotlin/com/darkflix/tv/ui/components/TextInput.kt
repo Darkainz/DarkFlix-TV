@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,10 +33,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -67,11 +71,16 @@ fun DarkFlixTextField(
     onImeAction: () -> Unit = {},
     boxFocusRequester: FocusRequester = remember { FocusRequester() },
     startEditing: Boolean = false,
+    textStyle: TextStyle? = null,
+    trailingLabel: String? = null,
+    fieldHeight: Dp? = null,
+    verticalPadding: Dp = 14.dp,
 ) {
     var editing by remember { mutableStateOf(startEditing) }
     val fieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val resolvedTextStyle = textStyle ?: MaterialTheme.typography.bodyLarge
 
     fun finishEditing() {
         onImeAction()
@@ -112,8 +121,8 @@ fun DarkFlixTextField(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 54.dp)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .then(if (fieldHeight == null) Modifier.heightIn(min = 54.dp) else Modifier.height(fieldHeight))
+                .padding(horizontal = 18.dp, vertical = verticalPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap),
         ) {
@@ -122,13 +131,13 @@ fun DarkFlixTextField(
             }
             Box(modifier = Modifier.weight(1f)) {
                 if (value.isEmpty()) {
-                    Text(text = placeholder, style = MaterialTheme.typography.bodyLarge, color = Mist)
+                    Text(text = placeholder, style = resolvedTextStyle, color = Mist)
                 }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Bone),
+                    textStyle = resolvedTextStyle.copy(color = Bone),
                     cursorBrush = SolidColor(Ember),
                     visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(
@@ -151,6 +160,15 @@ fun DarkFlixTextField(
                         }
                         .focusProperties { canFocus = editing }
                         .onFocusChanged { state -> if (!state.isFocused && editing) editing = false },
+                )
+            }
+            if (!trailingLabel.isNullOrBlank()) {
+                Text(
+                    text = trailingLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Mist,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -12,6 +12,7 @@ import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.ui.components.GENERIC_ERROR_MESSAGE
 import com.darkflix.tv.ui.components.PlayAction
 import com.darkflix.tv.ui.components.UiState
+import com.darkflix.tv.ui.components.attempt
 import com.darkflix.tv.ui.components.dataOrNull
 import com.darkflix.tv.ui.components.resolvePlayAction
 import com.darkflix.tv.ui.components.toUiState
@@ -111,6 +112,11 @@ class HomeViewModel(
     /** The hero follows the focused card, after a short delay so fast scrolling does not flicker. */
     fun onItemFocused(media: Media, progress: WatchProgress? = null) {
         focused.value = HeroItem(media, progress)
+    }
+
+    /** Adds or removes [media] from the user's list. */
+    fun toggleFavorite(media: Media) {
+        viewModelScope.launch { attempt { library.toggleFavorite(media) } }
     }
 
     /** Registers [media] in the library so the destination screen can load it by id, then navigates. */

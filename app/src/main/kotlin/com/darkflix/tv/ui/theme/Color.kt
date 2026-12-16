@@ -32,23 +32,3 @@ val Dusk = Color(0xFF6B4BFF)
 /** Semantic status colors. */
 val Error = Color(0xFFE0787F)
 val Success = Color(0xFF73B99A)
-
-// Previous names remain aliases while screens migrate (removed at step 9).
-val DarkFlixBackground = Void
-val DarkFlixSurface = Umbra
-val DarkFlixSurfaceElevated = Glass08
-val DarkFlixSurfaceVariant = Glass15
-val DarkFlixPrimary = Ember
-val DarkFlixOnPrimary = OnEmber
-val DarkFlixPrimaryContainer = Ember
-val DarkFlixSecondary = Mist
-val DarkFlixAccentOrange = Corona
-val DarkFlixTextPrimary = Bone
-val DarkFlixTextSecondary = BoneSoft
-val DarkFlixTextMuted = Mist
-val DarkFlixFocusBorder = Ember
-val DarkFlixSubtleBorder = Glass15
-val DarkFlixSuccess = Success
-val DarkFlixError = Error
-val DarkFlixScrim = Void.copy(alpha = 0.9f)
-val DarkFlixProgressTrack = Bone.copy(alpha = 0.2f)

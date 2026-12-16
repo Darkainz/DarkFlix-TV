@@ -29,22 +29,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.DrawStyle
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.inset
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -87,8 +94,36 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShapeOutline(
     }
 }
 
-private const val GLOW_LAYERS = 8
-private const val GLOW_LAYER_ALPHA = 0.35f
+private const val GLOW_LAYERS = 24
+private val GLOW_SPREAD = 14.dp
+private val GLOW_OFFSET_Y = 2.dp
+
+/**
+ * Soft halo without blur, drawn only outside the element so translucent surfaces are not tinted.
+ * Corners grow with each layer, and the alphas are chosen so the stack fades quadratically from
+ * [peakAlpha] at the edge to nothing at [GLOW_SPREAD].
+ */
+private fun DrawScope.drawFocusGlow(outline: Outline, peakAlpha: Float) {
+    val corner = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius ?: CornerRadius.Zero
+    val inside = Path().apply { addOutline(outline) }
+    val spread = GLOW_SPREAD.toPx()
+    val offsetY = GLOW_OFFSET_Y.toPx()
+    clipPath(inside, ClipOp.Difference) {
+        var outer = 0f
+        for (layer in GLOW_LAYERS downTo 1) {
+            val grow = spread * layer / GLOW_LAYERS
+            val remaining = 1f - (layer - 1f) / GLOW_LAYERS
+            val target = peakAlpha * remaining * remaining
+            drawRoundRect(
+                color = Ember.copy(alpha = ((target - outer) / (1f - outer)).coerceIn(0f, 1f)),
+                topLeft = Offset(-grow, -grow + offsetY),
+                size = Size(size.width + grow * 2, size.height + grow * 2),
+                cornerRadius = CornerRadius(corner.x + grow, corner.y + grow),
+            )
+            outer = target
+        }
+    }
+}
 
 /** Draws the shared focus halo and ring used by interactive base components. */
 @Composable
@@ -109,22 +144,7 @@ internal fun Modifier.darkFlixFocusTreatment(
 
     return drawBehind {
         if (progress > 0f) {
-            // Soft halo without blur: stacked outlines, each wider and fainter than the previous one,
-            // so the glow fades to nothing at its outer edge instead of ending on a hard border.
-            val spread = 30.dp.toPx()
-            val offsetY = 6.dp.toPx()
-            for (layer in 1..GLOW_LAYERS) {
-                val grow = spread * layer / GLOW_LAYERS
-                val layerSize = Size(size.width + grow * 2, size.height + grow * 2)
-                val outline = shape.createOutline(layerSize, layoutDirection, this)
-                val fade = 1f - (layer - 1f) / GLOW_LAYERS
-                val brush = SolidColor(Ember.copy(alpha = glowAlpha * progress * GLOW_LAYER_ALPHA * fade * fade))
-                withTransform({
-                    translate(left = -grow, top = -grow + offsetY)
-                }) {
-                    drawShapeOutline(outline, brush)
-                }
-            }
+            drawFocusGlow(shape.createOutline(size, layoutDirection, this), glowAlpha * progress)
         }
     }.drawWithContent {
         drawContent()
@@ -176,12 +196,23 @@ fun DarkFlixCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    // Scaled here rather than by the Surface, so the ring and glow grow with the card.
+    val scale by animateFloatAsState(
+        targetValue = if (focused) focusedScale else 1f,
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+        label = "darkflix-card-scale",
+    )
     val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .darkFlixFocusTreatment(
                 shape = shape,
                 focused = focused || focusOverride,
@@ -198,7 +229,7 @@ fun DarkFlixCard(
             pressedContainerColor = focusedContainerColor,
             pressedContentColor = Bone,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = focusedScale),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         border = ClickableSurfaceDefaults.border(
             border = transparentBorder,
             focusedBorder = transparentBorder,
@@ -243,7 +274,7 @@ fun DarkFlixButton(
         animationSpec = tween(120, easing = FastOutSlowInEasing),
         label = "darkflix-button-content",
     )
-    val shape = DarkFlixShapes.Button
+    val shape = DarkFlixShapes.Pill
     val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
     Button(
         onClick = onClick,
@@ -309,7 +340,7 @@ fun DarkFlixChip(
         animationSpec = tween(120, easing = FastOutSlowInEasing),
         label = "darkflix-chip-content",
     )
-    val shape = DarkFlixShapes.Chip
+    val shape = DarkFlixShapes.Pill
     val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
     Surface(
         onClick = onClick,
@@ -427,7 +458,11 @@ fun SettingsRow(
                     color = BoneSoft,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp),
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .clip(DarkFlixShapes.Pill)
+                        .background(Glass08)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
             if (checked != null) SwitchIndicator(checked)

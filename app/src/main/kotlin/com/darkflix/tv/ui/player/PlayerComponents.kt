@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.player
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,30 +32,29 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.ui.theme.DarkFlixBackground
-import com.darkflix.tv.ui.theme.DarkFlixError
-import com.darkflix.tv.ui.theme.DarkFlixFocusBorder
-import com.darkflix.tv.ui.theme.DarkFlixPrimary
-import com.darkflix.tv.ui.theme.DarkFlixSubtleBorder
-import com.darkflix.tv.ui.theme.DarkFlixSurface
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceElevated
-import com.darkflix.tv.ui.theme.DarkFlixSurfaceVariant
-import com.darkflix.tv.ui.theme.DarkFlixTextMuted
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.Void
+import com.darkflix.tv.ui.theme.Error
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass15
+import com.darkflix.tv.ui.theme.Umbra
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.OnEmber
 
 // Player palette, derived from the DarkFlix theme tokens.
-internal val DfxBackground = DarkFlixBackground
-internal val DfxSurface = DarkFlixSurface
-internal val DfxSurfaceContainer = DarkFlixSurfaceElevated
-internal val DfxSurfaceHigh = DarkFlixSurfaceVariant
-internal val DfxPrimary = DarkFlixPrimary
-internal val DfxFocus = DarkFlixFocusBorder
-internal val DfxOnSurface = DarkFlixTextPrimary
-internal val DfxSecondaryText = DarkFlixTextSecondary
-internal val DfxMuted = DarkFlixTextMuted
-internal val DfxOutline = DarkFlixSubtleBorder
-internal val DfxErrorText = DarkFlixError
+internal val DfxBackground = Void
+internal val DfxSurface = Umbra
+internal val DfxSurfaceContainer = Glass08
+internal val DfxSurfaceHigh = Glass15
+internal val DfxPrimary = Ember
+internal val DfxFocus = Bone // Bone, so that the ring stays visible on Ember fills.
+internal val DfxOnSurface = Bone
+internal val DfxSecondaryText = BoneSoft
+internal val DfxMuted = Mist
+internal val DfxOutline = Glass15
+internal val DfxErrorText = Error
 
 /** "DARKFLIX" brand line shown at the top of the source picker and the player. */
 @Composable
@@ -109,9 +109,9 @@ internal fun DfxActionButton(
         shape = ButtonDefaults.shape(shape = shape),
         colors = ButtonDefaults.colors(
             containerColor = if (primary) DfxPrimary else DfxSurfaceContainer,
-            contentColor = Color.White,
+            contentColor = if (primary) OnEmber else Color.White,
             focusedContainerColor = if (primary) DfxPrimary else DfxSurfaceHigh,
-            focusedContentColor = Color.White,
+            focusedContentColor = if (primary) OnEmber else Color.White,
         ),
         border = ButtonDefaults.border(focusedBorder = Border(border = BorderStroke(2.dp, DfxFocus), shape = shape)),
     ) {
@@ -192,9 +192,11 @@ internal fun DfxSettingsOption(
             containerColor = if (selected) DfxSurfaceHigh else DfxSurfaceContainer,
             contentColor = if (selected) DfxOnSurface else DfxSecondaryText,
             focusedContainerColor = DfxPrimary,
-            focusedContentColor = Color.White,
+            focusedContentColor = OnEmber,
         ),
         border = ButtonDefaults.border(focusedBorder = Border(border = BorderStroke(2.dp, DfxFocus), shape = shape)),
+        // Five speeds share a row: the default padding would cut their labels.
+        contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
         Text(
             text = if (selected) "✓  $text" else text,

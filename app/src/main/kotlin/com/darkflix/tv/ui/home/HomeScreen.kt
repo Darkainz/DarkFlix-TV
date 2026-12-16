@@ -1,9 +1,9 @@
 package com.darkflix.tv.ui.home
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,11 +11,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
@@ -24,10 +29,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
@@ -38,31 +46,42 @@ import com.darkflix.tv.provider.CatalogSection
 import com.darkflix.tv.ui.components.ContinueWatchingCard
 import com.darkflix.tv.ui.components.DarkFlixButton
 import com.darkflix.tv.ui.components.DarkFlixButtonStyle
+import com.darkflix.tv.ui.components.Eclipse
 import com.darkflix.tv.ui.components.FallbackImage
 import com.darkflix.tv.ui.components.FocusMemory
 import com.darkflix.tv.ui.components.FullScreenMessage
 import com.darkflix.tv.ui.components.InlineError
+import com.darkflix.tv.ui.components.LocalHomeListState
+import com.darkflix.tv.ui.components.LocalHomeTopBarContent
 import com.darkflix.tv.ui.components.LoadingScreen
 import com.darkflix.tv.ui.components.MediaFormat
 import com.darkflix.tv.ui.components.MediaPosterCard
 import com.darkflix.tv.ui.components.PlayTarget
 import com.darkflix.tv.ui.components.RowSkeleton
-import com.darkflix.tv.ui.components.SectionHeader
 import com.darkflix.tv.ui.components.SeeAllCard
 import com.darkflix.tv.ui.components.UiState
+import com.darkflix.tv.ui.components.alignToViewportTop
 import com.darkflix.tv.ui.components.backdropUrls
+import com.darkflix.tv.ui.components.dataOrNull
 import com.darkflix.tv.ui.components.focusMemory
 import com.darkflix.tv.ui.components.rememberFocusMemory
 import com.darkflix.tv.ui.components.requestFocusSafely
 import com.darkflix.tv.ui.components.resolvePlayAction
-import com.darkflix.tv.ui.theme.DarkFlixBackground
+import com.darkflix.tv.ui.components.badgeLabel
+import com.darkflix.tv.ui.theme.Corona
+import com.darkflix.tv.ui.theme.DarkFlixEyebrowStyle
+import com.darkflix.tv.ui.theme.Void
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
-import com.darkflix.tv.ui.theme.DarkFlixTextPrimary
-import com.darkflix.tv.ui.theme.DarkFlixTextSecondary
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.Dusk
+import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass15
+import com.darkflix.tv.ui.theme.Mist
 
 /**
- * Home: hero banner following the focused title, then "Continuer à regarder", the catalogue rows and
- * "Favoris". Every row loads on its own and hides itself when empty.
+ * Home: the hero follows the focused title in its featured rows, then stored progress and catalog
+ * shelves. Every row loads on its own and hides itself when empty.
  */
 @Composable
 fun HomeScreen(
@@ -74,13 +93,21 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focus = rememberFocusMemory()
+    val topBarContent = LocalHomeTopBarContent.current
 
     when {
-        state.isEverythingEmpty -> EmptyHome(hasCatalogSources = state.hasCatalogSources, onOpenSettings = onOpenSettings)
-        state.hero == null && state.isLoading -> LoadingScreen("Chargement de l’accueil…")
+        state.isEverythingEmpty -> Box(Modifier.fillMaxSize()) {
+            EmptyHome(hasCatalogSources = state.hasCatalogSources, onOpenSettings = onOpenSettings)
+            topBarContent?.invoke()
+        }
+        state.hero == null && state.isLoading -> Box(Modifier.fillMaxSize()) {
+            LoadingScreen("Chargement de l’accueil…")
+            topBarContent?.invoke()
+        }
         else -> HomeContent(
             state = state,
             focus = focus,
+            topBarContent = topBarContent,
             viewModel = viewModel,
             onOpenDetails = onOpenDetails,
             onPlay = onPlay,
@@ -113,6 +140,7 @@ private fun EmptyHome(hasCatalogSources: Boolean, onOpenSettings: () -> Unit) {
 private fun HomeContent(
     state: HomeUiState,
     focus: FocusMemory,
+    topBarContent: (@Composable () -> Unit)?,
     viewModel: HomeViewModel,
     onOpenDetails: (String) -> Unit,
     onPlay: (PlayTarget) -> Unit,
@@ -121,26 +149,77 @@ private fun HomeContent(
     val hero = state.hero
     LaunchedEffect(hero != null) { if (hero != null) focus.restore() }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        HeroBackdrop(hero?.media)
+    val heroRows = buildList {
+        if (state.continueWatching.dataOrNull?.isNotEmpty() == true) {
+            add(state.continueWatching.dataOrNull.orEmpty().map { it.media })
+        }
+        state.catalogRows
+            .filter { it.state is UiState.Content }
+            .take(2)
+            .forEach { row -> add(row.state.dataOrNull.orEmpty()) }
+    }
+    val heroPage = hero?.media?.let { media ->
+        heroRows.indexOfFirst { row -> row.any { it.id == media.id } }.takeIf { it >= 0 }
+    }
+    val favoriteIds = state.favorites.dataOrNull.orEmpty().mapTo(mutableSetOf()) { it.id }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val heroHeight = maxHeight * 0.6f
+        val topBarHeight = DarkFlixSpacing.TopBarTop + DarkFlixSpacing.TopBarHeight
+        val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+
         LazyColumn(
+            state = LocalHomeListState.current ?: rememberLazyListState(),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
         ) {
             item(key = "hero") {
-                if (hero != null) {
-                    HeroBanner(
-                        hero = hero,
-                        focus = focus,
-                        onPlay = { viewModel.open(hero.media) { onPlay(hero.playAction.target) } },
-                        onDetails = { viewModel.open(hero.media) { onOpenDetails(hero.media.id) } },
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroHeight + topBarHeight)
+                        .alignToViewportTop(viewportHeightPx),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .padding(top = topBarHeight),
+                    ) {
+                        HeroBackdrop(hero?.media, Modifier.fillMaxSize())
+                    }
+                    Column {
+                        topBarContent?.invoke()
+                        if (hero != null) {
+                            HeroBanner(
+                                hero = hero,
+                                focus = focus,
+                                height = heroHeight,
+                                pageIndex = heroPage,
+                                pageCount = heroRows.size,
+                                isFavorite = hero.media.id in favoriteIds,
+                                onPlay = { viewModel.open(hero.media) { onPlay(hero.playAction.target) } },
+                                onToggleFavorite = { viewModel.toggleFavorite(hero.media) },
+                                onDetails = { viewModel.open(hero.media) { onOpenDetails(hero.media.id) } },
+                            )
+                        }
+                    }
                 }
             }
             continueWatchingRow(state.continueWatching, focus, viewModel, onPlay)
+            val heroSections = state.catalogRows
+                .filter { it.state is UiState.Content }
+                .take(2)
+                .mapTo(mutableSetOf()) { it.section }
             state.catalogRows.forEach { row ->
-                catalogRow(row, focus, viewModel, onOpenDetails, onSeeAll)
+                catalogRow(
+                    row = row,
+                    focus = focus,
+                    viewModel = viewModel,
+                    onOpenDetails = onOpenDetails,
+                    onSeeAll = onSeeAll,
+                    updatesHero = row.section in heroSections,
+                )
             }
             mediaRow(
                 key = "favorites",
@@ -149,6 +228,7 @@ private fun HomeContent(
                 focus = focus,
                 viewModel = viewModel,
                 onOpenDetails = onOpenDetails,
+                updatesHero = false,
             )
         }
     }
@@ -156,32 +236,44 @@ private fun HomeContent(
 
 /** Full-width artwork of the hero title, faded into the background. */
 @Composable
-private fun HeroBackdrop(media: Media?) {
-    Crossfade(targetState = media, label = "hero-backdrop") { current ->
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(HERO_HEIGHT),
-        ) {
-            if (current != null && backdropUrls(current).isNotEmpty()) {
-                FallbackImage(
-                    urls = backdropUrls(current),
-                    contentDescription = null,
-                    fallbackLabel = "",
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.horizontalGradient(0f to DarkFlixBackground, 0.65f to DarkFlixBackground.copy(alpha = 0.2f))),
+private fun HeroBackdrop(media: Media?, modifier: Modifier = Modifier) {
+    Box(modifier = modifier) {
+        if (media != null && backdropUrls(media).isNotEmpty()) {
+            FallbackImage(
+                urls = backdropUrls(media),
+                contentDescription = null,
+                fallbackLabel = "",
+                modifier = Modifier.fillMaxSize(),
             )
+        } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(0.45f to DarkFlixBackground.copy(alpha = 0f), 1f to DarkFlixBackground)),
+                    .background(Brush.verticalGradient(listOf(Void, Dusk))),
+            )
+            Eclipse(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 80.dp)
+                    .size(180.dp),
             )
         }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0f to Void,
+                        0.35f to Void,
+                        1f to Void.copy(alpha = 0f),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(0.45f to Void.copy(alpha = 0f), 1f to Void)),
+        )
     }
 }
 
@@ -189,59 +281,132 @@ private fun HeroBackdrop(media: Media?) {
 private fun HeroBanner(
     hero: HeroItem,
     focus: FocusMemory,
+    height: Dp,
+    pageIndex: Int?,
+    pageCount: Int,
+    isFavorite: Boolean,
     onPlay: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onDetails: () -> Unit,
 ) {
     val media = hero.media
-    Column(
-        modifier = Modifier
-            // Width in dp, not an end margin: a fixed 640 dp margin left only ~190 dp on a 960 dp wide
-            // (1080p at xhdpi) screen, which squeezed the synopsis and cut the "Détails" button.
-            .widthIn(max = HERO_TEXT_MAX_WIDTH)
-            .height(HERO_CONTENT_HEIGHT)
-            .padding(start = DarkFlixSpacing.ScreenHorizontal, top = 64.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = media.title,
-            style = MaterialTheme.typography.displayLarge,
-            color = DarkFlixTextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val meta = MediaFormat.metadataLine(media)
-        if (meta.isNotBlank()) {
-            Text(text = meta, style = MaterialTheme.typography.labelLarge, color = DarkFlixTextSecondary, maxLines = 1)
-        }
-        if (media.synopsis.isNotBlank()) {
+    val typeAndGenres = listOfNotNull(
+        media.badgeLabel,
+        media.genres.take(3).joinToString(", ").takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+    val rating = MediaFormat.rating(media.rating)
+    val duration = when {
+        media.seasons.isNotEmpty() -> "${media.seasons.size} saison${if (media.seasons.size == 1) "" else "s"}"
+        else -> MediaFormat.runtime(media.runtimeMinutes)
+    }
+    val metadata = listOfNotNull(media.releaseYear?.toString(), duration).joinToString(" · ")
+
+    Box(modifier = Modifier.fillMaxWidth().height(height)) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .widthIn(max = HERO_TEXT_MAX_WIDTH)
+                .height(height)
+                .padding(start = DarkFlixSpacing.ScreenHorizontal, top = HERO_CONTENT_TOP),
+            verticalArrangement = Arrangement.spacedBy(HERO_CONTENT_GAP),
+        ) {
             Text(
-                text = media.synopsis,
-                style = MaterialTheme.typography.bodyLarge,
-                color = DarkFlixTextSecondary,
-                maxLines = 3,
+                text = "— À LA UNE",
+                style = DarkFlixEyebrowStyle,
+                color = Ember,
+                maxLines = 1,
+            )
+            if (typeAndGenres.isNotBlank()) {
+                Text(
+                    text = typeAndGenres,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Mist,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = media.title.uppercase(),
+                style = MaterialTheme.typography.displayLarge,
+                color = Bone,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (rating != null || metadata.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (rating != null) {
+                        Text(text = rating, style = MaterialTheme.typography.labelLarge, color = Corona, maxLines = 1)
+                    }
+                    if (metadata.isNotBlank()) {
+                        Text(text = metadata, style = MaterialTheme.typography.labelLarge, color = BoneSoft, maxLines = 1)
+                    }
+                }
+            }
+            if (media.synopsis.isNotBlank()) {
+                Text(
+                    text = media.synopsis,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = BoneSoft,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val action = hero.playAction
+                DarkFlixButton(
+                    text = if (action.isResume) "Reprendre" else "Lecture",
+                    onClick = onPlay,
+                    icon = Icons.Filled.PlayArrow,
+                    style = DarkFlixButtonStyle.Primary,
+                    modifier = Modifier.focusMemory(focus, HERO_PLAY_KEY, isDefault = true),
+                )
+                DarkFlixButton(
+                    text = if (isFavorite) "Dans ma liste" else "+ Ma liste",
+                    onClick = onToggleFavorite,
+                    icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    modifier = Modifier.focusMemory(focus, "hero-favorite"),
+                )
+                DarkFlixButton(
+                    text = "Détails",
+                    onClick = onDetails,
+                    icon = Icons.Filled.Info,
+                    modifier = Modifier.focusMemory(focus, "hero-details"),
+                )
+            }
         }
-        Row(
-            modifier = Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            val action = hero.playAction
-            DarkFlixButton(
-                text = if (action.isResume) "Reprendre" else "Lecture",
-                onClick = onPlay,
-                icon = Icons.Filled.PlayArrow,
-                style = DarkFlixButtonStyle.Primary,
-                modifier = Modifier.focusMemory(focus, HERO_PLAY_KEY, isDefault = true),
-            )
-            DarkFlixButton(
-                text = "Détails",
-                onClick = onDetails,
-                icon = Icons.Filled.Info,
-                modifier = Modifier.focusMemory(focus, "hero-details"),
-            )
+        if (pageIndex != null && pageCount > 0) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = DarkFlixSpacing.ScreenHorizontal, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                repeat(pageCount) { index ->
+                    Box(
+                        modifier = Modifier
+                            .size(width = 18.dp, height = 3.dp)
+                            .clip(CircleShape)
+                            .background(if (index == pageIndex) Ember else Glass15),
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun HomeSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.headlineMedium,
+        color = Bone,
+        modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
@@ -251,13 +416,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
     onPlay: (PlayTarget) -> Unit,
 ) {
     val items = (state as? UiState.Content)?.data ?: return
+    if (items.isEmpty()) return
     item(key = "continue") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeader("Continuer à regarder")
+            HomeSectionHeader("Reprendre")
             LazyRow(
                 modifier = Modifier.focusRestorer(),
                 contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+                horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
             ) {
                 items(items, key = { it.media.id }) { item ->
                     ContinueWatchingCard(
@@ -282,6 +448,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogRow(
     viewModel: HomeViewModel,
     onOpenDetails: (String) -> Unit,
     onSeeAll: (CatalogSection, String) -> Unit,
+    updatesHero: Boolean,
 ) {
     mediaRow(
         key = "row:${row.section.name}",
@@ -292,6 +459,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.catalogRow(
         onOpenDetails = onOpenDetails,
         onRetry = { viewModel.retry(row.section) },
         onSeeAll = { onSeeAll(row.section, row.title) },
+        updatesHero = updatesHero,
     )
 }
 
@@ -305,11 +473,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
     onOpenDetails: (String) -> Unit,
     onRetry: (() -> Unit)? = null,
     onSeeAll: (() -> Unit)? = null,
+    updatesHero: Boolean = true,
 ) {
     if (state is UiState.Empty) return
     item(key = key) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeader(title)
+            HomeSectionHeader(title)
             when (state) {
                 UiState.Loading -> RowSkeleton(modifier = Modifier.padding(vertical = 8.dp))
                 is UiState.Error -> if (onRetry != null) {
@@ -318,20 +487,20 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = DarkFlixTextSecondary,
+                        color = BoneSoft,
                         modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
                     )
                 }
                 is UiState.Content -> LazyRow(
                     modifier = Modifier.focusRestorer(),
                     contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ItemGap),
+                    horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
                 ) {
                     items(state.data, key = { it.id }) { media ->
                         MediaPosterCard(
                             media = media,
                             onClick = { viewModel.open(media) { onOpenDetails(media.id) } },
-                            onFocused = { viewModel.onItemFocused(media) },
+                            onFocused = if (updatesHero) ({ viewModel.onItemFocused(media) }) else null,
                             modifier = Modifier.focusMemory(focus, "$key:${media.id}"),
                         )
                     }
@@ -348,7 +517,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
 }
 
 private const val HERO_PLAY_KEY = "hero-play"
-private val HERO_HEIGHT = 520.dp
-private val HERO_CONTENT_HEIGHT = 380.dp
-/** Text column of the hero banner: wide enough for the synopsis and both buttons, narrow enough to show the backdrop. */
-private val HERO_TEXT_MAX_WIDTH = 560.dp
+private val HERO_CONTENT_TOP = 24.dp
+private val HERO_CONTENT_GAP = 6.dp
+private val HERO_TEXT_MAX_WIDTH = 500.dp
