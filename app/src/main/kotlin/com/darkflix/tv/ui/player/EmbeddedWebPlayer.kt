@@ -1,6 +1,7 @@
 package com.darkflix.tv.ui.player
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.view.KeyEvent
 import android.os.Message
 import android.view.ViewGroup
@@ -53,13 +54,15 @@ enum class EmbedFailure(val message: String) {
     RENDERER_GONE("Le lecteur web s’est arrêté de façon inattendue."),
     REFUSED("Adresse du lecteur web refusée (hôte, protocole ou port non autorisé)."),
     LOAD_ERROR("Le lecteur web est injoignable. Essayez une autre source."),
+    REDIRECTED("Le lecteur web renvoie vers un autre site. Essayez une autre source."),
 }
 
 /**
  * Plays a [com.darkflix.tv.provider.StreamKind.WEB_EMBED] source in a WebView.
  *
  * - Navigation stays on the embed host (and its subdomains), https only: links to other sites,
- *   pop-ups and redirects elsewhere are ignored.
+ *   pop-ups and redirects elsewhere are ignored. A redirect of the page itself before anything is shown is reported
+ *   as a failure, since nothing would ever show.
  * - The WebView is destroyed when this composable leaves (stopLoading, about:blank, destroy).
  * - When [adBlockEnabled] is true, every request to a host of [AdBlocker] (page, scripts, frames,
  *   images, XHR) gets an empty response. Blocked URLs are never logged; only a count is kept in
@@ -170,6 +173,12 @@ fun EmbeddedWebPlayer(
                                     currentOnFailure(EmbedFailure.LOAD_ERROR)
                                 }
                             },
+                            onRedirectedAway = {
+                                if (failed == null) {
+                                    failed = EmbedFailure.REDIRECTED
+                                    currentOnFailure(EmbedFailure.REDIRECTED)
+                                }
+                            },
                             onRendererGone = {
                                 holder.rendererGone = true
                                 failed = EmbedFailure.RENDERER_GONE
@@ -275,15 +284,29 @@ private class RestrictedClient(
     private val onAdBlocked: () -> Unit,
     private val onLoaded: () -> Unit,
     private val onLoadError: () -> Unit,
+    private val onRedirectedAway: () -> Unit,
     private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
+    private var pageShown = false
+
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        if (url != "about:blank") pageShown = true
+    }
+
     /** The page itself (not an image or a script) could not be loaded: DNS failure, refused connection... */
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
         if (request.isForMainFrame) onLoadError()
     }
 
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-        !StreamMedia.isEmbedNavigationAllowed(allowedHosts, request.url.toString())
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val target = request.url.toString()
+        // Before Android 7 a redirect cannot be told apart from another navigation: the timeout stays in charge.
+        val redirect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && request.isRedirect
+        if (StreamMedia.isDeadEndRedirect(allowedHosts, target, request.isForMainFrame, redirect, pageShown)) {
+            view.post(onRedirectedAway)
+        }
+        return !StreamMedia.isEmbedNavigationAllowed(allowedHosts, target)
+    }
 
     override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
         if (url != "about:blank" && !StreamMedia.isEmbedNavigationAllowed(allowedHosts, url)) {
@@ -307,6 +330,7 @@ private class RestrictedClient(
 
     override fun onPageFinished(view: WebView, url: String) {
         if (url == "about:blank") return
+        pageShown = true
         onLoaded()
         view.evaluateJavascript(EmbedHardening.POPUP_GUARD_SCRIPT, null)
         if (adBlockEnabled()) {

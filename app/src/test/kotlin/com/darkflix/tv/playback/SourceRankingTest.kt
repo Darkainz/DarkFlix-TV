@@ -84,6 +84,22 @@ class SourceRankingTest {
     }
 
     @Test
+    fun `only a refused main frame redirect before anything is shown is a dead end`() {
+        val hosts = setOf("player.example")
+        val elsewhere = "https://other.example/e/1"
+        fun deadEnd(url: String, mainFrame: Boolean = true, redirect: Boolean = true, shown: Boolean = false) =
+            StreamMedia.isDeadEndRedirect(hosts, url, mainFrame, redirect, shown)
+
+        assertTrue(deadEnd(elsewhere))
+        assertFalse(deadEnd("https://cdn.player.example/e/1"))
+        // Ads inside the player or after it loaded stay silently ignored: the source may well be working.
+        // "shown" starts at the first visible commit, earlier than the load event.
+        assertFalse(deadEnd(elsewhere, mainFrame = false))
+        assertFalse(deadEnd(elsewhere, redirect = false))
+        assertFalse(deadEnd(elsewhere, shown = true))
+    }
+
+    @Test
     fun `unavailable sources rank after playable options`() {
         val unavailable = source("a", "missing", quality = "4K").copy(
             url = "",
