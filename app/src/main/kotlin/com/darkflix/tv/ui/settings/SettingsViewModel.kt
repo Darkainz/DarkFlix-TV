@@ -151,6 +151,10 @@ class SettingsViewModel(
             Choice("Par défaut", null),
             Choice("Français", "fr"),
             Choice("Anglais", "en"),
+            Choice("Espagnol", "es"),
+            Choice("Allemand", "de"),
+            Choice("Italien", "it"),
+            Choice("Portugais", "pt"),
             Choice("Japonais", "ja"),
         )
 

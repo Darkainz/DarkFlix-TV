@@ -58,6 +58,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
+import com.darkflix.tv.playback.EmbedLanguage
 import com.darkflix.tv.playback.VideoFit
 import androidx.media3.ui.AspectRatioFrameLayout
 import android.media.audiofx.LoudnessEnhancer
@@ -174,15 +175,40 @@ private fun EmbedContent(
     Box(Modifier.fillMaxSize().background(DfxBackground)) {
         // Keyed by source: "Source suivante" may bring another embed, which needs a fresh WebView.
         key(source.providerId, source.id, source.url) {
-            if (state.error == null) {
+            val wanted = playerSettings.preferredSubtitleLanguage.takeIf { playerSettings.subtitlesEnabled }
+            var language by remember { mutableStateOf(wanted) }
+            val resume = remember { WebResume() }
+            var fallback by remember { mutableStateOf(wanted) }
+            var panelOpen by remember { mutableStateOf(false) }
+            // Reloading closes the player's panel, so the new language is applied once the user has left it.
+            LaunchedEffect(wanted, panelOpen) {
+                if (panelOpen || wanted == language) return@LaunchedEffect
+                if (EmbedLanguage.apply(source.url, wanted) != EmbedLanguage.apply(source.url, language)) {
+                    fallback = language
+                    resume.reloading = true
+                }
+                language = wanted
+            }
+            val url = EmbedLanguage.apply(source.url, language)
+            if (state.error == null) key(url) {
                 EmbeddedWebPlayer(
-                    url = source.url,
+                    url = url,
                     headers = source.headers,
+                    resume = resume,
+                    onPanelOpen = { panelOpen = it },
                     onBack = onBack,
                     title = state.request?.media?.title.orEmpty(),
                     season = state.request?.season,
                     episode = state.request?.episode,
-                    onFailure = { failure -> viewModel.reportEmbedFailure(failure.message) },
+                    onFailure = { failure ->
+                        // A page that fails to come back in another language is not a dead source.
+                        if (resume.reloading) {
+                            resume.reloading = false
+                            language = fallback
+                        } else {
+                            viewModel.reportEmbedFailure(failure.message)
+                        }
+                    },
                     allowedNavigationHosts = source.navigationAllowedHosts,
                     adBlockEnabled = playerSettings.adBlockEnabled,
                     playerSettings = playerSettings,

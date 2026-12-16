@@ -3,7 +3,7 @@ package com.darkflix.tv.playback
 /** State of the video found inside an embedded page. */
 data class EmbedPlayback(val positionMs: Long, val durationMs: Long, val isPlaying: Boolean)
 
-/** Subtitle tracks of the page's video; [active] is -1 when none is shown. */
+/** Subtitle or audio tracks of the page's video; [active] is -1 when none is shown. */
 data class EmbedTracks(val labels: List<String> = emptyList(), val active: Int = -1)
 
 /**
@@ -33,10 +33,18 @@ object EmbedRemote {
     /** Shows the subtitle track at [index], or none when negative. */
     fun track(index: Int): String = "track:$index"
 
+    /** Plays the audio track at [index] of the list the page reported. */
+    fun audio(index: Int): String = "audio:$index"
+
     /** Parses "tracks\nactive\nlabel…" sent by the page; null for any other message. */
-    fun parseTracks(message: String?): EmbedTracks? {
+    fun parseTracks(message: String?): EmbedTracks? = parseList("tracks", message)
+
+    /** Same as [parseTracks], for the page's audio tracks. */
+    fun parseAudios(message: String?): EmbedTracks? = parseList("audios", message)
+
+    private fun parseList(header: String, message: String?): EmbedTracks? {
         val lines = message?.split('\n') ?: return null
-        if (lines.size < 2 || lines[0] != "tracks") return null
+        if (lines.size < 2 || lines[0] != header) return null
         val labels = lines.drop(2).take(MAX_TRACKS).map { it.take(MAX_LABEL) }
         val active = lines[1].toIntOrNull()?.takeIf { it in labels.indices } ?: -1
         return EmbedTracks(labels, active)
@@ -71,6 +79,18 @@ object EmbedRemote {
             .filter(v => v.readyState > 0 && isFinite(v.duration))
             .sort((a, b) => b.duration - a.duration)[0];
           let unmute = false;
+          // Vidrift draws its own tracks: its documented messages list and select them.
+          const vidrift = location.hostname === 'embed.vidrift.net';
+          let player = null;
+          if (vidrift) {
+            window.addEventListener('message', event => {
+              if (event.origin === location.origin && event.data && event.data.type === 'vidrift:state') player = event.data;
+            });
+          }
+          const tell = message => window.postMessage(message, location.origin);
+          const options = list => (Array.isArray(list) ? list : []).filter(o => o && o.value !== 'off');
+          const send = (header, entries, active) => remote.postMessage([header, active]
+            .concat(entries.map(t => String(t).replace(/\s+/g, ' '))).join('\n'));
           const textTracks = v => [...v.textTracks].filter(t => t.kind === 'subtitles' || t.kind === 'captions');
           const play = v => { const p = v.play(); if (p && p.catch) p.catch(() => {}); };
           // Chosen speed and fit, put back when the frame loads another video.
@@ -93,10 +113,18 @@ object EmbedRemote {
               v.muted = false;
               v.volume = 1;
             }
+            if (vidrift && !player) tell({ type: 'vidrift:get-state' });
             const tracks = textTracks(v);
+            const subtitles = player ? options(player.subtitles) : [];
+            const audios = player ? options(player.audios) : [];
             // Posted even when empty, so that a new video does not keep the previous one's list.
-            remote.postMessage(['tracks', tracks.findIndex(t => t.mode === 'showing')]
-              .concat(tracks.map((t, i) => (t.label || t.language || 'Piste ' + (i + 1)).replace(/\s+/g, ' '))).join('\n'));
+            if (subtitles.length) {
+              send('tracks', subtitles.map(o => o.label || o.value), subtitles.findIndex(o => o.value === player.subtitle));
+            } else {
+              send('tracks', tracks.map((t, i) => t.label || t.language || 'Piste ' + (i + 1)),
+                tracks.findIndex(t => t.mode === 'showing'));
+            }
+            send('audios', audios.map(o => o.label || o.value), audios.findIndex(o => o.value === player.audio));
             remote.postMessage(v.currentTime + ':' + v.duration + ':' + (v.paused ? 1 : 0));
           };
           remote.onmessage = event => {
@@ -122,7 +150,15 @@ object EmbedRemote {
               }
             } else if (command.startsWith('track:')) {
               const wanted = Number(command.slice(6));
-              textTracks(v).forEach((t, i) => { t.mode = i === wanted ? 'showing' : 'disabled'; });
+              const subtitles = player ? options(player.subtitles) : [];
+              if (subtitles.length) {
+                tell({ type: 'vidrift:set', subtitle: wanted < 0 ? 'off' : subtitles[wanted]?.value });
+              } else {
+                textTracks(v).forEach((t, i) => { t.mode = i === wanted ? 'showing' : 'disabled'; });
+              }
+            } else if (command.startsWith('audio:')) {
+              const chosen = player && options(player.audios)[Number(command.slice(6))];
+              if (chosen) tell({ type: 'vidrift:set', audio: chosen.value });
             } else if (command.startsWith('seek:')) {
               const seconds = Number(command.slice(5));
               if (isFinite(seconds)) v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds));

@@ -6,6 +6,8 @@ import android.view.KeyEvent
 import android.content.Context
 import android.os.Message
 import com.darkflix.tv.playback.EmbedRemote
+import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.playback.EmbedLanguage
 import com.darkflix.tv.playback.VideoFit
 import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
 import com.darkflix.tv.playback.PlayerSettings
@@ -105,6 +107,10 @@ fun EmbeddedWebPlayer(
     playerSettings: PlayerSettings = PlayerSettings(),
     onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit = {},
     onChooseSource: () -> Unit = {},
+    /** Kept by the caller across a reload of the same video. */
+    resume: WebResume = remember { WebResume() },
+    /** Told when the player's bar is being navigated (a button or the settings panel is selected). */
+    onPanelOpen: (Boolean) -> Unit = {},
     /** When set, the first HLS manifest the page asks for is reported here so it can be played natively. */
     onStreamCaptured: ((CapturedStream) -> Unit)? = null,
 ) {
@@ -123,12 +129,15 @@ fun EmbeddedWebPlayer(
         StreamMedia.embedNavigationHosts(url, allowedNavigationHosts)
     }
     val holder = remember(url) { WebViewHolder() }
-    val remote = remember(url) { WebRemote() }
+    val remote = remember(url) { WebRemote(resume, EmbedLanguage.supports(url)) }
     SideEffect {
         remote.onSettings = onSettings
         remote.onChooseSource = onChooseSource
         remote.apply(playerSettings)
     }
+    val panelOpen = remote.menu != WebMenu()
+    val currentOnPanelOpen by rememberUpdatedState(onPanelOpen)
+    LaunchedEffect(panelOpen) { currentOnPanelOpen(panelOpen) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, holder) {
@@ -239,18 +248,32 @@ private class RemoteWebView(context: Context, private val remote: WebRemote) : W
         remote.handleKey(event.keyCode, event) || super.dispatchKeyEvent(event)
 }
 
+/** What a reload of the same video (another subtitle language) must not lose. */
+class WebResume {
+    var positionMs = 0L
+    var speed = 1f
+
+    /** True from the reload until the video plays again. */
+    var reloading = false
+}
+
 /**
  * D-pad control of the video inside the page (see [EmbedRemote]) and of DarkFlix's bar over it. While no
  * video has started, keys go to the page, which may need them for its own play button or check.
  */
-private class WebRemote {
+private class WebRemote(private val resume: WebResume, val languageSupported: Boolean) {
     var playback by mutableStateOf<EmbedPlayback?>(null)
         private set
     var tracks by mutableStateOf(EmbedTracks())
         private set
+    var audios by mutableStateOf(EmbedTracks())
+        private set
+
+    /** Where to go back to after a reload; 0 once dealt with. */
+    private var pendingResumeMs = resume.positionMs
     var menu by mutableStateOf(WebMenu())
         private set
-    var speed by mutableStateOf(1f)
+    var speed by mutableStateOf(resume.speed)
         private set
 
     /** Bumped by every handled key, so the bar shows again. */
@@ -287,6 +310,11 @@ private class WebRemote {
                 if (reply == frame) tracks = pageTracks
                 return@addWebMessageListener
             }
+            val pageAudios = EmbedRemote.parseAudios(message.data)
+            if (pageAudios != null) {
+                if (reply == frame) audios = pageAudios
+                return@addWebMessageListener
+            }
             val report = EmbedRemote.parse(message.data) ?: return@addWebMessageListener
             val now = SystemClock.elapsedRealtime()
             // Several frames can hold a video: keep the longest one while it still reports.
@@ -299,6 +327,17 @@ private class WebRemote {
             if (reply == frame || selects) {
                 if (selects) {
                     tracks = EmbedTracks()
+                    audios = EmbedTracks()
+                    // Once, and only forward: the page may already resume on its own.
+                    // Settled by the first video that can hold the position (an advert cannot).
+                    val target = pendingResumeMs
+                    if (target < report.durationMs || report.durationMs >= SHORT_VIDEO_MS) {
+                        if (target < report.durationMs && target - report.positionMs > RESUME_TOLERANCE_MS) {
+                            reply.postMessage(EmbedRemote.seek(target - report.positionMs))
+                        }
+                        pendingResumeMs = 0L
+                    }
+                    resume.reloading = false
                     reply.postMessage(EmbedRemote.UNMUTE)
                     reply.postMessage(EmbedRemote.fit(settings.videoFit.css))
                     reply.postMessage(EmbedRemote.rate(speed))
@@ -306,6 +345,7 @@ private class WebRemote {
                 frame = reply
                 lastReportAt = now
                 playback = report
+                if (pendingResumeMs == 0L) resume.positionMs = report.positionMs
                 reports++
             }
         }
@@ -383,6 +423,7 @@ private class WebRemote {
         when (row) {
             WebRow.SPEED -> {
                 speed = cycle(PLAYBACK_SPEEDS, speed, delta)
+                resume.speed = speed
                 target.postMessage(EmbedRemote.rate(speed))
             }
             WebRow.FIT -> onSettings { it.copy(videoFit = cycle(VideoFit.entries, it.videoFit, delta)) }
@@ -391,6 +432,19 @@ private class WebRemote {
                 val next = cycle(listOf(-1) + tracks.labels.indices, tracks.active, delta)
                 tracks = tracks.copy(active = next)
                 target.postMessage(EmbedRemote.track(next))
+            }
+            WebRow.LANGUAGE -> if (languageSupported) {
+                onSettings {
+                    it.copy(
+                        preferredSubtitleLanguage = EmbedLanguage.step(it.preferredSubtitleLanguage, it.subtitlesEnabled, delta),
+                        subtitlesEnabled = true,
+                    )
+                }
+            }
+            WebRow.AUDIO -> if (audios.labels.size > 1) {
+                val next = cycle(audios.labels.indices.toList(), audios.active, delta)
+                audios = audios.copy(active = next)
+                target.postMessage(EmbedRemote.audio(next))
             }
             WebRow.SOURCE -> Unit
         }
@@ -437,6 +491,12 @@ private fun WebRemoteBar(
                     } else {
                         remote.tracks.labels.getOrNull(remote.tracks.active) ?: "Désactivés"
                     }
+                    WebRow.LANGUAGE -> when {
+                        !remote.languageSupported -> null
+                        !remote.settings.subtitlesEnabled -> "Désactivés"
+                        else -> PlaybackFormatting.languageLabel(remote.settings.preferredSubtitleLanguage) ?: "Par défaut"
+                    }
+                    WebRow.AUDIO -> remote.audios.labels.takeIf { it.size > 1 }?.getOrNull(remote.audios.active)
                     WebRow.SPEED -> speedLabel(remote.speed)
                     WebRow.FIT -> remote.settings.videoFit.label
                     WebRow.STEP -> "${remote.settings.seekStepSeconds} s"
@@ -605,6 +665,7 @@ private const val HINT_VISIBLE_MS = 4_000L
 private const val REMOTE_BAR_VISIBLE_MS = 4_000L
 private const val STALE_REPORT_MS = 2_000L
 private const val MENU_VISIBLE_MS = 8_000L
+private const val RESUME_TOLERANCE_MS = 5_000L
 private const val SHORT_VIDEO_MS = 10 * 60_000L
 
 private val AUTOPLAY_SCRIPT = """
