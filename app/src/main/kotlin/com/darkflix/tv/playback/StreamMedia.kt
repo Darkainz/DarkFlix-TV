@@ -93,6 +93,18 @@ object StreamMedia {
         return allowedHosts.mapNotNull(::normalizeHost).any { hostMatches(target, it) }
     }
 
+    /**
+     * Whether refusing this navigation leaves the embed with nothing to show: the server is redirecting the
+     * page itself elsewhere before anything was shown. Later or in-frame navigations (ads) do not count.
+     */
+    fun isDeadEndRedirect(
+        allowedHosts: Set<String>,
+        targetUrl: String,
+        isMainFrame: Boolean,
+        isRedirect: Boolean,
+        pageShown: Boolean,
+    ): Boolean = isMainFrame && isRedirect && !pageShown && !isEmbedNavigationAllowed(allowedHosts, targetUrl)
+
     /** Subtitles that may be attached to the media item (valid http(s) URLs only). */
     fun playableSubtitles(source: StreamSource): List<SubtitleTrack> =
         source.subtitles.filter { isAllowedUrl(it.url, StreamKind.PROGRESSIVE) }
