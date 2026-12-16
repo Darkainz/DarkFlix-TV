@@ -381,6 +381,8 @@ private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modif
             ) {
                 val name = when (row) {
                     WebRow.SUBTITLES -> "Sous-titres"
+                    WebRow.LANGUAGE -> "Langue des sous-titres"
+                    WebRow.AUDIO -> "Langue audio"
                     WebRow.SPEED -> "Vitesse"
                     WebRow.FIT -> "Image"
                     WebRow.STEP -> "Saut"
@@ -388,7 +390,7 @@ private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modif
                 }
                 Text(name, style = MaterialTheme.typography.bodyMedium, color = color)
                 Text(
-                    if (row == WebRow.SOURCE) "›" else values(row)?.let { "‹ $it ›" } ?: "Gérés par la page",
+                    if (row == WebRow.SOURCE) "›" else values(row)?.let { "‹ $it ›" } ?: if (row == WebRow.SUBTITLES) "Gérés par la page" else "Non proposé ici",
                     style = MaterialTheme.typography.bodyMedium,
                     color = color,
                 )

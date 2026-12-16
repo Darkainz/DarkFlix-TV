@@ -6,7 +6,7 @@ package com.darkflix.tv.ui.player
  */
 internal enum class WebButton { PLAY, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS }
 
-internal enum class WebRow { SUBTITLES, SPEED, FIT, STEP, SOURCE }
+internal enum class WebRow { SUBTITLES, LANGUAGE, AUDIO, SPEED, FIT, STEP, SOURCE }
 
 internal enum class WebKey { UP, DOWN, LEFT, RIGHT, OK, BACK }
 
