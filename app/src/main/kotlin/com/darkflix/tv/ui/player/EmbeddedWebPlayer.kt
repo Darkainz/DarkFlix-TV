@@ -245,10 +245,13 @@ private fun WebView.configure(cleanOverlays: Boolean) {
         setAcceptCookie(true)
         setAcceptThirdPartyCookies(this@configure, true)
     }
-    // The pop-up guard and the overlay cleaner also have to run inside the player's nested frames.
+    // The pop-up guard, the overlay cleaner and the autoplay also have to run inside the player's nested frames.
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-        val scripts = if (cleanOverlays) listOf(EmbedHardening.POPUP_GUARD_SCRIPT, EmbedHardening.FRAME_OVERLAY_SCRIPT)
-        else listOf(EmbedHardening.POPUP_GUARD_SCRIPT)
+        val scripts = buildList {
+            add(EmbedHardening.POPUP_GUARD_SCRIPT)
+            if (cleanOverlays) add(EmbedHardening.FRAME_OVERLAY_SCRIPT)
+            add(EmbedHardening.FRAME_AUTOPLAY_SCRIPT)
+        }
         scripts.forEach { WebViewCompat.addDocumentStartJavaScript(this, it, setOf("*")) }
     }
 }
