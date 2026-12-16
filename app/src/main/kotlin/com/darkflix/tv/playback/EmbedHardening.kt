@@ -107,12 +107,48 @@ object EmbedHardening {
     """.trimIndent()
 
     /**
+     * Starts playback in EVERY frame (embeds nest the real player in an iframe, out of reach of a script
+     * run in the top page). Every second, for about a minute: a paused video with data is played; when the
+     * browser still refuses, the player's own big "play" button is clicked, once. Stops as soon as a video
+     * plays. Ad layers are removed by [FRAME_OVERLAY_SCRIPT]; only well-known player play buttons are clicked.
+     */
+    val FRAME_AUTOPLAY_SCRIPT: String = """
+        (() => {
+          if (window.__dfxAutoplay) return;
+          window.__dfxAutoplay = true;
+          // In priority order: JW Player's first container is its "rewind" icon, so the display icon comes first.
+          const PLAY_BUTTONS = ['.jw-icon-display', '.vjs-big-play-button', '.plyr__control--overlaid', '.ytp-large-play-button',
+            '.fp-play', '.play-button', 'button[aria-label="Play" i]', '[aria-label="Play video" i]'];
+          let tries = 0, steady = 0, clicked = false;
+          const tick = () => {
+            const videos = [...document.querySelectorAll('video')];
+            if (videos.some(v => !v.paused && v.currentTime > 0)) {
+              if (++steady >= 5) clearInterval(timer);
+              return;
+            }
+            steady = 0;
+            videos.forEach(v => {
+              if (v.paused && v.readyState >= 1) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+            });
+            if (!clicked && tries >= 2) {
+              for (const sel of PLAY_BUTTONS) {
+                const btn = document.querySelector(sel);
+                if (btn) { clicked = true; btn.click(); break; }
+              }
+            }
+            if (++tries > 60) clearInterval(timer);
+          };
+          const timer = setInterval(tick, 1000);
+        })();
+    """.trimIndent()
+
+    /**
      * CSS rules for sites whose pages are known to put their own pop-up layers over the video, keyed by
      * host (subdomains match). Only selectors of overlays are listed, never the player itself.
      */
     val SITE_HIDE_SELECTORS: Map<String, List<String>> = mapOf(
         "vidnest.fun" to listOf(".popup-selector", "#overlay-id"),
-        "frembed.uno" to listOf(".popup-selector"),
+        "frembed.cv" to listOf(".popup-selector"),
     )
 
     /** `<style>` injection script for [host], or null when no site rule applies. */
