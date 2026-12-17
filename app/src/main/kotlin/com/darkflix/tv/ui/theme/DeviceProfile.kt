@@ -30,7 +30,7 @@ fun ProvideFormFactor(content: @Composable () -> Unit) {
     val configuration = LocalConfiguration.current
     val formFactor = formFactorOf(
         uiModeType = configuration.uiMode and Configuration.UI_MODE_TYPE_MASK,
-        widthDp = configuration.screenWidthDp,
+        widthDp = configuration.smallestScreenWidthDp,
     )
     CompositionLocalProvider(LocalFormFactor provides formFactor, content = content)
 }

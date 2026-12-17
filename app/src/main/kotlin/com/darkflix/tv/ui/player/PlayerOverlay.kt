@@ -1,5 +1,12 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.ui.theme.isTv
+import com.darkflix.tv.ui.theme.LocalFormFactor
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import com.darkflix.tv.ui.components.touchTap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -70,13 +77,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 /** Top bar: the return action and, discreetly, the source being played. */
 @Composable
 internal fun PlayerTopBar(onBack: () -> Unit, sourceLabel: String? = null) {
+    val phone = !LocalFormFactor.current.isTv
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 28.dp),
+        Modifier.fillMaxWidth().padding(horizontal = if (phone) 20.dp else 48.dp, vertical = if (phone) 12.dp else 28.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
-            modifier = Modifier.size(32.dp).semantics { contentDescription = "Retour" },
+            modifier = Modifier.size(if (phone) 44.dp else 32.dp).semantics { contentDescription = "Retour" }.touchTap(onClick = onBack),
             onClick = onBack,
             shape = ButtonDefaults.shape(shape = CircleShape),
             colors = ButtonDefaults.colors(
@@ -146,6 +154,8 @@ internal class TransportActions(
     val onPlayPause: () -> Unit,
     val onSeekBy: (Long) -> Unit,
     val onTimelineFocusChanged: (Boolean) -> Unit,
+    /** Touch seek: the fraction (0..1) of the timeline that was tapped or dragged to. */
+    val onSeekToFraction: (Float) -> Unit = {},
     val onPrevious: (() -> Unit)?,
     val onNext: (() -> Unit)?,
     val onOpenSettings: (subtitles: Boolean) -> Unit,
@@ -181,6 +191,7 @@ internal fun TransportBar(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     onFocusChanged = actions.onTimelineFocusChanged,
+                    onSeekToFraction = actions.onSeekToFraction,
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(timelineFocusRequester)
@@ -257,7 +268,7 @@ private fun PlayerButton(
     onClick: () -> Unit,
 ) {
     Button(
-        modifier = modifier.size(48.dp).semantics { contentDescription = label }.onFocusChanged { if (it.isFocused) onFocused() },
+        modifier = modifier.size(48.dp).semantics { contentDescription = label }.onFocusChanged { if (it.isFocused) onFocused() }.touchTap(onClick = onClick),
         onClick = onClick,
         shape = ButtonDefaults.shape(shape = CircleShape),
         colors = ButtonDefaults.colors(
@@ -423,11 +434,30 @@ private fun SeekBar(
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     focusable: Boolean = true,
+    onSeekToFraction: ((Float) -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val currentSeek by rememberUpdatedState(onSeekToFraction)
     Canvas(
         modifier = modifier
             .height(34.dp)
+            .then(
+                if (onSeekToFraction == null) {
+                    Modifier
+                } else {
+                    // Touch: a tap or a drag along the bar moves the playback position.
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset -> currentSeek?.invoke(touchFraction(offset.x, size.width.toFloat(), 8.dp.toPx())) }
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                currentSeek?.invoke(touchFraction(change.position.x, size.width.toFloat(), 8.dp.toPx()))
+                            }
+                        }
+                },
+            )
             .clip(RoundedCornerShape(8.dp))
             .onFocusChanged {
                 focused = it.isFocused
@@ -492,3 +522,9 @@ internal fun NoticeBanner(message: String, modifier: Modifier = Modifier) {
 }
 
 internal const val CONTROLS_HINT = "D-pad · OK pour contrôler"
+
+/** Where a touch at [x] falls on a timeline of [width] pixels with [inset] pixels of margin, from 0 to 1. */
+internal fun touchFraction(x: Float, width: Float, inset: Float): Float {
+    val track = (width - inset * 2).coerceAtLeast(1f)
+    return ((x - inset) / track).coerceIn(0f, 1f)
+}
