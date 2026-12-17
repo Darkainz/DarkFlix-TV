@@ -245,8 +245,11 @@ internal fun rankKitsuMetadata(
         if (score < MIN_KITSU_MATCH_SCORE) null else KitsuTitleMatch(candidate, score)
     }.distinctBy { it.metadata.kitsuId }
         .sortedWith(
-            compareByDescending<KitsuTitleMatch> { it.score }
+            // Scores are compared by tens: a series that begins with the typed words (86) must not fall behind a
+            // film whose alternative title merely contains them (88), or the main series drops out of the shortlist.
+            compareByDescending<KitsuTitleMatch> { it.score / 10 }
                 .thenByDescending { it.metadata.subtype.equals("TV", ignoreCase = true) }
+                .thenByDescending { it.score }
                 .thenByDescending { it.metadata.episodeCount ?: 0 }
                 .thenByDescending { it.metadata.releaseYear ?: 0 },
         )

@@ -260,6 +260,7 @@ class AnimeSamaProvider internal constructor(
             media.languageSeasonUrls.forEach { (version, languageUrl) ->
                 if (version == currentVersion) return@forEach
                 val otherSeasonUrl = safely(null) { findSeasonUrlInVersion(version, languageUrl, season) }
+                    ?: sameSeasonInVersion(seasonUrl, languageUrl)
                     ?: return@forEach
                 val otherReaders = safely(emptyList()) {
                     withContext(Dispatchers.IO) { deps.playback.listReaders(otherSeasonUrl, episodeNumber) }
@@ -294,6 +295,18 @@ class AnimeSamaProvider internal constructor(
                 ((number != null && candidate.seasonNumber == number) ||
                     candidate.name.equals(season.title, ignoreCase = true))
         }?.url
+    }
+
+    /**
+     * The season page of another version when that version's season list does not give it. The list names the
+     * current season with the link of the first version (the VF page of a season points its own entry to the
+     * VOSTFR page), so the season is searched for in vain; its address differs only by the version segment, which
+     * [languageUrl] (the page the site links for that version) shows.
+     */
+    private fun sameSeasonInVersion(seasonUrl: String, languageUrl: String): String? {
+        val segment = VERSION_SEGMENT.find(languageUrl)?.groupValues?.get(1)?.lowercase() ?: return null
+        if (!VERSION_SEGMENT.containsMatchIn(seasonUrl)) return null
+        return VERSION_SEGMENT.replace(seasonUrl, "/$segment/").takeIf { it != seasonUrl && isAnimeSamaCatalogUrl(it) }
     }
 
     private suspend fun languageSeasons(languageUrl: String): List<AnimeSamaSeason> {
@@ -356,6 +369,7 @@ class AnimeSamaProvider internal constructor(
 
     private companion object {
         const val MIN_QUERY_LENGTH = 2
+        val VERSION_SEGMENT = Regex("""/(vostfr|vf1|vf2|vf|va|vj|var|vkr|vcn|vqc)/?$""", RegexOption.IGNORE_CASE)
         const val DETAILS_CACHE_PREFIX = "anime-sama:details:v1:"
         const val EPISODES_CACHE_PREFIX = "anime-sama:episodes:v1:"
         const val LANGUAGE_CACHE_PREFIX = "anime-sama:languages:v1:"
