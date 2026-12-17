@@ -17,8 +17,7 @@ class MainActivity : ComponentActivity() {
             DarkFlixTheme {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(Void),
+                        .fillMaxSize(),
                 ) {
                     DarkFlixNavigation()
                 }

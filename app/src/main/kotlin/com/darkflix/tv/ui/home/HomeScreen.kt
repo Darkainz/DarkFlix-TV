@@ -174,7 +174,7 @@ private fun HomeContent(
             contentPadding = PaddingValues(bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
         ) {
-            item(key = "hero") {
+            item(key = "hero", contentType = "hero") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -417,7 +417,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
 ) {
     val items = (state as? UiState.Content)?.data ?: return
     if (items.isEmpty()) return
-    item(key = "continue") {
+    item(key = "continue", contentType = "row") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeSectionHeader("Reprendre")
             LazyRow(
@@ -425,7 +425,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
                 contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
             ) {
-                items(items, key = { it.media.id }) { item ->
+                items(items, key = { it.media.id }, contentType = { "continue-card" }) { item ->
                     ContinueWatchingCard(
                         media = item.media,
                         progress = item.progress,
@@ -476,7 +476,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
     updatesHero: Boolean = true,
 ) {
     if (state is UiState.Empty) return
-    item(key = key) {
+    item(key = key, contentType = "row") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeSectionHeader(title)
             when (state) {
@@ -496,7 +496,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
                     contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
                 ) {
-                    items(state.data, key = { it.id }) { media ->
+                    items(state.data, key = { it.id }, contentType = { "poster" }) { media ->
                         MediaPosterCard(
                             media = media,
                             onClick = { viewModel.open(media) { onOpenDetails(media.id) } },
@@ -505,7 +505,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
                         )
                     }
                     if (onSeeAll != null) {
-                        item(key = "see-all") {
+                        item(key = "see-all", contentType = "see-all") {
                             SeeAllCard(onClick = onSeeAll, modifier = Modifier.focusMemory(focus, "$key:see-all"))
                         }
                     }

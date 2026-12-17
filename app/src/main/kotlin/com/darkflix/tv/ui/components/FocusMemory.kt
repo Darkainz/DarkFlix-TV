@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -30,27 +31,35 @@ fun FocusRequester.requestFocusSafely(): Boolean = try {
  */
 @Stable
 class FocusMemory internal constructor(initialKey: String?) {
-    /** Key of the last focused item, or null before the user moved. */
-    var lastKey: String? by mutableStateOf(initialKey)
+    /**
+     * Key of the last focused item, or null before the user moved. Not observable: it changes on every
+     * D-pad press and must not recompose the cards.
+     */
+    var lastKey: String? = initialKey
         internal set
+
+    /** Key that carries the requester; follows [lastKey] only when [restore] runs. */
+    private var targetKey: String? by mutableStateOf(initialKey)
 
     internal val requester = FocusRequester()
 
     /** True when [key] should carry the requester: the remembered item, or the default one. */
     internal fun isTarget(key: String, isDefault: Boolean): Boolean =
-        if (lastKey != null) key == lastKey else isDefault
+        if (targetKey != null) key == targetKey else isDefault
 
     /**
      * Gives the focus to the remembered item (or the default one). Waits a few frames for lazy lists to
      * compose; when the remembered item no longer exists, falls back to the default item.
      */
     suspend fun restore() {
+        targetKey = lastKey
         repeat(RETRY_FRAMES) {
             if (requester.requestFocusSafely()) return
             withFrameNanos { }
         }
         if (lastKey != null) {
             lastKey = null
+            targetKey = null
             repeat(RETRY_FRAMES) {
                 if (requester.requestFocusSafely()) return
                 withFrameNanos { }
@@ -68,7 +77,10 @@ class FocusMemory internal constructor(initialKey: String?) {
 fun rememberFocusMemory(): FocusMemory = rememberSaveable(saver = FocusMemory.Saver) { FocusMemory(null) }
 
 /** Tracks focus of this item under [key]; [isDefault] marks the screen's initial focus target. */
+@Composable
 fun Modifier.focusMemory(memory: FocusMemory, key: String, isDefault: Boolean = false): Modifier {
     val withRequester = if (memory.isTarget(key, isDefault)) this.focusRequester(memory.requester) else this
-    return withRequester.onFocusChanged { if (it.isFocused) memory.lastKey = key }
+    // Remembered, so that the modifier compares equal and the card can be skipped on recomposition.
+    val track = remember(memory, key) { Modifier.onFocusChanged { if (it.isFocused) memory.lastKey = key } }
+    return withRequester.then(track)
 }

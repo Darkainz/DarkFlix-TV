@@ -54,8 +54,10 @@ fun FallbackImage(
 ) {
     var index by remember(urls) { mutableIntStateOf(0) }
     var loading by remember(urls) { mutableStateOf(urls.isNotEmpty()) }
+    var failed by remember(urls) { mutableStateOf(urls.isEmpty()) }
     Box(modifier = modifier) {
-        ArtworkNotFound(label = fallbackLabel, modifier = Modifier.fillMaxSize())
+        // Composing it under every loaded image costs a subcomposition and hidden draw commands per card.
+        if (failed) ArtworkNotFound(label = fallbackLabel, modifier = Modifier.fillMaxSize())
         if (loading) ArtworkLoadingPlaceholder(Modifier.fillMaxSize())
         val url = urls.getOrNull(index)
         if (url != null) {
@@ -66,7 +68,12 @@ fun FallbackImage(
                 modifier = Modifier.fillMaxSize(),
                 onSuccess = { loading = false },
                 onError = {
-                    if (index + 1 < urls.size) index++ else loading = false
+                    if (index + 1 < urls.size) {
+                        index++
+                    } else {
+                        loading = false
+                        failed = true
+                    }
                 },
             )
         }
@@ -102,7 +109,7 @@ fun MediaPosterCard(
                 },
         ) {
             FallbackImage(
-                urls = posterUrls(media),
+                urls = remember(media) { posterUrls(media) },
                 contentDescription = "Affiche de ${media.title}",
                 fallbackLabel = media.title,
                 modifier = Modifier.fillMaxSize(),
@@ -168,7 +175,7 @@ fun ContinueWatchingCard(
                 },
         ) {
             FallbackImage(
-                urls = backdropUrls(media),
+                urls = remember(media) { backdropUrls(media) },
                 contentDescription = "Image de ${media.title}",
                 fallbackLabel = media.title,
                 modifier = Modifier.fillMaxSize(),
