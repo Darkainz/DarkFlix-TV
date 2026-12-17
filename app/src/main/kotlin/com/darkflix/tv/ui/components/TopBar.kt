@@ -294,8 +294,7 @@ fun TopLevelScaffold(
 
     Box(
         modifier = Modifier
-            .fillMaxSize()
-            .background(Void),
+            .fillMaxSize(),
     ) {
         Box(
             modifier = Modifier

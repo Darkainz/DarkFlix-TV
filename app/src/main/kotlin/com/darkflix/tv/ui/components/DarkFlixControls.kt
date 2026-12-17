@@ -94,7 +94,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShapeOutline(
     }
 }
 
-private const val GLOW_LAYERS = 24
+private const val GLOW_LAYERS = 12
+private const val GLOW_CLIPPED_LAYERS = 24
 private val GLOW_SPREAD = 14.dp
 private val GLOW_OFFSET_Y = 2.dp
 
@@ -104,15 +105,35 @@ private val GLOW_OFFSET_Y = 2.dp
  * [peakAlpha] at the edge to nothing at [GLOW_SPREAD].
  */
 private fun DrawScope.drawFocusGlow(outline: Outline, peakAlpha: Float) {
+    if (outline is Outline.Generic) return drawFocusGlowClipped(outline, peakAlpha)
+    val corner = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius ?: CornerRadius.Zero
+    val step = GLOW_SPREAD.toPx() / GLOW_LAYERS
+    val offsetY = GLOW_OFFSET_Y.toPx()
+    // One ring per layer: every pixel is painted once, and there is no clip to evaluate.
+    for (layer in 1..GLOW_LAYERS) {
+        val mid = step * layer - step / 2
+        val remaining = 1f - (layer - 1f) / GLOW_LAYERS
+        drawRoundRect(
+            color = Ember.copy(alpha = peakAlpha * remaining * remaining),
+            topLeft = Offset(-mid, -mid + offsetY),
+            size = Size(size.width + mid * 2, size.height + mid * 2),
+            cornerRadius = CornerRadius(corner.x + mid, corner.y + mid),
+            style = Stroke(step),
+        )
+    }
+}
+
+/** Halo for shapes that are not a rounded rectangle: stacked fills outside a clip. */
+private fun DrawScope.drawFocusGlowClipped(outline: Outline, peakAlpha: Float) {
     val corner = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius ?: CornerRadius.Zero
     val inside = Path().apply { addOutline(outline) }
     val spread = GLOW_SPREAD.toPx()
     val offsetY = GLOW_OFFSET_Y.toPx()
     clipPath(inside, ClipOp.Difference) {
         var outer = 0f
-        for (layer in GLOW_LAYERS downTo 1) {
-            val grow = spread * layer / GLOW_LAYERS
-            val remaining = 1f - (layer - 1f) / GLOW_LAYERS
+        for (layer in GLOW_CLIPPED_LAYERS downTo 1) {
+            val grow = spread * layer / GLOW_CLIPPED_LAYERS
+            val remaining = 1f - (layer - 1f) / GLOW_CLIPPED_LAYERS
             val target = peakAlpha * remaining * remaining
             drawRoundRect(
                 color = Ember.copy(alpha = ((target - outer) / (1f - outer)).coerceIn(0f, 1f)),
