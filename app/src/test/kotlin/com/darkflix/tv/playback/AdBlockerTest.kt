@@ -77,7 +77,7 @@ class AdBlockerTest {
         assertTrue(roots.all { it == it.lowercase() && !it.startsWith(".") && "." in it })
         listOf("adservice.google.com", "analytics.google.com", "googlesyndication.com", "imasdk.googleapis.com")
             .forEach { assertTrue(it, it in roots) }
-        assertTrue("short explicit list", roots.size < 60)
+        assertTrue("short explicit list", roots.size < 70)
     }
 
     @Test

@@ -79,6 +79,9 @@ object AdBlocker {
         "33across.com",
         "yieldmo.com",
         "tapad.com",
+        // Push-notification bait and fake browser prompts injected over some embed players.
+        "wriestgarrick.com",
+        "exflectsulpha.com",
         // Measurement and analytics.
         "scorecardresearch.com",
         "moatads.com",

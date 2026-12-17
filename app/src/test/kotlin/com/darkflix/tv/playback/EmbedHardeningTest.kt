@@ -69,6 +69,21 @@ class EmbedHardeningTest {
     }
 
     @Test
+    fun `the frame overlay cleaner leaves genuine captcha widgets and their frames alone`() {
+        val script = EmbedHardening.FRAME_OVERLAY_SCRIPT
+
+        assertTrue(script.contains("challenges.cloudflare.com"))
+        assertTrue(script.contains("google.com/recaptcha"))
+        assertTrue(script.contains("hcaptcha.com"))
+        assertTrue(script.contains(".cf-turnstile"))
+        assertTrue(script.contains("window.turnstile"))
+        assertTrue(script.contains("if (captchaPresent()) return;"))
+        assertTrue(script.contains("if (CAPTCHA_HOST.test(location.hostname)) return;"))
+        // No blanket exemption for any loaded iframe: a fake overlay holding an ad frame must still go.
+        assertFalse(script.contains("iframe[src]:not"))
+    }
+
+    @Test
     fun `the frame autoplay plays paused videos then clicks a known play button once`() {
         val script = EmbedHardening.FRAME_AUTOPLAY_SCRIPT
 
@@ -83,5 +98,8 @@ class EmbedHardeningTest {
         assertTrue(AdBlocker.shouldBlock("https://ads.mgid.com/x"))
         assertTrue(AdBlocker.shouldBlock("https://syndication.adcash.com/x"))
         assertFalse(AdBlocker.shouldBlock("https://notmgid.com/"))
+        assertTrue(AdBlocker.shouldBlock("https://qj.wriestgarrick.com/rkld2wxxNROX/131425"))
+        assertTrue(AdBlocker.shouldBlock("https://wr.exflectsulpha.com/sQGky6uAhbITCsmJ/138977"))
+        assertFalse(AdBlocker.shouldBlock("https://aether.ist/config.js"))
     }
 }
