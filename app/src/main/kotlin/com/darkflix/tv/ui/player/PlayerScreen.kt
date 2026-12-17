@@ -1,5 +1,10 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.ui.theme.isTv
+import com.darkflix.tv.ui.theme.LocalFormFactor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import android.content.pm.ActivityInfo
 import android.app.Activity
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -131,15 +136,20 @@ private fun PauseOnStop(viewModel: PlayerViewModel) {
 private fun FullScreenWindow() {
     val context = LocalContext.current
     val view = LocalView.current
-    DisposableEffect(context, view) {
-        val window = (context as? Activity)?.window
+    val tv = LocalFormFactor.current.isTv
+    DisposableEffect(context, view, tv) {
+        val activity = context as? Activity
+        val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // A phone plays in landscape: the orientation is locked while the player is shown, then released.
+        if (!tv) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.hide(WindowInsetsCompat.Type.systemBars())
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (!tv) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 }
@@ -172,6 +182,7 @@ private fun EmbedContent(
     val source = state.request?.source ?: return
     val preferences = appContainer().playerPreferences
     val playerSettings by preferences.settings.collectAsStateWithLifecycle()
+    val touch = !LocalFormFactor.current.isTv
     Box(Modifier.fillMaxSize().background(DfxBackground)) {
         // Keyed by source: "Source suivante" may bring another embed, which needs a fresh WebView.
         key(source.providerId, source.id, source.url) {
@@ -214,8 +225,10 @@ private fun EmbedContent(
                     playerSettings = playerSettings,
                     onSettings = preferences::update,
                     onChooseSource = onChooseSource,
+                    touchMode = touch,
                     // The page's stream is played natively when it can be captured (and did not fail before).
-                    onStreamCaptured = if (viewModel.canCapture(source)) viewModel::playCaptured else null,
+                    // On a phone the source's own player stays on screen.
+                    onStreamCaptured = if (!touch && viewModel.canCapture(source)) viewModel::playCaptured else null,
                 )
             }
         }
@@ -375,6 +388,18 @@ private fun NativePlayerContent(
         Modifier
             .fillMaxSize()
             .background(DfxBackground)
+            // Touch: a tap on the picture shows or hides the controls (and closes the panel).
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = {
+                        when {
+                            settingsVisible -> settingsVisible = false
+                            controlsVisible -> controlsVisible = false
+                            else -> reveal()
+                        }
+                    },
+                )
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 handleKey(event.nativeKeyEvent.keyCode, event.nativeKeyEvent.repeatCount)
@@ -464,6 +489,12 @@ private fun NativePlayerContent(
                     onSeekBy = {
                         viewModel.seekBy(it)
                         reveal()
+                    },
+                    onSeekToFraction = { fraction ->
+                        if (PlaybackFormatting.isKnownDuration(state.durationMs)) {
+                            viewModel.seekTo((state.durationMs * fraction).toLong())
+                        }
+                        interaction++
                     },
                     onTimelineFocusChanged = { focused ->
                         timelineFocused = focused
