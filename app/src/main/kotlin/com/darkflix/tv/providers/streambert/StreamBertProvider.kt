@@ -26,7 +26,15 @@ class StreamBertProvider internal constructor(
         id = PROVIDER_ID,
         displayName = "StreamBert",
         capabilities = setOf(ProviderCapability.STREAMS),
-        supportedTypes = setOf(MediaType.MOVIE, MediaType.SERIES, MediaType.ANIME),
+        // TMDB files non-Japanese animation as CARTOON and documentaries as DOCUMENTARY: both
+        // play on the same embed routes as a series or a film, so they must not be filtered out.
+        supportedTypes = setOf(
+            MediaType.MOVIE,
+            MediaType.SERIES,
+            MediaType.ANIME,
+            MediaType.CARTOON,
+            MediaType.DOCUMENTARY,
+        ),
         description = "Lecteurs web externes; certaines sources nécessitent des identifiants IMDb, " +
             "Kinopoisk ou AniList. Un jeton TMDB sert uniquement aux correspondances absentes.",
         configFields = listOf(

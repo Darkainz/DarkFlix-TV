@@ -195,6 +195,17 @@ class StreamBertRoutesTest {
         }
     }
 
+    @Test
+    fun cartoonsAndDocumentariesAreServedLikeSeriesAndFilms() {
+        val provider = StreamBertProvider(context(MockWebServer()))
+        assertTrue(MediaType.CARTOON in provider.info.supportedTypes)
+        assertTrue(MediaType.DOCUMENTARY in provider.info.supportedTypes)
+        assertEquals(StreamBertMediaKind.SERIES, resolveStreamBertMediaKind(MediaType.CARTOON, isFilm = false))
+        assertEquals(StreamBertMediaKind.MOVIE, resolveStreamBertMediaKind(MediaType.CARTOON, isFilm = true))
+        assertEquals(StreamBertMediaKind.SERIES, resolveStreamBertMediaKind(MediaType.DOCUMENTARY, isFilm = false))
+        assertEquals(StreamBertMediaKind.MOVIE, resolveStreamBertMediaKind(MediaType.DOCUMENTARY, isFilm = true))
+    }
+
     private fun context(server: MockWebServer): ProviderContext {
         val settings = InMemoryProviderSettings()
         return ProviderContext(
