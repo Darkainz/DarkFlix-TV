@@ -11,6 +11,7 @@ import com.darkflix.tv.data.search.AnimeCatalogAvailability
 import com.darkflix.tv.data.search.AnimeSearchFailure
 import com.darkflix.tv.data.search.AnimeSearchFailureKind
 import com.darkflix.tv.data.search.AnimeSearchPhase
+import com.darkflix.tv.data.search.firstAnimeSeasonNumber
 import com.darkflix.tv.data.search.toAnimeSamaFailure
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
@@ -29,6 +30,7 @@ import com.darkflix.tv.provider.ResolvableStreams
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamRequest
 import com.darkflix.tv.provider.StreamSource
+import com.darkflix.tv.providers.kitsu.KitsuMapper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
@@ -247,19 +249,38 @@ class AnimeSamaProvider internal constructor(
             val media = loadMedia(ref)
                 ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Fiche Anime-Sama introuvable."))
             val wantsFilm = media.isFilm || request.media.isFilm || request.media.type == MediaType.MOVIE
-            val season = matchSeasonForRequest(media.seasons, request.season, wantsFilm)
-            val seasonUrl = season?.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
+            var season = matchSeasonForRequest(media.seasons, request.season, wantsFilm)
+            var episodeNumber = request.episode?.number ?: 1
+            // Kitsu numbers a long series from its first episode in one season; the sagas of Anime-Sama
+            // each start again at 1, so the episode is looked for in the saga whose range holds it.
+            if (!wantsFilm && request.season?.providerId == KitsuMapper.PROVIDER_ID) {
+                val announced = firstAnimeSeasonNumber(listOf(request.media.title) + request.media.alternativeTitles)
+                    ?.takeIf { it >= 2 }
+                if (announced != null) {
+                    // Kitsu gives each later season its own title ("2nd Season"), numbered from its first
+                    // episode: it is the season of that number on the page, or nothing rather than season 1.
+                    season = media.seasons.firstOrNull { candidate ->
+                        candidate.contentType == "Série" && (candidate.sourceSeasonNumber ?: candidate.number) == announced
+                    }
+                } else {
+                    locateAbsoluteEpisode(media.seasons, episodeNumber)?.let { (saga, local) ->
+                        season = saga
+                        episodeNumber = local
+                    }
+                }
+            }
+            val matched = season ?: return@guarded ProviderResult.Success(emptyList())
+            val seasonUrl = matched.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
                 ?: return@guarded ProviderResult.Success(emptyList())
-            val episodeNumber = request.episode?.number ?: 1
 
             val sources = mutableListOf<StreamSource>()
             val readers = withContext(Dispatchers.IO) { deps.playback.listReaders(seasonUrl, episodeNumber) }
             sources += readers.mapNotNull { it.toSource(seasonUrl, episodeNumber) }
 
-            val currentVersion = catalogVersionOption(season.language)
+            val currentVersion = catalogVersionOption(matched.language)
             media.languageSeasonUrls.forEach { (version, languageUrl) ->
                 if (version == currentVersion) return@forEach
-                val otherSeasonUrl = safely(null) { findSeasonUrlInVersion(version, languageUrl, season) }
+                val otherSeasonUrl = safely(null) { findSeasonUrlInVersion(version, languageUrl, matched) }
                     ?: sameSeasonInVersion(seasonUrl, languageUrl)
                     ?: return@forEach
                 val otherReaders = safely(emptyList()) {

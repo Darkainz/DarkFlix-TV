@@ -4,6 +4,7 @@ import com.darkflix.tv.data.catalog.AnimeSamaCatalogSearchSource
 import com.darkflix.tv.data.catalog.AnimeSamaDetails
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
+import com.darkflix.tv.data.catalog.AnimeSamaSeason
 import com.darkflix.tv.data.catalog.AnimeSamaSlugMatch
 import com.darkflix.tv.data.catalog.EmptyResponseException
 import com.darkflix.tv.data.metadata.KitsuEpisodeMetadata
@@ -287,6 +288,90 @@ class AnimeSearchRepositoryTest {
         val candidate = result.candidates.single()
         assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
         assertEquals("naruto", candidate.catalogEntry?.slug)
+    }
+
+    @Test
+    fun aLessSimilarNeighbourPageDoesNotTakeTheTitleOfTheBestPage() = runTest {
+        val bullet = anime("12", "Black Bullet", "TV", emptyList())
+        val best = AnimeSamaSearchEntry("black-bullet", "Black Bullet", "https://anime-sama.tv/catalogue/black-bullet/", null)
+        val neighbour = AnimeSamaSearchEntry("black-butler", "Black Butler", "https://anime-sama.tv/catalogue/black-butler/", null)
+        val kitsu = FakeMetadataProvider(mapOf("black bullet" to listOf(bullet)))
+        val catalog = FakeCatalogSource(entries = listOf(neighbour, best))
+
+        val result = repository(kitsu, catalog).search("Black Bullet").toList().last()
+
+        val candidate = result.candidates.single()
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
+        assertEquals("black-bullet", candidate.catalogEntry?.slug)
+    }
+
+    private fun frierenDetails(vararg numbers: Int) = AnimeSamaDetails(
+        slug = "frieren",
+        title = "Frieren",
+        synopsis = null,
+        posterUrl = null,
+        seasons = numbers.map { number ->
+            AnimeSamaSeason("Saison $number", "https://anime-sama.tv/catalogue/frieren/saison$number/vostfr/", "VOSTFR", "Série", number)
+        },
+        hasCatalogEpisodes = true,
+    )
+
+    private val frierenEntry = AnimeSamaSearchEntry("frieren", "Frieren", "https://anime-sama.tv/catalogue/frieren/", null)
+    private val frierenFirst = anime("1", "Sousou no Frieren", "TV", listOf("Frieren: Beyond Journey's End"))
+    private val frierenSecond = anime("2", "Sousou no Frieren 2nd Season", "TV", listOf("Frieren: Beyond Journey's End Season 2"))
+
+    @Test
+    fun aSequelTitleOfKitsuIsLinkedToThePageThatHoldsItsSeason() = runTest {
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(frierenSecond, frierenFirst)))
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1, 2)))
+
+        val result = repository(kitsu, catalog).search("frieren").toList().last()
+
+        assertEquals(setOf("1", "2"), result.candidates.mapNotNull { it.anime.externalIds.kitsuId }.toSet())
+        result.candidates.forEach { candidate ->
+            assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
+            assertEquals("frieren", candidate.catalogEntry?.slug)
+        }
+    }
+
+    @Test
+    fun aSequelTitleIsNotLinkedToAPageWithoutThatSeason() = runTest {
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(frierenFirst, frierenSecond)))
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1)))
+
+        val result = repository(kitsu, catalog).search("frieren").toList().last()
+
+        val byId = result.candidates.associateBy { it.anime.externalIds.kitsuId }
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, byId.getValue("1").availability)
+        assertTrue(byId.getValue("2").availability != AnimeCatalogAvailability.AVAILABLE)
+        assertNull(byId.getValue("2").catalogEntry)
+    }
+
+    @Test
+    fun specialsAndSecondPartsAreNotTakenForASeasonOfThePage() = runTest {
+        val special = anime("3", "Sousou no Frieren Special", "special", listOf("Frieren Season 2 Special"))
+        val part = anime("4", "Sousou no Frieren 2nd Season Part 2", "TV", listOf("Frieren Season 2 Part 2"))
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(frierenFirst, special, part)))
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1, 2)))
+
+        val result = repository(kitsu, catalog).search("frieren").toList().last()
+
+        val byId = result.candidates.associateBy { it.anime.externalIds.kitsuId }
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, byId.getValue("1").availability)
+        assertNull(byId.getValue("3").catalogEntry)
+        assertNull(byId.getValue("4").catalogEntry)
+    }
+
+    @Test
+    fun aSequelTitleTypedAloneStillFindsItsSeasonPage() = runTest {
+        val kitsu = FakeMetadataProvider(mapOf("sousou no frieren 2nd season" to listOf(frierenSecond)))
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1, 2)))
+
+        val result = repository(kitsu, catalog).search("Sousou no Frieren 2nd Season").toList().last()
+
+        val candidate = result.candidates.single()
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
+        assertEquals("frieren", candidate.catalogEntry?.slug)
     }
 
     @Test

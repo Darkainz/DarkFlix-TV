@@ -127,6 +127,28 @@ internal fun matchSeasonForRequest(seasons: List<Season>, requested: Season?, wa
     }
 }
 
+/** `[Episode 62 à 143]` or `[Episode 1156 à ...]` in a season name: the absolute episodes the page holds. */
+private val EPISODE_RANGE = Regex("""\[\s*[ÉEé]pisodes?\s+(\d+)\s*(?:à|a|-)\s*(\d+|\.{2,}|…)?\s*]""", RegexOption.IGNORE_CASE)
+
+/**
+ * The season of [seasons] holding the absolute episode [number], with the number of that episode inside the
+ * season page, or null when no season names its episode range.
+ *
+ * Kitsu lists a long series as one season numbered from its first episode, while Anime-Sama splits it into
+ * sagas named after their range ("Saga 2 Alabasta [Episode 62 à 143]") whose pages number their own episodes
+ * from 1. An open range ("[Episode 1156 à ...]") runs to the end.
+ */
+internal fun locateAbsoluteEpisode(seasons: List<Season>, number: Int): Pair<Season, Int>? {
+    for (season in seasons) {
+        if (season.contentType != "Série") continue
+        val range = EPISODE_RANGE.find(season.title) ?: continue
+        val first = range.groupValues[1].toIntOrNull() ?: continue
+        val last = range.groupValues[2].toIntOrNull()
+        if (number >= first && (last == null || number <= last)) return season to (number - first + 1)
+    }
+    return null
+}
+
 /** Opaque payload carried by [com.darkflix.tv.provider.StreamSource.resolverKey]. */
 internal data class ResolverKey(val seasonUrl: String, val episodeNumber: Int, val referenceId: String) {
     fun encode(): String = listOf(enc(seasonUrl), episodeNumber.toString(), enc(referenceId)).joinToString("|")
