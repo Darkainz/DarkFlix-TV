@@ -1,6 +1,6 @@
 # DarkFlix TV
 
-A dark, cinematic home screen for Android TV, built with Kotlin and Jetpack Compose and designed for the remote: browse, pick a title and play it, all from the D-pad.
+A dark, cinematic home screen for Android TV, built with Kotlin and Jetpack Compose and designed for the remote: browse, pick a title and play it, all from the D-pad. The same app also runs on Android phones and tablets, with a touch interface.
 
 > A personal prototype. What is available depends on the services behind it and may change.
 

@@ -1,6 +1,6 @@
 # Feuille de route de DarkFlix TV
 
-État au 15 décembre 2026. L'architecture est décrite dans [ARCHITECTURE.md](ARCHITECTURE.md), la reprise du commit `df45fbb` dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md). La refonte de l'interface suit les directives de [superpowers/specs/2026-12-15-refonte-interface-design.md](superpowers/specs/2026-12-15-refonte-interface-design.md).
+État au 17 décembre 2026. L'architecture est décrite dans [ARCHITECTURE.md](ARCHITECTURE.md), la reprise du commit `df45fbb` dans [PORTAGE_DF45FBB.md](PORTAGE_DF45FBB.md). La refonte de l'interface suit les directives de [superpowers/specs/2026-12-15-refonte-interface-design.md](superpowers/specs/2026-12-15-refonte-interface-design.md).
 
 ## Étapes réalisées
 
@@ -14,6 +14,7 @@
 | 5. Lecteur | Media3 hors composition, reprise, sous-titres, pistes, épisode suivant, session sans URL dans la pile, lecteur web isolé | Fait |
 | 6. Durcissement | Cache dans sa propre base, secrets chiffrés, jeton hors APK, hôtes privés, client Anime-Sama, cycle de vie du lecteur web | Fait |
 | 7. Reprise de `df45fbb` | Synopsis, repli TMDB, erreur d'authentification, premier lancement, touches du lecteur | Fait |
+| 8. Version mobile | Un seul APK pour TV, téléphone et tablette : détection de l'appareil, barre de navigation du bas, écrans adaptés au tactile et clavier à l'écran, lecture avec le lecteur de la source en paysage, commandes tactiles du lecteur natif | Fait (essayé sur un téléphone ; tablette non essayée sur appareil) |
 
 ## Tâches classées par priorité
 
@@ -42,6 +43,7 @@
 
 ### Dette connue
 
+- Mobile : les mises en page tablette (largeur d'au moins 600 dp), le plein écran de la page web et le lecteur natif tactile (source à flux direct) n'ont pas été essayés sur un appareil.
 - La liste d'hôtes de lecteurs d'Anime-Sama est calculée et non figée : plus souple, moins stricte.
 - `SafeDns` ne couvre pas les adresses IP littérales publiques, seulement les noms d'hôte.
 - Le Keystore est consulté sur le thread principal à la première lecture du jeton.
