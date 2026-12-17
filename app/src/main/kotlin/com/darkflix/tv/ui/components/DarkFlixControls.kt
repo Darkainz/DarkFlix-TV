@@ -189,13 +189,18 @@ internal fun Modifier.darkFlixFocusTreatment(
         if (progress > 0f) {
             if (doubleRing) {
                 drawShapeOutline(outline, SolidColor(Void), style = Stroke(width = 2.dp.toPx()))
-                inset(2.dp.toPx(), 2.dp.toPx()) {
-                    val innerOutline = shape.createOutline(size, layoutDirection, this)
-                    drawShapeOutline(
-                        innerOutline,
-                        SolidColor(Bone.copy(alpha = progress)),
-                        style = Stroke(width = 2.dp.toPx()),
-                    )
+                // inset() throws when the element is narrower or shorter than twice the inset, which
+                // happens for a focused control that has not been given a real size (phone layouts).
+                val ringInset = 2.dp.toPx()
+                if (size.width > ringInset * 2 && size.height > ringInset * 2) {
+                    inset(ringInset, ringInset) {
+                        val innerOutline = shape.createOutline(size, layoutDirection, this)
+                        drawShapeOutline(
+                            innerOutline,
+                            SolidColor(Bone.copy(alpha = progress)),
+                            style = Stroke(width = 2.dp.toPx()),
+                        )
+                    }
                 }
             } else {
                 drawShapeOutline(
