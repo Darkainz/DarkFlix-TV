@@ -70,11 +70,27 @@ object EmbedHardening {
      *  - a fixed/absolute layer covering most of the viewport, with no video/canvas/audio inside, whose
      *    text is a fake "confirm you are not a robot" check.
      * The player's own elements are never touched: anything holding a video, canvas or audio is kept.
+     * A genuine verification is never touched either: nothing runs inside a captcha provider's own frame,
+     * and no robot-text layer is removed while a real widget (Cloudflare Turnstile, reCAPTCHA, hCaptcha, ...)
+     * is in the page, so the person can complete the check and the video can load.
      */
     val FRAME_OVERLAY_SCRIPT: String = """
         (() => {
           if (window.__dfxFrameClean) return;
           window.__dfxFrameClean = true;
+          // A genuine check must stay usable: never run inside a captcha provider's own frame,
+          // and never remove a layer while a captcha widget is present in the page.
+          const PROVIDERS = '(challenges\\.cloudflare\\.com|hcaptcha\\.com|recaptcha\\.net|arkoselabs\\.com|funcaptcha\\.com|geetest\\.com|mtcaptcha\\.com|smartcaptcha\\.yandex\\.[a-z]+)';
+          const CAPTCHA_HOST = new RegExp('(^|\\.)' + PROVIDERS + '$', 'i');
+          if (CAPTCHA_HOST.test(location.hostname)) return;
+          if (/(^|\.)google\.com$/i.test(location.hostname) && location.pathname.indexOf('/recaptcha') === 0) return;
+          const GENUINE = ['challenges.cloudflare.com', 'google.com/recaptcha', 'recaptcha.net', 'hcaptcha.com', 'arkoselabs.com',
+            'funcaptcha.com', 'geetest.com', 'mtcaptcha.com', 'smartcaptcha.yandex']
+            .map(h => 'iframe[src*="' + h + '"],script[src*="' + h + '"]').join(',')
+            + ',.cf-turnstile,.g-recaptcha,.h-captcha,[data-sitekey],#challenge-form,#challenge-stage,'
+            + 'input[name="cf-turnstile-response"],[id^="cf-chl-widget"]';
+          const captchaPresent = () => !!(window.turnstile || window.grecaptcha || window.hcaptcha || window._cf_chl_opt
+            || document.querySelector(GENUINE));
           const ROBOT = /not a robot|pas un robot|n['’]?êtes pas un robot|verify (that )?you are human|vérifiez que vous êtes humain|confirm you.?re not a robot/i;
           const sweep = () => {
             const root = document.documentElement;
@@ -93,6 +109,7 @@ object EmbedHardening {
                 return;
               }
               if (el.tagName === 'VIDEO' || el.tagName === 'CANVAS' || el.querySelector('video')) return;
+              if (captchaPresent()) return;
               if (ROBOT.test(el.innerText || '')) el.remove();
             });
           };
