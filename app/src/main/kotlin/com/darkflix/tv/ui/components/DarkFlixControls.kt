@@ -32,10 +32,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -264,8 +266,8 @@ fun DarkFlixCard(
 }
 
 /**
- * Makes the card focusable and clickable from the remote: a short press of OK/Enter clicks on release,
- * holding it fires the long click once (and then no click).
+ * Makes the card focusable and clickable from the remote (a short press of OK/Enter clicks on release,
+ * holding it fires the long click once and then no click) and from a touch screen (tap, long press).
  */
 @Composable
 private fun Modifier.cardPress(onClick: () -> Unit, onLongClick: (() -> Unit)?): Modifier {
@@ -300,6 +302,23 @@ private fun Modifier.cardPress(onClick: () -> Unit, onLongClick: (() -> Unit)?):
             }
         }
         .focusable()
+        // Touch: a tap clicks, a long press long-clicks. It does not move the D-pad focus or show the focus glow.
+        .pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { currentClick() },
+                onLongPress = { currentLongClick?.invoke() },
+            )
+        }
+}
+
+/**
+ * TV Material buttons and surfaces react to the remote only; this adds the tap of a touch screen.
+ * It does not move the D-pad focus.
+ */
+@Composable
+internal fun Modifier.touchTap(enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val currentClick by rememberUpdatedState(onClick)
+    return if (enabled) pointerInput(Unit) { detectTapGestures(onTap = { currentClick() }) } else this
 }
 
 /** Visual weight of a [DarkFlixButton]. */
@@ -349,7 +368,8 @@ fun DarkFlixButton(
                 glowAlpha = 0.55f,
                 doubleRing = true,
                 baseRingWidth = 0.dp,
-            ),
+            )
+            .touchTap(enabled, onClick),
         enabled = enabled,
         scale = ButtonDefaults.scale(focusedScale = 1f),
         shape = ButtonDefaults.shape(shape = shape),
@@ -409,7 +429,8 @@ fun DarkFlixChip(
         onClick = onClick,
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
-            .darkFlixFocusTreatment(shape = shape, focused = focused, baseRingWidth = 0.dp),
+            .darkFlixFocusTreatment(shape = shape, focused = focused, baseRingWidth = 0.dp)
+            .touchTap(onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = containerColor,
