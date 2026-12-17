@@ -149,6 +149,67 @@ class AnimeSamaProviderTest {
     }
 
     @Test
+    fun anAbsoluteEpisodeOfASingleSeasonCatalogueIsFoundInTheSagaThatHoldsIt() = runTest {
+        // Kitsu lists a long series as one season numbered from the first episode; Anime-Sama splits it into
+        // sagas whose names give the episode range, each page numbering its own episodes from 1.
+        val sagaBase = "https://anime-sama.tv/catalogue/saga/"
+        val saga1 = "${sagaBase}saison1/vostfr/"
+        val saga2 = "${sagaBase}saison2/vostfr/"
+        val sagaSite = FakeSite(
+            details = AnimeSamaDetails(
+                slug = "saga",
+                title = "Saga",
+                synopsis = null,
+                posterUrl = null,
+                seasons = listOf(
+                    AnimeSamaSeason("Saga 1 East Blue [Episode 1 à 61]", saga1, "VOSTFR", "Série", 1),
+                    AnimeSamaSeason("Saga 2 Alabasta [Episode 62 à 143]", saga2, "VOSTFR", "Série", 2),
+                    AnimeSamaSeason("Saga 3 Fin ouverte [Episode 144 à ...]", "${sagaBase}saison3/vostfr/", "VOSTFR", "Série", 3),
+                ),
+                availableLanguages = listOf("VOSTFR"),
+                languageSeasonUrls = linkedMapOf("VOSTFR" to saga1),
+                hasCatalogEpisodes = true,
+            ),
+        )
+        val sagaPlayback = FakePlayback()
+        val sagaRef = ProviderRef("anime-sama", "saga", sagaBase)
+        val sagaMedia = Media(id = "kitsu:1", title = "Saga", type = MediaType.ANIME, sources = listOf(sagaRef))
+        val kitsuSeason = Season("kitsu-s1", 1, "Saison 1", emptyList(), providerId = "kitsu")
+        val sagaProvider = provider(sagaSite, sagaPlayback)
+
+        sagaProvider.streams(StreamRequest(sagaMedia, sagaRef, kitsuSeason, Episode("e100", 100, "E100")))
+        sagaProvider.streams(StreamRequest(sagaMedia, sagaRef, kitsuSeason, Episode("e61", 61, "E61")))
+        sagaProvider.streams(StreamRequest(sagaMedia, sagaRef, kitsuSeason, Episode("e200", 200, "E200")))
+
+        assertTrue(sagaPlayback.listed.contains(saga2 to 39))
+        assertTrue(sagaPlayback.listed.contains(saga1 to 61))
+        assertTrue(sagaPlayback.listed.contains("${sagaBase}saison3/vostfr/" to 57))
+        assertFalse(sagaPlayback.listed.contains(saga1 to 100))
+    }
+
+    @Test
+    fun aSequelTitleOfKitsuIsPlayedFromTheMatchingSeasonOfThePage() = runTest {
+        val sequel = media.copy(title = "Demo 2nd Season")
+        val kitsuSeason = Season("kitsu-s1", 1, "Saison 1", emptyList(), providerId = "kitsu")
+
+        provider.streams(StreamRequest(sequel, ref, kitsuSeason, Episode("e3", 3, "E3")))
+
+        assertTrue(playback.listed.contains(s2Vostfr to 3))
+        assertFalse(playback.listed.contains(s1Vostfr to 3))
+    }
+
+    @Test
+    fun aSequelTitleWithoutItsSeasonOnThePageOffersNoSource() = runTest {
+        val sequel = media.copy(title = "Demo 4th Season")
+        val kitsuSeason = Season("kitsu-s1", 1, "Saison 1", emptyList(), providerId = "kitsu")
+
+        val result = provider.streams(StreamRequest(sequel, ref, kitsuSeason, Episode("e1", 1, "E1")))
+
+        assertEquals(ProviderResult.Success(emptyList<StreamSource>()), result)
+        assertTrue(playback.listed.isEmpty())
+    }
+
+    @Test
     fun streamsUseAnimeSamaSeasonDirectly() = runTest {
         val own = Season("x", 1, "Saison 1", emptyList(), providerId = "anime-sama", sourceUrl = s1Vostfr, language = "VOSTFR")
         provider.streams(StreamRequest(media, ref, own, Episode("e", 2, "Épisode 2")))
