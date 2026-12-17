@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.darkflix.tv.ui.theme.FormFactor
+import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -164,7 +167,7 @@ private fun HomeContent(
     val favoriteIds = state.favorites.dataOrNull.orEmpty().mapTo(mutableSetOf()) { it.id }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val heroHeight = maxHeight * 0.6f
+        val heroHeight = if (LocalFormFactor.current == FormFactor.PHONE) maxHeight * 0.42f else maxHeight * 0.6f
         val topBarHeight = DarkFlixSpacing.TopBarTop + DarkFlixSpacing.TopBarHeight
         val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
 
@@ -300,6 +303,7 @@ private fun HeroBanner(
         else -> MediaFormat.runtime(media.runtimeMinutes)
     }
     val metadata = listOfNotNull(media.releaseYear?.toString(), duration).joinToString(" · ")
+    val phone = LocalFormFactor.current == FormFactor.PHONE
 
     Box(modifier = Modifier.fillMaxWidth().height(height)) {
         Column(
@@ -307,7 +311,11 @@ private fun HeroBanner(
                 .align(Alignment.TopStart)
                 .widthIn(max = HERO_TEXT_MAX_WIDTH)
                 .height(height)
-                .padding(start = DarkFlixSpacing.ScreenHorizontal, top = HERO_CONTENT_TOP),
+                .padding(
+                    start = DarkFlixSpacing.ScreenHorizontal,
+                    end = if (phone) DarkFlixSpacing.ScreenHorizontal else 0.dp,
+                    top = HERO_CONTENT_TOP,
+                ),
             verticalArrangement = Arrangement.spacedBy(HERO_CONTENT_GAP),
         ) {
             Text(
@@ -327,7 +335,11 @@ private fun HeroBanner(
             }
             Text(
                 text = media.title.uppercase(),
-                style = MaterialTheme.typography.displayLarge,
+                style = if (phone) {
+                    MaterialTheme.typography.displayLarge.copy(fontSize = 34.sp, lineHeight = 36.sp)
+                } else {
+                    MaterialTheme.typography.displayLarge
+                },
                 color = Bone,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -364,13 +376,13 @@ private fun HeroBanner(
                     modifier = Modifier.focusMemory(focus, HERO_PLAY_KEY, isDefault = true),
                 )
                 DarkFlixButton(
-                    text = if (isFavorite) "Dans ma liste" else "+ Ma liste",
+                    text = if (phone) "" else if (isFavorite) "Dans ma liste" else "+ Ma liste",
                     onClick = onToggleFavorite,
                     icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     modifier = Modifier.focusMemory(focus, "hero-favorite"),
                 )
                 DarkFlixButton(
-                    text = "Détails",
+                    text = if (phone) "" else "Détails",
                     onClick = onDetails,
                     icon = Icons.Filled.Info,
                     modifier = Modifier.focusMemory(focus, "hero-details"),

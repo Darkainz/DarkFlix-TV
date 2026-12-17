@@ -3,6 +3,11 @@ package com.darkflix.tv.ui.settings
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.darkflix.tv.ui.components.DarkFlixChip
+import com.darkflix.tv.ui.theme.FormFactor
+import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -159,12 +164,31 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             Text("Réglages", style = MaterialTheme.typography.headlineLarge, color = Bone)
         }
 
+        val phone = LocalFormFactor.current == FormFactor.PHONE
+        if (phone) {
+            // A phone has no room for a side list: the categories become a row of chips above the content.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SettingsCategory.entries.forEach { category ->
+                    DarkFlixChip(
+                        text = category.label,
+                        selected = selectedCategory == category,
+                        onClick = { selectedCategory = category },
+                    )
+                }
+            }
+        }
         Row(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 22.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = if (phone) 4.dp else 22.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Column(
+            if (!phone) Column(
                 modifier = Modifier.width(SETTINGS_CATEGORY_WIDTH),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

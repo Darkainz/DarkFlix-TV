@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,8 @@ import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.Ember
 import com.darkflix.tv.ui.theme.Glass08
 import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.LocalFormFactor
+import com.darkflix.tv.ui.theme.isTv
 
 /**
  * Text field that behaves well with a remote and the on-screen keyboard.
@@ -81,6 +84,7 @@ fun DarkFlixTextField(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val resolvedTextStyle = textStyle ?: MaterialTheme.typography.bodyLarge
+    val isTv = LocalFormFactor.current.isTv
 
     fun finishEditing() {
         onImeAction()
@@ -101,6 +105,8 @@ fun DarkFlixTextField(
 
     LaunchedEffect(editing) {
         if (editing) {
+            // Let the field become focusable (canFocus follows `editing`) before asking for the focus.
+            withFrameNanos { }
             fieldFocus.requestFocusSafely()
             keyboard?.show()
         }
@@ -131,7 +137,7 @@ fun DarkFlixTextField(
             }
             Box(modifier = Modifier.weight(1f)) {
                 if (value.isEmpty()) {
-                    Text(text = placeholder, style = resolvedTextStyle, color = Mist)
+                    Text(text = placeholder, style = resolvedTextStyle, color = Mist, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 BasicTextField(
                     value = value,
@@ -158,8 +164,12 @@ fun DarkFlixTextField(
                                 else -> false
                             }
                         }
-                        .focusProperties { canFocus = editing }
-                        .onFocusChanged { state -> if (!state.isFocused && editing) editing = false },
+                        // On a touch device the field takes the focus (and the keyboard) from a tap itself.
+                        .focusProperties { canFocus = editing || !isTv }
+                        .onFocusChanged { state ->
+                            if (state.isFocused && !isTv) editing = true
+                            if (!state.isFocused && editing) editing = false
+                        },
                 )
             }
             if (!trailingLabel.isNullOrBlank()) {
