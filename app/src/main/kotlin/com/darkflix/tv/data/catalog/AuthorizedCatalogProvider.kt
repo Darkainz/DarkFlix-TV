@@ -114,10 +114,7 @@ class AnimeSamaHtmlConnector(
         // The request may have moved the active host: the URL kept is the one on the host now in use.
         val detailUrl = normalizeAnimeSamaDetailUrl(requestedUrl, normalizedSlug) ?: return null
         val document = Jsoup.parse(detailHtml, detailUrl)
-        val title = document.selectFirst("meta[property=og:title]")
-            ?.attr("content")
-            ?.cleanAnimeSamaTitle()
-            ?: document.title().cleanAnimeSamaTitle()
+        val title = animeSamaPageTitle(document)
         if (title.isBlank() || title.equals("Anime-Sama", ignoreCase = true)) return null
 
         val entry = AnimeSamaSearchEntry(
@@ -169,11 +166,7 @@ class AnimeSamaHtmlConnector(
             Jsoup.parse(detailHtml, detailUrl)
         }.getOrNull() ?: return null
 
-        val title = document.selectFirst("meta[property=og:title]")
-            ?.attr("content")
-            ?.cleanAnimeSamaTitle()
-            ?.takeIf { it.isNotEmpty() }
-            ?: entry.title
+        val title = animeSamaPageTitle(document).ifBlank { entry.title }
         val synopsis = document.selectFirst("meta[name=description]")
             ?.attr("content")
             ?.trim()
@@ -249,6 +242,21 @@ class AnimeSamaHtmlConnector(
         }
     }
 }
+
+/**
+ * Title of an Anime-Sama catalogue page. The pages carry no `og:title`, and Jsoup does not always report their
+ * `<title>` through [Document.title], so the document is searched for it: `og:title`, then a `<title>` naming the
+ * site, then the page heading.
+ */
+internal fun animeSamaPageTitle(document: Document): String =
+    document.selectFirst("meta[property=og:title]")?.attr("content")?.cleanAnimeSamaTitle()?.takeIf { it.isNotBlank() }
+        ?: document.select("title").asSequence()
+            .map { it.text().trim() }
+            .firstOrNull { it.contains("Anime-Sama", ignoreCase = true) }
+            ?.cleanAnimeSamaTitle()
+            ?.takeIf { it.isNotBlank() }
+        ?: document.selectFirst("h1")?.text()?.trim()?.takeIf { it.isNotBlank() }
+        ?: ""
 
 /** Drops the site suffix of a page title ("Beast Tamer | Anime-Sama - Catalogue" gives "Beast Tamer"). */
 internal fun String.cleanAnimeSamaTitle(): String =

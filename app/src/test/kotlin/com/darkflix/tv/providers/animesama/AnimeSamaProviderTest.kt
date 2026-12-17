@@ -129,6 +129,26 @@ class AnimeSamaProviderTest {
     }
 
     @Test
+    fun theVfVersionOfASeasonIsFoundEvenWhenTheVfSeasonListOmitsIt() = runTest {
+        // On the real site the VF page lists its current season with the link of the VOSTFR page, so the season
+        // list of the VF version holds the other seasons only: season 1 is then found from its address.
+        val vfSite = FakeSite(
+            details = site.details,
+            languageSeasons = mapOf(
+                "${base}saison1/vf/" to listOf(AnimeSamaSeason("Saison 2", s2Vf, "VF", "Série", 2)),
+            ),
+        )
+        val vfPlayback = FakePlayback()
+        val own = Season("x", 1, "Saison 1", emptyList(), providerId = "anime-sama", sourceUrl = s1Vostfr, language = "VOSTFR")
+
+        val result = provider(vfSite, vfPlayback).streams(StreamRequest(media, ref, own, Episode("e", 1, "E1")))
+            as ProviderResult.Success
+
+        assertTrue(vfPlayback.listed.contains("${base}saison1/vf/" to 1))
+        assertEquals(setOf("VOSTFR", "VF"), result.value.mapNotNull { it.language }.toSet())
+    }
+
+    @Test
     fun streamsUseAnimeSamaSeasonDirectly() = runTest {
         val own = Season("x", 1, "Saison 1", emptyList(), providerId = "anime-sama", sourceUrl = s1Vostfr, language = "VOSTFR")
         provider.streams(StreamRequest(media, ref, own, Episode("e", 2, "Épisode 2")))

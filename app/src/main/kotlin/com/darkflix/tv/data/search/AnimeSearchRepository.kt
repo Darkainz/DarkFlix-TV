@@ -392,6 +392,13 @@ class AnimeSearchRepository(
                 else -> AnimeCatalogAvailability.NO_EPISODES
             }
             val confirmedEntry = rankedEntry.entry.takeIf { details != null }
+            // Several pages can resemble the same title ("naruto" and "naruto-sd-rock-lee"): the page already
+            // confirmed with episodes is kept, a later neighbour without episodes does not replace it.
+            if (candidateStates[match.metadata.kitsuId]?.availability == AnimeCatalogAvailability.AVAILABLE &&
+                availability != AnimeCatalogAvailability.AVAILABLE
+            ) {
+                continue
+            }
             candidateStates[match.metadata.kitsuId] = match.toCandidate(availability, confirmedEntry)
             writeMapping(match.metadata, availability, confirmedEntry)
             emit(
@@ -437,8 +444,16 @@ class AnimeSearchRepository(
             if (failure.isConnectionFailure()) return CatalogLookup(null, SearchAttempt.Failure(failure))
             null
         }
-        if (direct != null) return CatalogLookup(direct, SearchAttempt.Success(listOf(direct.entry)))
-        return CatalogLookup(null, captureSearchAttempt { loadCatalogResults(userQuery) })
+        val searched = captureSearchAttempt { loadCatalogResults(userQuery) }
+        if (direct != null) {
+            // The typed words are also a franchise page ("naruto"): its seasons, spin-offs and sequels
+            // ("naruto-shippuden") are other pages, so the site search still completes the list. A failed
+            // search leaves the page that was found.
+            val others = (searched as? SearchAttempt.Success)?.value.orEmpty()
+                .filter { it.slug != direct.entry.slug }
+            return CatalogLookup(direct, SearchAttempt.Success(listOf(direct.entry) + others))
+        }
+        return CatalogLookup(null, searched)
     }
 
     private fun directMatchOnlyState(match: AnimeSamaSlugMatch) = AnimeSearchState(

@@ -228,11 +228,75 @@ class AnimeSearchRepositoryTest {
         val result = repository(kitsu, catalog).search("Beast tamer").toList().last()
 
         assertEquals(listOf("beast-tamer"), catalog.slugQueries)
-        assertTrue(catalog.queries.isEmpty())
+        // The site search is asked too (the page found may be only one of the franchise's pages); its failure
+        // leaves the page confirmed by its address.
+        assertTrue(catalog.queries.isNotEmpty())
         assertEquals(0, catalog.detailRequests.get())
         assertEquals(AnimeSearchPhase.COMPLETE, result.phase)
         assertEquals(AnimeCatalogAvailability.AVAILABLE, result.candidates.single().availability)
         assertEquals("as:beast-tamer", result.candidates.single().anime.id)
+    }
+
+    @Test
+    fun aFranchisePageFoundBySlugDoesNotHideItsSequelPages() = runTest {
+        val naruto = anime("11", "Naruto", "TV", emptyList())
+        val shippuden = anime("1555", "Naruto: Shippuuden", "TV", listOf("Naruto: Shippuden"))
+        val narutoEntry = AnimeSamaSearchEntry("naruto", "Naruto", "https://anime-sama.tv/catalogue/naruto/", null)
+        val shippudenEntry = AnimeSamaSearchEntry(
+            "naruto-shippuden",
+            "Naruto Shippuden",
+            "https://anime-sama.tv/catalogue/naruto-shippuden/",
+            null,
+        )
+        val details = AnimeSamaDetails("naruto", "Naruto", null, null, emptyList(), hasCatalogEpisodes = true)
+        val kitsu = FakeMetadataProvider(mapOf("naruto" to listOf(naruto, shippuden)))
+        val catalog = FakeCatalogSource(
+            entries = listOf(narutoEntry, shippudenEntry),
+            directMatches = mapOf("naruto" to AnimeSamaSlugMatch(narutoEntry, details)),
+        )
+
+        val result = repository(kitsu, catalog).search("Naruto").toList().last()
+
+        assertEquals(setOf("naruto", "naruto-shippuden"), result.candidates.mapNotNull { it.catalogEntry?.slug }.toSet())
+        assertEquals(2, result.candidates.size)
+        assertTrue(result.candidates.all { it.availability == AnimeCatalogAvailability.AVAILABLE })
+    }
+
+    @Test
+    fun aNeighbourPageWithoutEpisodesDoesNotReplaceAConfirmedOne() = runTest {
+        val naruto = anime("11", "Naruto", "TV", emptyList())
+        val good = AnimeSamaSearchEntry("naruto", "Naruto", "https://anime-sama.tv/catalogue/naruto/", null)
+        val neighbour = AnimeSamaSearchEntry(
+            "naruto-sd-rock-lee",
+            "Naruto SD Rock Lee",
+            "https://anime-sama.tv/catalogue/naruto-sd-rock-lee/",
+            null,
+        )
+        val kitsu = FakeMetadataProvider(mapOf("naruto" to listOf(naruto)))
+        val catalog = FakeCatalogSource(
+            entries = listOf(good, neighbour),
+            details = mapOf(
+                "naruto-sd-rock-lee" to AnimeSamaDetails(
+                    neighbour.slug, neighbour.title, null, null, emptyList(), hasCatalogEpisodes = false,
+                ),
+            ),
+        )
+
+        val result = repository(kitsu, catalog).search("Naruto").toList().last()
+
+        val candidate = result.candidates.single()
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
+        assertEquals("naruto", candidate.catalogEntry?.slug)
+    }
+
+    @Test
+    fun theMainSeriesOutranksFilmsWhoseOtherTitlesContainTheTypedWord() {
+        val series = anime("1555", "Naruto: Shippuuden", "TV", emptyList())
+        val film = anime("405", "Naruto the Movie", "movie", listOf("Gekijouban Naruto"))
+
+        val ranked = com.darkflix.tv.data.metadata.rankKitsuMetadata("naruto", listOf(film, series))
+
+        assertEquals("1555", ranked.first().metadata.kitsuId)
     }
 
     @Test
