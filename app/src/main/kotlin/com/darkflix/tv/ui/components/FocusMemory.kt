@@ -38,6 +38,18 @@ class FocusMemory internal constructor(initialKey: String?) {
     var lastKey: String? = initialKey
         internal set
 
+    /** Key of the item that holds the focus right now, or null when none of this screen's items does. */
+    private var focusedKey: String? = null
+
+    internal fun onItemFocus(key: String, focused: Boolean) {
+        if (focused) {
+            lastKey = key
+            focusedKey = key
+        } else if (focusedKey == key) {
+            focusedKey = null
+        }
+    }
+
     /** Key that carries the requester; follows [lastKey] only when [restore] runs. */
     private var targetKey: String? by mutableStateOf(initialKey)
 
@@ -54,7 +66,10 @@ class FocusMemory internal constructor(initialKey: String?) {
     suspend fun restore() {
         targetKey = lastKey
         repeat(RETRY_FRAMES) {
-            if (requester.requestFocusSafely()) return
+            if (requester.requestFocusSafely()) {
+                keepRestored()
+                return
+            }
             withFrameNanos { }
         }
         if (lastKey != null) {
@@ -67,8 +82,24 @@ class FocusMemory internal constructor(initialKey: String?) {
         }
     }
 
+    /**
+     * Coming back from a screen that is still leaving, that screen takes the focus again once the item
+     * is restored. While the user has not moved on to another item of this screen, hands it back until
+     * the leaving screen is gone.
+     */
+    private suspend fun keepRestored() {
+        val restored = lastKey ?: return
+        val until = System.nanoTime() + SETTLE_NANOS
+        while (System.nanoTime() < until) {
+            withFrameNanos { }
+            if (lastKey != restored) return
+            if (focusedKey != restored) requester.requestFocusSafely()
+        }
+    }
+
     internal companion object {
         const val RETRY_FRAMES = 8
+        const val SETTLE_NANOS = 1_200_000_000L
         val Saver: Saver<FocusMemory, String> = Saver(save = { it.lastKey ?: "" }, restore = { FocusMemory(it.ifEmpty { null }) })
     }
 }
@@ -81,6 +112,6 @@ fun rememberFocusMemory(): FocusMemory = rememberSaveable(saver = FocusMemory.Sa
 fun Modifier.focusMemory(memory: FocusMemory, key: String, isDefault: Boolean = false): Modifier {
     val withRequester = if (memory.isTarget(key, isDefault)) this.focusRequester(memory.requester) else this
     // Remembered, so that the modifier compares equal and the card can be skipped on recomposition.
-    val track = remember(memory, key) { Modifier.onFocusChanged { if (it.isFocused) memory.lastKey = key } }
+    val track = remember(memory, key) { Modifier.onFocusChanged { memory.onItemFocus(key, it.isFocused) } }
     return withRequester.then(track)
 }
