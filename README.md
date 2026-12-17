@@ -1,18 +1,65 @@
+<div align="center">
+
+<img src="docs/screenshots/banner.png" alt="DarkFlix TV" width="420">
+
 # DarkFlix TV
 
-A dark, cinematic home screen for Android TV, built with Kotlin and Jetpack Compose and designed for the remote: browse, pick a title and play it, all from the D-pad. The same app also runs on Android phones and tablets, with a touch interface.
+**A dark, cinematic home screen for Android TV, phones and tablets.**<br>
+Browse, pick a title and play it, all from the D-pad or your fingertips.
+
+[![Release](https://img.shields.io/github/v/release/Darkainz/DarkFlix-TV?style=for-the-badge&color=ff6b3d)](https://github.com/Darkainz/DarkFlix-TV/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/Darkainz/DarkFlix-TV/android-ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/Darkainz/DarkFlix-TV/actions/workflows/android-ci.yml)
+[![License](https://img.shields.io/github/license/Darkainz/DarkFlix-TV?style=for-the-badge)](LICENSE)
+![Android](https://img.shields.io/badge/Android-TV%20%C2%B7%20Phone%20%C2%B7%20Tablet-3ddc84?style=for-the-badge&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)
+
+[Download](https://github.com/Darkainz/DarkFlix-TV/releases) · [Install](#install) · [Build](#build-from-source) · [Roadmap](docs/ROADMAP.md)
+
+</div>
 
 > A personal prototype. What is available depends on the services behind it and may change.
 
-## Requirements
+![Home screen on Android TV](docs/screenshots/tv-home.jpg)
 
-- JDK 17
-- Android SDK with API 36
-- Android Studio (recommended)
+## Why DarkFlix?
 
-## Build and test
+- 🎬 **Made for the remote:** every screen is built around D-pad focus, with a clear glowing focus ring.
+- 📱 **One APK, three form factors:** the same app adapts to TV, phone and tablet, with a bottom navigation bar and touch controls on mobile.
+- 🔎 **Global search:** results from every enabled source arrive progressively, merged so one title appears once.
+- 🌸 **Anime that works:** French and original-language versions (VF / VOSTFR), season and episode matching, wide coverage.
+- ▶️ **Resume where you left off:** progress, next episode, subtitles and audio tracks.
+- 🧩 **Pluggable sources:** a source is one class and one line in the registry.
+- 🔐 **Private by design:** your key is stored encrypted on the device, never in the APK or the repository.
 
-The app is the `:app` Gradle module.
+| Details and episodes | Settings |
+|---|---|
+| ![Title details](docs/screenshots/tv-details.jpg) | ![Settings](docs/screenshots/tv-settings.jpg) |
+
+![Search on a tablet](docs/screenshots/tablet-search.jpg)
+
+## Sources
+
+| Source | Provides |
+|---|---|
+| [TMDB](https://www.themoviedb.org/) | Catalogue and metadata: posters, cast, seasons |
+| [Kitsu](https://kitsu.app/) | Anime metadata |
+| Anime-Sama | Anime episodes, VF and VOSTFR |
+| Internet Archive | Public-domain films and series |
+| Jellyfin | Your own media server, direct playback |
+
+Each source can be turned on or off in **Settings › Sources**.
+
+## Install
+
+1. Download the latest APK from the [Releases](https://github.com/Darkainz/DarkFlix-TV/releases) page.
+2. Install it on your device. On Android TV, use `adb install` or a file manager app; on a phone or tablet, open the APK and allow installs from this source.
+3. On first launch, enter your free TMDB read access token. It is saved encrypted on the device, once.
+
+Requires Android 6.0 or later (API 23+).
+
+## Build from source
+
+You need JDK 17, the Android SDK with API 36, and ideally Android Studio.
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
@@ -20,7 +67,7 @@ The app is the `:app` Gradle module.
 
 On macOS or Linux, use `./gradlew` with the same tasks.
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The release build is unsigned and not tuned for debugging; sign it with your own key before installing it on a device. For anything about smoothness, test the release build: the debug one is noticeably slower on a TV.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The release build is unsigned and not tuned for debugging; sign it with your own key before installing it. For anything about smoothness, test the release build: the debug one is noticeably slower on a TV.
 
 ## Configuration
 
@@ -28,15 +75,19 @@ Some features need a personal key, which you enter in the app (first launch, or 
 
 ## Project layout
 
-- `app/src/main/kotlin/.../ui/` — Compose screens and the Android TV interface.
-- `app/src/main/kotlin/.../data/` — data, caching and providers.
-- `app/src/test/` — unit tests.
-- `docs/` — design notes and references; not build inputs.
+- `app/src/main/kotlin/.../ui/`: Compose screens and the Android TV interface.
+- `app/src/main/kotlin/.../data/`: data, caching and providers.
+- `app/src/test/`: unit tests.
+- `docs/`: [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and design notes; not build inputs.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance.
 
+## Disclaimer
+
+DarkFlix TV is a client: it does not host, store or distribute any media. It uses the TMDB API but is not endorsed or certified by TMDB. You are responsible for what you watch and for respecting the laws and terms that apply to you.
+
 ## License
 
-The source code is licensed under the MIT License; see [LICENSE](LICENSE). Third-party services, trademarks, artwork and media remain subject to their respective owners' terms and rights.
+The source code is licensed under the MIT License; see [LICENSE](LICENSE). Third-party services, trademarks, artwork and media remain subject to their respective owners' terms and rights. The screenshots show titles and artwork from third-party catalogues for illustration only.
 
 The bundled [Inter](https://github.com/google/fonts/tree/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/inter) font by Rasmus Andersson and [Cormorant Garamond](https://github.com/google/fonts/tree/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/cormorantgaramond) by Christian Thalmann are licensed under the SIL Open Font License 1.1; see [the font licenses](app/src/main/assets/licenses/).
