@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,7 +30,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,6 +70,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -223,10 +237,9 @@ fun DarkFlixCard(
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "darkflix-card-scale",
     )
-    val transparentBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
-    Surface(
-        onClick = onClick,
-        onLongClick = onLongClick,
+    // A plain Box instead of the TV Surface: a row of cards is composed in one frame when the D-pad reaches
+    // it, and the Surface's focus, scale, border and colour machinery was the largest part of that cost.
+    Box(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .zIndex(if (focused) 1f else 0f)
@@ -240,24 +253,53 @@ fun DarkFlixCard(
                 glowAlpha = focusedGlowAlpha,
                 ringAlpha = focusedRingAlpha,
                 baseRingWidth = baseRingWidth,
-            ),
-        shape = ClickableSurfaceDefaults.shape(shape = shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = containerColor,
-            contentColor = Bone,
-            focusedContainerColor = focusedContainerColor,
-            focusedContentColor = Bone,
-            pressedContainerColor = focusedContainerColor,
-            pressedContentColor = Bone,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        border = ClickableSurfaceDefaults.border(
-            border = transparentBorder,
-            focusedBorder = transparentBorder,
-            pressedBorder = transparentBorder,
-        ),
-        content = content,
-    )
+            )
+            .clip(shape)
+            // Read in the draw phase only, so a focus change repaints the card without recomposing it.
+            .drawBehind { drawRect(if (focused) focusedContainerColor else containerColor) }
+            .cardPress(onClick, onLongClick),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides Bone) { content() }
+    }
+}
+
+/**
+ * Makes the card focusable and clickable from the remote: a short press of OK/Enter clicks on release,
+ * holding it fires the long click once (and then no click).
+ */
+@Composable
+private fun Modifier.cardPress(onClick: () -> Unit, onLongClick: (() -> Unit)?): Modifier {
+    val currentClick by rememberUpdatedState(onClick)
+    val currentLongClick by rememberUpdatedState(onLongClick)
+    val longPressFired = remember { booleanArrayOf(false) }
+    return this
+        .semantics(mergeDescendants = true) {
+            role = Role.Button
+            onClick { currentClick(); true }
+            currentLongClick?.let { longClick -> onLongClick { longClick(); true } }
+        }
+        .onKeyEvent { event ->
+            if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) {
+                return@onKeyEvent false
+            }
+            when (event.type) {
+                KeyEventType.KeyDown -> {
+                    val longClick = currentLongClick
+                    if (longClick != null && event.nativeKeyEvent.repeatCount == 1 && !longPressFired[0]) {
+                        longPressFired[0] = true
+                        longClick()
+                    }
+                    true
+                }
+                KeyEventType.KeyUp -> {
+                    if (!longPressFired[0]) currentClick()
+                    longPressFired[0] = false
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable()
 }
 
 /** Visual weight of a [DarkFlixButton]. */
