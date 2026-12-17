@@ -7,7 +7,7 @@
 **A dark, cinematic home screen for Android TV, phones and tablets.**<br>
 Browse, pick a title and play it, all from the D-pad or your fingertips.
 
-[![Release](https://img.shields.io/github/v/release/Darkainz/DarkFlix-TV?include_prereleases&style=for-the-badge&color=ff6b3d)](https://github.com/Darkainz/DarkFlix-TV/releases)
+[![Release](https://img.shields.io/github/v/release/Darkainz/DarkFlix-TV?style=for-the-badge&color=ff6b3d)](https://github.com/Darkainz/DarkFlix-TV/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/Darkainz/DarkFlix-TV/android-ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/Darkainz/DarkFlix-TV/actions/workflows/android-ci.yml)
 [![License](https://img.shields.io/github/license/Darkainz/DarkFlix-TV?style=for-the-badge)](LICENSE)
 ![Android](https://img.shields.io/badge/Android-TV%20%C2%B7%20Phone%20%C2%B7%20Tablet-3ddc84?style=for-the-badge&logo=android&logoColor=white)
