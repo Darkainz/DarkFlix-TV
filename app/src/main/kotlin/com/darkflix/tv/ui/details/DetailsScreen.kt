@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.darkflix.tv.ui.theme.FormFactor
+import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Icon
@@ -159,10 +162,11 @@ private fun DetailsContent(
         DetailsBackdrop(media)
         val density = LocalDensity.current
         val viewportHeightPx = with(density) { maxHeight.toPx() }
-        val topPaddingPx = with(density) { DETAILS_TOP_PADDING.toPx() }
+        val detailsTop = if (LocalFormFactor.current == FormFactor.PHONE) 12.dp else DETAILS_TOP_PADDING
+        val topPaddingPx = with(density) { detailsTop.toPx() }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = DETAILS_TOP_PADDING, bottom = 64.dp),
+            contentPadding = PaddingValues(top = detailsTop, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
         ) {
             item(key = "header") {
@@ -240,6 +244,7 @@ private fun DetailsHeader(
     onOpenSynopsis: () -> Unit,
 ) {
     var backFocused by remember { mutableStateOf(false) }
+    val phone = LocalFormFactor.current == FormFactor.PHONE
 
     Column(
         modifier = modifier
@@ -254,7 +259,7 @@ private fun DetailsHeader(
             DarkFlixCard(
                 onClick = onBack,
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(if (phone) 40.dp else 32.dp)
                     .onFocusChanged { backFocused = it.isFocused }
                     .focusMemory(focus, "back"),
                 shape = CircleShape,
@@ -276,7 +281,7 @@ private fun DetailsHeader(
             Text(text = "DARKFLIX", style = DarkFlixLogoStyle, color = Bone, maxLines = 1)
         }
         Column(
-            modifier = Modifier.fillMaxWidth(0.72f),
+            modifier = Modifier.fillMaxWidth(if (phone) 1f else 0.72f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -287,9 +292,13 @@ private fun DetailsHeader(
             )
             Text(
                 text = media.title.uppercase(),
-                style = MaterialTheme.typography.displayMedium,
+                style = if (phone) {
+                    MaterialTheme.typography.displayMedium.copy(fontSize = 30.sp, lineHeight = 32.sp)
+                } else {
+                    MaterialTheme.typography.displayMedium
+                },
                 color = Bone,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(text = MediaFormat.metadataLine(media), style = MaterialTheme.typography.labelLarge, color = BoneSoft)
@@ -363,6 +372,7 @@ private fun ActionsRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         val action = state.playAction ?: return
+        val compact = LocalFormFactor.current == FormFactor.PHONE
         DarkFlixButton(
             text = action.label,
             onClick = { onPlay(action.target) },
@@ -378,7 +388,7 @@ private fun ActionsRow(
         )
         if (!media.isPlayableDirectly) {
             DarkFlixButton(
-                text = "Épisodes",
+                text = if (compact) "" else "Épisodes",
                 onClick = { onOpenEpisodes(null) },
                 icon = Icons.AutoMirrored.Filled.List,
                 modifier = Modifier.focusMemory(focus, "episodes"),
@@ -386,7 +396,7 @@ private fun ActionsRow(
         }
         if (media.isPlayableDirectly && state.sourceNames.isNotEmpty()) {
             DarkFlixButton(
-                text = "Sources",
+                text = if (compact) "" else "Sources",
                 onClick = { onPlay(PlayTarget.Sources(media.id)) },
                 icon = Icons.Filled.Info,
                 modifier = Modifier.focusMemory(focus, "sources"),

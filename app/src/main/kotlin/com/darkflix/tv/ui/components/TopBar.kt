@@ -2,7 +2,11 @@ package com.darkflix.tv.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,6 +58,8 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.FormFactor
+import com.darkflix.tv.ui.theme.LocalFormFactor
 import com.darkflix.tv.ui.theme.DarkFlixLogoStyle
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
@@ -150,6 +156,85 @@ private fun TopBar(
             onClick = { onSelect(TopLevelDestination.SETTINGS) },
             modifier = if (focusTarget == TopLevelDestination.SETTINGS) Modifier.focusRequester(selectedFocus) else Modifier,
         )
+    }
+}
+
+/** Phone header: the logo and the two actions that do not fit in the bottom bar. */
+@Composable
+private fun PhoneTopBar(
+    selected: TopLevelDestination?,
+    onSelect: (TopLevelDestination) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Eclipse(Modifier.size(16.dp))
+            Text(text = "DARKFLIX", style = DarkFlixLogoStyle, color = Bone, maxLines = 1)
+        }
+        Spacer(Modifier.weight(1f))
+        TopBarAction(
+            destination = TopLevelDestination.SEARCH,
+            selected = selected == TopLevelDestination.SEARCH,
+            onClick = { onSelect(TopLevelDestination.SEARCH) },
+        )
+        TopBarAction(
+            destination = TopLevelDestination.SETTINGS,
+            selected = selected == TopLevelDestination.SETTINGS,
+            onClick = { onSelect(TopLevelDestination.SETTINGS) },
+        )
+    }
+}
+
+/** Phone bottom navigation: the five main destinations, icon above label. */
+@Composable
+private fun PhoneBottomBar(
+    selected: TopLevelDestination?,
+    onSelect: (TopLevelDestination) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Void)
+            .drawBehind {
+                drawRect(
+                    color = Glass08,
+                    size = Size(size.width, 1.dp.toPx()),
+                )
+            }
+            .height(DarkFlixSpacing.BottomBarHeight),
+    ) {
+        topBarTabs.forEach { destination ->
+            val active = destination == selected
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable { onSelect(destination) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = destination.icon,
+                    contentDescription = null,
+                    tint = if (active) Ember else Mist,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = destination.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (active) Ember else Mist,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -253,6 +338,7 @@ private fun DrawScope.drawTabUnderline(width: Float) {
  * the active destination; from the bar it returns to the previous screen, and on Home it asks before
  * quitting. Entering the content group again restores the last focused item.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TopLevelScaffold(
     selected: TopLevelDestination?,
@@ -292,9 +378,12 @@ fun TopLevelScaffold(
         }
     }
 
+    val phone = LocalFormFactor.current == FormFactor.PHONE
+    Column(Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier
-            .fillMaxSize(),
+            .fillMaxWidth()
+            .weight(1f),
     ) {
         Box(
             modifier = Modifier
@@ -326,6 +415,8 @@ fun TopLevelScaffold(
             )
         }
     }
+    if (phone && !WindowInsets.isImeVisible) PhoneBottomBar(selected = selected, onSelect = onSelect)
+    }
 
     if (confirmQuit) {
         ConfirmDialog(
@@ -346,15 +437,20 @@ private fun renderTopBar(
     selectedFocus: FocusRequester,
     modifier: Modifier,
 ) {
-    TopBar(
-        selected = selected,
-        onSelect = onSelect,
-        onFocusChanged = onFocusChanged,
-        selectedFocus = selectedFocus,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
-            .padding(top = DarkFlixSpacing.TopBarTop)
-            .height(DarkFlixSpacing.TopBarHeight),
-    )
+    val bar = modifier
+        .fillMaxWidth()
+        .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
+        .padding(top = DarkFlixSpacing.TopBarTop)
+        .height(DarkFlixSpacing.TopBarHeight)
+    if (LocalFormFactor.current == FormFactor.PHONE) {
+        PhoneTopBar(selected = selected, onSelect = onSelect, modifier = bar)
+    } else {
+        TopBar(
+            selected = selected,
+            onSelect = onSelect,
+            onFocusChanged = onFocusChanged,
+            selectedFocus = selectedFocus,
+            modifier = bar,
+        )
+    }
 }

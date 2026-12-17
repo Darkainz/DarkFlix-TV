@@ -388,18 +388,20 @@ fun DarkFlixButton(
             focusedBorder = transparentBorder,
             pressedBorder = transparentBorder,
         ),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+        contentPadding = if (text.isBlank()) PaddingValues(12.dp) else PaddingValues(horizontal = 22.dp, vertical = 10.dp),
     ) {
         if (icon != null) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
-            Box(Modifier.width(DarkFlixSpacing.ButtonGap))
+            Icon(imageVector = icon, contentDescription = text.ifBlank { null }, modifier = Modifier.size(20.dp))
+            if (text.isNotBlank()) Box(Modifier.width(DarkFlixSpacing.ButtonGap))
         }
-        Text(
-            text = text,
-            style = if (emberState) DarkFlixPrimaryButtonStyle else MaterialTheme.typography.labelLarge,
-            color = contentColor,
-            maxLines = 1,
-        )
+        if (text.isNotBlank()) {
+            Text(
+                text = text,
+                style = if (emberState) DarkFlixPrimaryButtonStyle else MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
     }
 }
 

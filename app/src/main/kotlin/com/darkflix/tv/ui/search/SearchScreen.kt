@@ -58,6 +58,8 @@ import com.darkflix.tv.ui.theme.Corona
 import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
 import com.darkflix.tv.ui.theme.Mist
+import com.darkflix.tv.ui.theme.LocalFormFactor
+import com.darkflix.tv.ui.theme.isTv
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.BoneSoft
 
@@ -113,7 +115,7 @@ fun SearchScreen(
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 28.sp,
                     ),
-                    trailingLabel = "Tapez avec la télécommande",
+                    trailingLabel = if (LocalFormFactor.current.isTv) "Tapez avec la télécommande" else null,
                     fieldHeight = 54.dp,
                     verticalPadding = 13.dp,
                     modifier = Modifier

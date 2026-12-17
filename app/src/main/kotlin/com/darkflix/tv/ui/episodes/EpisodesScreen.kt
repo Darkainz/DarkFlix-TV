@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import com.darkflix.tv.ui.theme.FormFactor
+import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -55,6 +58,7 @@ import com.darkflix.tv.ui.components.rememberFocusMemory
 import com.darkflix.tv.ui.theme.Void
 import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixShapes
+import com.darkflix.tv.ui.theme.DarkFlixSizes
 import com.darkflix.tv.ui.theme.DarkFlixSpacing
 import com.darkflix.tv.ui.theme.Success
 import com.darkflix.tv.ui.theme.Bone
@@ -207,7 +211,7 @@ private fun EpisodeGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
+        columns = if (LocalFormFactor.current == FormFactor.PHONE) GridCells.Fixed(1) else GridCells.Fixed(4),
         state = listState,
         modifier = Modifier
             .fillMaxSize()
@@ -239,63 +243,52 @@ private fun EpisodeCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    DarkFlixCard(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        focusedScale = DarkFlixFocus.CardScale,
-    ) {
-        Column(
+    val phone = LocalFormFactor.current == FormFactor.PHONE
+    val thumb: @Composable () -> Unit = {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .width(DarkFlixSizes.EpisodeThumbWidth)
+                .height(DarkFlixSizes.EpisodeThumbHeight)
+                .clip(DarkFlixShapes.Card),
         ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
+            FallbackImage(
+                urls = thumbnails,
+                contentDescription = null,
+                fallbackLabel = "Épisode ${episode.number}",
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (progress?.completed == true) {
+                DarkFlixBadge(
+                    text = "Vu",
+                    containerColor = Success,
+                    contentColor = androidx.compose.ui.graphics.Color.Black,
                     modifier = Modifier
-                        .width(205.dp)
-                        .height(115.dp)
-                        .clip(DarkFlixShapes.Card),
-                ) {
-                    FallbackImage(
-                        urls = thumbnails,
-                        contentDescription = null,
-                        fallbackLabel = "Épisode ${episode.number}",
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (progress?.completed == true) {
-                        DarkFlixBadge(
-                            text = "Vu",
-                            containerColor = Success,
-                            contentColor = androidx.compose.ui.graphics.Color.Black,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp),
-                        )
-                    } else if (progress != null && progress.fraction > 0f) {
-                        WatchProgressBar(
-                            fraction = progress.fraction,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                        )
-                    }
-                    if (isCurrent) {
-                        DarkFlixBadge(
-                            text = "EN COURS",
-                            containerColor = Ember,
-                            contentColor = OnEmber,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp),
-                        )
-                    }
-                }
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                )
+            } else if (progress != null && progress.fraction > 0f) {
+                WatchProgressBar(
+                    fraction = progress.fraction,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                )
             }
+            if (isCurrent) {
+                DarkFlixBadge(
+                    text = "EN COURS",
+                    containerColor = Ember,
+                    contentColor = OnEmber,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                )
+            }
+        }
+    }
+    val texts: @Composable (Modifier) -> Unit = { textModifier ->
+        Column(modifier = textModifier, verticalArrangement = Arrangement.spacedBy(if (phone) 4.dp else 8.dp)) {
             Text(
                 text = "É${episode.number}",
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
@@ -306,7 +299,7 @@ private fun EpisodeCard(
                 text = episodeTitle(episode),
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
                 color = Bone,
-                maxLines = 1,
+                maxLines = if (phone) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             val details = listOfNotNull(
@@ -316,7 +309,7 @@ private fun EpisodeCard(
             if (details.isNotBlank()) {
                 Text(text = details, style = MaterialTheme.typography.labelMedium, color = BoneSoft)
             }
-            if (episode.summary.isNotBlank()) {
+            if (episode.summary.isNotBlank() && !phone) {
                 Text(
                     text = episode.summary,
                     style = MaterialTheme.typography.bodyMedium,
@@ -324,6 +317,30 @@ private fun EpisodeCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+    DarkFlixCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        focusedScale = if (phone) 1f else DarkFlixFocus.CardScale,
+    ) {
+        if (phone) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                thumb()
+                texts(Modifier.weight(1f))
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { thumb() }
+                texts(Modifier)
             }
         }
     }
