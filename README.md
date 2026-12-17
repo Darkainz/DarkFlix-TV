@@ -78,7 +78,7 @@ Some features need a personal key, which you enter in the app (first launch, or 
 - `app/src/main/kotlin/.../ui/`: Compose screens and the Android TV interface.
 - `app/src/main/kotlin/.../data/`: data, caching and providers.
 - `app/src/test/`: unit tests.
-- `docs/`: [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and design notes; not build inputs.
+- `docs/`: [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md), [releasing](docs/RELEASING.md) and design notes; not build inputs.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance.
 
