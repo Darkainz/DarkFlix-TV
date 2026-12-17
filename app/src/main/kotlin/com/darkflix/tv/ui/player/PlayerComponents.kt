@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.ui.components.touchTap
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -104,7 +105,7 @@ internal fun DfxActionButton(
     val shape = RoundedCornerShape(24.dp)
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.touchTap(enabled, onClick),
         enabled = enabled,
         shape = ButtonDefaults.shape(shape = shape),
         colors = ButtonDefaults.colors(
@@ -185,7 +186,7 @@ internal fun DfxSettingsOption(
 ) {
     val shape = RoundedCornerShape(8.dp)
     Button(
-        modifier = modifier.fillMaxWidth().height(46.dp),
+        modifier = modifier.fillMaxWidth().height(46.dp).touchTap(onClick = onClick),
         onClick = onClick,
         shape = ButtonDefaults.shape(shape = shape),
         colors = ButtonDefaults.colors(

@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.player
 
+import androidx.activity.compose.BackHandler
 import android.annotation.SuppressLint
 import android.os.Build
 import android.view.KeyEvent
@@ -113,6 +114,11 @@ fun EmbeddedWebPlayer(
     onPanelOpen: (Boolean) -> Unit = {},
     /** When set, the first HLS manifest the page asks for is reported here so it can be played natively. */
     onStreamCaptured: ((CapturedStream) -> Unit)? = null,
+    /**
+     * Touch device (phone, tablet): the page's own controls drive the video, so DarkFlix's remote bar and
+     * key handling are off, and the page's full-screen requests are honoured.
+     */
+    touchMode: Boolean = false,
 ) {
     val currentOnStreamCaptured by rememberUpdatedState(onStreamCaptured)
     val currentOnBack by rememberUpdatedState(onBack)
@@ -129,6 +135,14 @@ fun EmbeddedWebPlayer(
         StreamMedia.embedNavigationHosts(url, allowedNavigationHosts)
     }
     val holder = remember(url) { WebViewHolder() }
+    var customView by remember(url) { mutableStateOf<View?>(null) }
+    var customViewCallback by remember(url) { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    // Back leaves the page's full-screen video first, then the player.
+    BackHandler(enabled = customView != null) {
+        customViewCallback?.onCustomViewHidden()
+        customView = null
+        customViewCallback = null
+    }
     val remote = remember(url) { WebRemote(resume, EmbedLanguage.supports(url)) }
     SideEffect {
         remote.onSettings = onSettings
@@ -177,7 +191,7 @@ fun EmbeddedWebPlayer(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
-                    RemoteWebView(context, remote).apply {
+                    RemoteWebView(context, remote, touchMode).apply {
                         // Without explicit MATCH_PARENT the view gets WRAP_CONTENT, and Chromium then resolves
                         // every CSS 100% / 100vh height to 0: full-height player iframes become invisible.
                         layoutParams = ViewGroup.LayoutParams(
@@ -196,7 +210,20 @@ fun EmbeddedWebPlayer(
                                 keyCode == KeyEvent.KEYCODE_BACK
                             }
                         }
-                        webChromeClient = NoPopupChromeClient()
+                        webChromeClient = if (touchMode) {
+                            FullscreenChromeClient(
+                                onShow = { view, callback ->
+                                    customView = view
+                                    customViewCallback = callback
+                                },
+                                onHide = {
+                                    customView = null
+                                    customViewCallback = null
+                                },
+                            )
+                        } else {
+                            NoPopupChromeClient()
+                        }
                         webViewClient = RestrictedClient(
                             capturer = if (currentOnStreamCaptured != null) StreamCapturer(url, settings.userAgentString) else null,
                             onStreamCaptured = { found -> currentOnStreamCaptured?.invoke(found) },
@@ -234,7 +261,16 @@ fun EmbeddedWebPlayer(
                 DarkFlixLoadingIndicator(label = "Chargement du lecteur web…", tint = Ember)
             }
         }
-        WebRemoteBar(remote, title, season, episode, Modifier.align(Alignment.BottomCenter))
+        customView?.let { video ->
+            AndroidView(
+                modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
+                factory = {
+                    (video.parent as? ViewGroup)?.removeView(video)
+                    video
+                },
+            )
+        }
+        if (!touchMode) WebRemoteBar(remote, title, season, episode, Modifier.align(Alignment.BottomCenter))
         if (allowed && adBlockEnabled) AdBlockHint(count = blockedCount, modifier = Modifier.align(Alignment.TopEnd))
     }
 }
@@ -243,9 +279,13 @@ fun EmbeddedWebPlayer(
  * A WebView hands key events straight to the page, past [View.setOnKeyListener]: the remote has to take
  * them here, before Chromium does.
  */
-private class RemoteWebView(context: Context, private val remote: WebRemote) : WebView(context) {
+private class RemoteWebView(
+    context: Context,
+    private val remote: WebRemote,
+    private val touchMode: Boolean,
+) : WebView(context) {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        remote.handleKey(event.keyCode, event) || super.dispatchKeyEvent(event)
+        (!touchMode && remote.handleKey(event.keyCode, event)) || super.dispatchKeyEvent(event)
 }
 
 /** What a reload of the same video (another subtitle language) must not lose. */
@@ -582,6 +622,18 @@ private fun WebView.configure(cleanOverlays: Boolean) {
 /** Refuses every window the page tries to open (pop-ups and pop-unders). */
 private class NoPopupChromeClient : WebChromeClient() {
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean = false
+}
+
+/** Same refusal of pop-ups, and the page's full-screen video (its own full-screen button) is shown by the host. */
+private class FullscreenChromeClient(
+    private val onShow: (View, CustomViewCallback) -> Unit,
+    private val onHide: () -> Unit,
+) : WebChromeClient() {
+    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean = false
+
+    override fun onShowCustomView(view: View, callback: CustomViewCallback) = onShow(view, callback)
+
+    override fun onHideCustomView() = onHide()
 }
 
 private class RestrictedClient(

@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.ui.theme.isTv
+import com.darkflix.tv.ui.theme.LocalFormFactor
+import com.darkflix.tv.ui.components.touchTap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -99,7 +102,7 @@ fun SourcesScreen(
         },
     ) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 56.dp, vertical = 36.dp),
+            Modifier.fillMaxSize().padding(horizontal = if (LocalFormFactor.current.isTv) 56.dp else 20.dp, vertical = if (LocalFormFactor.current.isTv) 36.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             val target = state.target
@@ -242,6 +245,7 @@ private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Surface(
         onClick = onClick,
+        modifier = Modifier.touchTap(onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) DfxPrimary else DfxSurfaceContainer,
