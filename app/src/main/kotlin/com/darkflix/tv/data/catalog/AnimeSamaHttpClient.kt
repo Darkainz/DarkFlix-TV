@@ -21,8 +21,13 @@ import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+
+/** How long a season or language page is kept by [AnimeSamaHttpClient.getCatalogCached]. */
+private const val PAGE_CACHE_TTL_MS = 5 * 60_000L
+private const val MAX_CACHED_PAGES = 24
 
 /**
  * Serializes requests and spaces them by [minIntervalMillis]. One limiter must be shared by every
@@ -93,6 +98,25 @@ class AnimeSamaHttpClient(
             .header("Accept", "text/html,application/xhtml+xml")
             .header("User-Agent", ANIME_SAMA_USER_AGENT)
             .build()
+    }
+
+    private class CachedPage(val html: String, val expiresAt: Long)
+
+    private val pageCache = ConcurrentHashMap<String, CachedPage>()
+
+    /**
+     * [getCatalog] for a season or language page, kept in memory for [PAGE_CACHE_TTL_MS]. These pages are read
+     * several times for one title (the details, each language, each episode) and each read costs a request
+     * spaced by [limiter]. Never use it for `lien.php` or for the page whose `epsJeton` is about to be used:
+     * that token must be fresh.
+     */
+    suspend fun getCatalogCached(url: String): String? {
+        val now = System.currentTimeMillis()
+        pageCache[url]?.takeIf { it.expiresAt > now }?.let { return it.html }
+        val html = getCatalog(url) ?: return null
+        if (pageCache.size >= MAX_CACHED_PAGES) pageCache.clear()
+        pageCache[url] = CachedPage(html, System.currentTimeMillis() + PAGE_CACHE_TTL_MS)
+        return html
     }
 
     /**

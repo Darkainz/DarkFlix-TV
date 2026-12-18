@@ -4,6 +4,9 @@ import com.darkflix.tv.domain.model.CastMember
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
@@ -22,6 +25,7 @@ class ProviderManagerTest {
         capabilities: Set<ProviderCapability> = ProviderCapability.entries.toSet(),
         configFields: List<ProviderConfigField> = emptyList(),
         private val searchDelay: Long = 0,
+        private val timeoutMillis: Long? = null,
         private val searchResults: List<Media> = emptyList(),
         private val searchResultsFor: ((String) -> List<Media>)? = null,
         private val throwOnSearch: Boolean = false,
@@ -41,6 +45,7 @@ class ProviderManagerTest {
             metadataPriority = priority,
             enabledByDefault = enabledByDefault,
             configFields = configFields,
+            timeoutMillis = timeoutMillis,
         )
 
         override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
@@ -73,11 +78,16 @@ class ProviderManagerTest {
         sources = listOf(ProviderRef(provider, title)),
     )
 
-    private fun manager(vararg providers: MediaProvider, timeout: Long = 1_000) = ProviderManager(
+    private fun manager(
+        vararg providers: MediaProvider,
+        timeout: Long = 1_000,
+        background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    ) = ProviderManager(
         providers = providers.toList(),
         settings = InMemoryProviderSettings(),
         cache = TwoLevelProviderCache(store = null),
         timeoutMillis = timeout,
+        backgroundScope = background,
     )
 
     private fun cachedManager(
@@ -301,6 +311,46 @@ class ProviderManagerTest {
 
         assertEquals(listOf("L'Attaque des Titans", "Shingeki no Kyojin"), finder.searchQueries)
         assertEquals(ProviderRef("b", "shingeki-no-kyojin"), finder.streamRef)
+    }
+
+    @Test
+    fun `a slow source is looked up while the details are open and not searched again for the sources`() = runTest {
+        val own = movie("a", "Heat")
+        val owner = FakeProvider("a", capabilities = setOf(ProviderCapability.METADATA), detailsResult = own)
+        val slow = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            timeoutMillis = 60_000,
+            searchDelay = 20_000,
+            searchResults = listOf(movie("b", "Heat")),
+        )
+        val manager = manager(owner, slow, timeout = 120_000, background = backgroundScope)
+
+        manager.details(own, enrich = false)
+        testScheduler.runCurrent()
+        assertEquals("the lookup starts with the details", 1, slow.searchCalls)
+
+        testScheduler.advanceTimeBy(25_000) // the user is choosing an episode
+        manager.streams(own).last()
+
+        assertEquals("the sources reuse the lookup", 1, slow.searchCalls)
+        assertEquals(ProviderRef("b", "Heat"), slow.streamRef)
+    }
+
+    @Test
+    fun `a source that does not ask for a longer timeout is not looked up in advance`() = runTest {
+        val own = movie("a", "Heat")
+        val owner = FakeProvider("a", capabilities = setOf(ProviderCapability.METADATA), detailsResult = own)
+        val quick = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            searchResults = listOf(movie("b", "Heat")),
+        )
+
+        manager(owner, quick, background = backgroundScope).details(own, enrich = false)
+        testScheduler.runCurrent()
+
+        assertEquals(0, quick.searchCalls)
     }
 
     @Test

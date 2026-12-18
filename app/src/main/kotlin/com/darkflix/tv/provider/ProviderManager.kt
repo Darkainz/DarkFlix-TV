@@ -7,6 +7,8 @@ import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -47,6 +49,8 @@ class ProviderManager(
     private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
     /** Receives (operation, provider id, elapsed ms) after every provider call; only for diagnostics. */
     private val onTiming: (operation: String, providerId: String, elapsedMillis: Long) -> Unit = { _, _, _ -> },
+    /** Runs the lookups that outlive the screen that asked for them (see [lookUpRef]). */
+    private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     init {
         val duplicates = providers.groupBy { it.info.id }.filterValues { it.size > 1 }.keys
@@ -55,6 +59,9 @@ class ProviderManager(
 
     private val merger = MediaMerger(priorityOf = { id -> provider(id)?.info?.metadataPriority ?: 0 })
     private val mediaListSerializer = ListSerializer(Media.serializer())
+
+    /** Title lookups in progress or done, by provider and item: a source is searched for an item only once. */
+    private val refLookups = ConcurrentHashMap<String, Deferred<ProviderRef?>>()
 
     val allProviders: List<ProviderInfo> get() = providers.map { it.info }
 
@@ -226,11 +233,13 @@ class ProviderManager(
             return@coroutineScope if (firstError != null && known.isNotEmpty()) {
                 ProviderResult.Failure(firstError)
             } else {
+                prefetchRefs(media)
                 ProviderResult.Success(media)
             }
         }
-        val combined = merger.combine(listOf(media) + found)
-        ProviderResult.Success(combined.copy(id = media.id))
+        val combined = merger.combine(listOf(media) + found).copy(id = media.id)
+        prefetchRefs(combined)
+        ProviderResult.Success(combined)
         }
         } finally {
             detached.cancel()
@@ -278,8 +287,39 @@ class ProviderManager(
      */
     private suspend fun refFoundByTitle(provider: MediaProvider, media: Media): ProviderRef? {
         if (ProviderCapability.SEARCH !in provider.info.capabilities) return null
-        return withTimeoutOrNull(STREAM_TIMEOUT_MILLIS) { findByTitle(provider, media, tryOtherNames = true) }
-            ?.refFor(provider.info.id)
+        return lookUpRef(provider, media).await()
+    }
+
+    /**
+     * The lookup of [media] in [provider], started once and kept: it runs in [backgroundScope], so leaving the
+     * screen does not stop it, and the player that asks later waits for the same answer. A lookup that found
+     * nothing is forgotten, so that opening the item again tries again.
+     */
+    private fun lookUpRef(provider: MediaProvider, media: Media): Deferred<ProviderRef?> {
+        val key = "${provider.info.id}|${media.id}"
+        return refLookups.computeIfAbsent(key) {
+            backgroundScope.async {
+                val ref = withTimeoutOrNull(STREAM_TIMEOUT_MILLIS) { findByTitle(provider, media, tryOtherNames = true) }
+                    ?.refFor(provider.info.id)
+                if (ref == null) refLookups.remove(key)
+                ref
+            }
+        }
+    }
+
+    /**
+     * Starts, as soon as the details of [media] are known, the lookup in the slow sources (those that ask for a
+     * longer timeout, such as Anime-Sama) that are not attached to it yet. It takes tens of seconds on a cold
+     * cache, so it runs while the user chooses an episode instead of after.
+     */
+    private fun prefetchRefs(media: Media) {
+        enabled(ProviderCapability.STREAMS, setOf(media.type))
+            .filter { provider ->
+                ProviderCapability.SEARCH in provider.info.capabilities &&
+                    provider.info.timeoutMillis != null &&
+                    media.refFor(provider.info.id) == null
+            }
+            .forEach { provider -> lookUpRef(provider, media) }
     }
 
     /** Episodes of [season], from the provider that owns it. */

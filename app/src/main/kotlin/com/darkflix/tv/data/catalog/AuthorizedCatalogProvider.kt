@@ -133,7 +133,7 @@ class AnimeSamaHtmlConnector(
         search("")
 
     override suspend fun getEpisodes(seasonUrl: String): List<AnimeSamaEpisode> {
-        val html = httpClient.getCatalog(seasonUrl)
+        val html = httpClient.getCatalogCached(seasonUrl)
             ?.takeIf { it.isNotBlank() }
             ?: throw IOException("Anime-Sama returned an empty season page.")
         return parseAnimeSamaEpisodeReferencesFromHtml(html)
@@ -143,7 +143,7 @@ class AnimeSamaHtmlConnector(
         val normalizedUrl = requireNotNull(normalizeAnimeSamaSeasonLanguageUrl(languageUrl)) {
             "Language page must be an Anime-Sama catalogue season URL."
         }
-        val html = httpClient.getCatalog(normalizedUrl) ?: return emptyList()
+        val html = httpClient.getCatalogCached(normalizedUrl) ?: return emptyList()
         if (html.isBlank()) throw IOException("Anime-Sama returned an empty language page.")
         val document = Jsoup.parse(html, normalizedUrl)
         return parseAnimeSamaSeasonOptions(document)
@@ -234,7 +234,7 @@ class AnimeSamaHtmlConnector(
 
     private suspend fun loadSeasonHtml(url: String): String? {
         return try {
-            httpClient.getCatalog(url)
+            httpClient.getCatalogCached(url)
                 ?.takeIf { it.isNotBlank() }
                 ?: throw IOException("Anime-Sama returned an empty season page.")
         } catch (notFound: AnimeSamaHttpException) {
