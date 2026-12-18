@@ -3,6 +3,7 @@ package com.darkflix.tv.provider
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -237,10 +238,48 @@ class ProviderManager(
     }
 
     private suspend fun matchByTitle(provider: MediaProvider, media: Media): Media? {
-        val candidates = call(provider) { search(media.title, setOf(media.type)) }.getOrNull().orEmpty()
-        val match = candidates.firstOrNull { merger.merge(listOf(media, it)).size == 1 } ?: return null
+        val match = findByTitle(provider, media) ?: return null
         val ref = match.refFor(provider.info.id) ?: return match
         return call(provider) { details(ref) }.getOrNull() ?: match
+    }
+
+    /**
+     * The result of [provider]'s own search that is the same title as [media], if any. With
+     * [tryOtherNames], the title is followed by other names of the item when it finds nothing.
+     */
+    private suspend fun findByTitle(provider: MediaProvider, media: Media, tryOtherNames: Boolean = false): Media? {
+        val queries = if (tryOtherNames) searchNames(media) else listOf(media.title)
+        for (query in queries) {
+            val candidates = call(provider) { search(query, setOf(media.type)) }.getOrNull().orEmpty()
+            candidates.firstOrNull { merger.merge(listOf(media, it)).size == 1 }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * The title, then up to [MAX_OTHER_NAME_SEARCHES] other names written in Latin letters. TMDB gives a
+     * French title ("L'Attaque des Titans") that Kitsu does not find, while the item also knows
+     * "Attack on Titan" and "Shingeki no Kyojin".
+     */
+    private fun searchNames(media: Media): List<String> {
+        val others = media.alternativeTitles
+            .filter { name -> name.any(Char::isLetter) && name.filter(Char::isLetter).all { it.code < 0x250 } }
+            .filterNot { MediaMerger.normalizeTitle(it) == MediaMerger.normalizeTitle(media.title) }
+            .distinctBy(MediaMerger::normalizeTitle)
+            .take(MAX_OTHER_NAME_SEARCHES)
+        return listOf(media.title) + others
+    }
+
+    /**
+     * Reference of [media] in a source that was not attached to it when it was listed (an anime opened from
+     * a TMDB or Kitsu row). Title matching on the details page stops after [ENRICH_GRACE_MILLIS], which a
+     * slow source such as Anime-Sama does not meet on a cold cache, so the source looks the title up here
+     * instead, with the whole time of the stream search. A source that cannot search finds nothing.
+     */
+    private suspend fun refFoundByTitle(provider: MediaProvider, media: Media): ProviderRef? {
+        if (ProviderCapability.SEARCH !in provider.info.capabilities) return null
+        return withTimeoutOrNull(STREAM_TIMEOUT_MILLIS) { findByTitle(provider, media, tryOtherNames = true) }
+            ?.refFor(provider.info.id)
     }
 
     /** Episodes of [season], from the provider that owns it. */
@@ -271,7 +310,8 @@ class ProviderManager(
         coroutineScope {
             active.forEach { provider ->
                 launch {
-                    val request = StreamRequest(media, media.refFor(provider.info.id), season, episode)
+                    val ref = media.refFor(provider.info.id) ?: refFoundByTitle(provider, media)
+                    val request = StreamRequest(media, ref, season, episode)
                     val result = call(provider, STREAM_TIMEOUT_MILLIS) { streams(request) }
                     val progress = lock.withLock {
                         pending.remove(provider.info.id)
@@ -401,6 +441,8 @@ class ProviderManager(
         const val CATALOG_GRACE_MILLIS = 2_500L
         /** Time title matching (cast, backdrop, ratings) gets once the item's own sources have answered. */
         const val ENRICH_GRACE_MILLIS = 3_000L
+        /** Other names a source is asked for, after the title, when it does not know the item by its title. */
+        const val MAX_OTHER_NAME_SEARCHES = 2
     }
 }
 
