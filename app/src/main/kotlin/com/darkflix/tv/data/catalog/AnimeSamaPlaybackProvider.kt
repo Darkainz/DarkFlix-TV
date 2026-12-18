@@ -45,7 +45,8 @@ class AnimeSamaPlaybackProvider(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
 ) : AnimeSamaPlayback {
     override suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
-        val html = httpClient.getCatalog(seasonUrl) ?: return emptyList()
+        // Not the page whose token is used to play: that one is fetched again in resolvePlaybackDetailed.
+        val html = httpClient.getCatalogCached(seasonUrl) ?: return emptyList()
         val document = runCatching { Jsoup.parse(html, seasonUrl) }.getOrNull() ?: return emptyList()
 
         val epsMeta = Regex("""var\s+epsMeta\s*=\s*(\{.*?\});""", RegexOption.DOT_MATCHES_ALL)

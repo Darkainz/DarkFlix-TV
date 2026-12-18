@@ -65,6 +65,33 @@ class AnimeSamaHttpClientTest {
         limiter = AnimeSamaRateLimiter(minIntervalMillis = 0L),
     )
 
+    // ------------------------------------------------------ page cache
+
+    @Test
+    fun aSeasonPageReadTwiceIsFetchedOnce() = runTest {
+        val recorder = Recorder()
+        val client = clientWith(recorder)
+        val season = "https://anime-sama.tv/catalogue/x/saison1/vostfr/"
+
+        client.getCatalogCached(season)
+        client.getCatalogCached(season)
+        client.getCatalogCached("https://anime-sama.tv/catalogue/x/saison1/vf/")
+
+        assertEquals(2, recorder.requests.size)
+    }
+
+    @Test
+    fun theUncachedReadAlwaysAsksTheSiteAgain() = runTest {
+        val recorder = Recorder()
+        val client = clientWith(recorder)
+        val season = "https://anime-sama.tv/catalogue/x/saison1/vostfr/"
+
+        client.getCatalogCached(season)
+        client.getCatalog(season) // the page whose playback token is used must be fresh
+
+        assertEquals(2, recorder.requests.size)
+    }
+
     // ------------------------------------------------------ retry policy
 
     /** Answers from [script] (one entry per request, the last one repeats) and counts the requests. */
