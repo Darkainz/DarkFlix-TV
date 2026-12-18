@@ -197,12 +197,12 @@ class KitsuMetadataProvider(
     private fun KitsuAnime.toMetadata(): KitsuMetadata {
         val canonicalTitle = attributes.canonicalTitle
             ?.takeIf { it.isNotBlank() }
-            ?: attributes.titles?.values?.firstOrNull { it.isNotBlank() }
+            ?: attributes.titles?.values?.firstOrNull { !it.isNullOrBlank() }
             .orEmpty()
         val titles = buildList {
             canonicalTitle.takeIf { it.isNotBlank() }?.let(::add)
-            attributes.titles?.values?.filterTo(this) { it.isNotBlank() }
-            attributes.abbreviatedTitles?.filterTo(this) { it.isNotBlank() }
+            attributes.titles?.values?.forEach { if (!it.isNullOrBlank()) add(it) }
+            attributes.abbreviatedTitles?.forEach { if (!it.isNullOrBlank()) add(it) }
         }.distinct()
         return KitsuMetadata(
             kitsuId = id,
@@ -435,8 +435,9 @@ internal data class KitsuAnime(
 @Serializable
 internal data class KitsuAttributes(
     @SerialName("canonicalTitle") val canonicalTitle: String? = null,
-    @SerialName("titles") val titles: Map<String, String>? = null,
-    @SerialName("abbreviatedTitles") val abbreviatedTitles: List<String>? = null,
+    // Kitsu sends null for a language it has no title in ("ja_jp": null): one null must not fail the page.
+    @SerialName("titles") val titles: Map<String, String?>? = null,
+    @SerialName("abbreviatedTitles") val abbreviatedTitles: List<String?>? = null,
     val synopsis: String? = null,
     val subtype: String? = null,
     @SerialName("episodeCount") val episodeCount: Int? = null,

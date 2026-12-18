@@ -23,6 +23,7 @@ class ProviderManagerTest {
         configFields: List<ProviderConfigField> = emptyList(),
         private val searchDelay: Long = 0,
         private val searchResults: List<Media> = emptyList(),
+        private val searchResultsFor: ((String) -> List<Media>)? = null,
         private val throwOnSearch: Boolean = false,
         private val detailsResult: Media? = null,
         private val streamList: List<StreamSource> = emptyList(),
@@ -30,6 +31,8 @@ class ProviderManagerTest {
         private val catalogList: List<Media> = emptyList(),
     ) : MediaProvider {
         var searchCalls = 0
+        val searchQueries = mutableListOf<String>()
+        var streamRef: ProviderRef? = null
         override val info = ProviderInfo(
             id = id,
             displayName = id,
@@ -42,9 +45,10 @@ class ProviderManagerTest {
 
         override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
             searchCalls++
+            searchQueries += query
             if (throwOnSearch) error("boom")
             delay(searchDelay)
-            return ProviderResult.Success(searchResults)
+            return ProviderResult.Success(searchResultsFor?.invoke(query) ?: searchResults)
         }
 
         override suspend fun catalog(section: CatalogSection, page: Int): ProviderResult<List<Media>> {
@@ -55,8 +59,10 @@ class ProviderManagerTest {
         override suspend fun details(ref: ProviderRef): ProviderResult<Media> =
             detailsResult?.let { ProviderResult.Success(it) } ?: ProviderResult.Failure(ProviderError.NotFound())
 
-        override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> =
-            ProviderResult.Success(streamList)
+        override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> {
+            streamRef = request.ref
+            return ProviderResult.Success(streamList)
+        }
     }
 
     private fun movie(provider: String, title: String, year: Int? = 2020) = Media(
@@ -254,6 +260,76 @@ class ProviderManagerTest {
 
         assertTrue(last.done)
         assertEquals(setOf("a", "b"), last.sources.map { it.providerId }.toSet())
+    }
+
+    @Test
+    fun `a streaming source that searches by title finds an item it was not attached to`() = runTest {
+        val own = movie("a", "Heat")
+        val owner = FakeProvider("a")
+        // Slower than the details page waits: only the stream search gives it enough time.
+        val finder = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            searchDelay = 10_000,
+            searchResults = listOf(movie("b", "Heat")),
+        )
+
+        manager(owner, finder, timeout = 120_000).streams(own).last()
+
+        assertEquals(ProviderRef("b", "Heat"), finder.streamRef)
+    }
+
+    @Test
+    fun `a streaming source is asked for the other names of an item its title does not find`() = runTest {
+        val own = Media(
+            id = "a:l-attaque-des-titans",
+            title = "L'Attaque des Titans",
+            alternativeTitles = listOf("進撃の巨人", "Shingeki no Kyojin", "Attack on Titan", "AoT"),
+            type = MediaType.ANIME,
+            releaseYear = 2013,
+            sources = listOf(ProviderRef("a", "aot")),
+        )
+        val found = own.copy(id = "b:aot", title = "Attack on Titan", sources = listOf(ProviderRef("b", "shingeki-no-kyojin")))
+        val finder = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            // Like Kitsu: the French title leads nowhere, the original name does.
+            searchResultsFor = { query -> if (query == "Shingeki no Kyojin") listOf(found) else emptyList() },
+        )
+
+        manager(FakeProvider("a"), finder).streams(own).last()
+
+        assertEquals(listOf("L'Attaque des Titans", "Shingeki no Kyojin"), finder.searchQueries)
+        assertEquals(ProviderRef("b", "shingeki-no-kyojin"), finder.streamRef)
+    }
+
+    @Test
+    fun `a streaming source already attached to the item is not searched again`() = runTest {
+        val own = movie("a", "Heat").let { it.copy(sources = it.sources + ProviderRef("b", "heat-1995")) }
+        val finder = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            searchResults = listOf(movie("b", "Heat")),
+        )
+
+        manager(FakeProvider("a"), finder).streams(own).last()
+
+        assertEquals(0, finder.searchCalls)
+        assertEquals(ProviderRef("b", "heat-1995"), finder.streamRef)
+    }
+
+    @Test
+    fun `a streaming source that cannot search is not asked to find the item`() = runTest {
+        val streamsOnly = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.STREAMS),
+            searchResults = listOf(movie("b", "Heat")),
+        )
+
+        manager(FakeProvider("a"), streamsOnly).streams(movie("a", "Heat")).last()
+
+        assertEquals(0, streamsOnly.searchCalls)
+        assertEquals(null, streamsOnly.streamRef)
     }
 
     @Test
