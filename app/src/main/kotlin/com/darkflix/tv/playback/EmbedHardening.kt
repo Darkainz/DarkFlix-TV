@@ -38,6 +38,34 @@ object EmbedHardening {
     """.trimIndent()
 
     /**
+     * Touch devices only. Many players show their controls (settings, subtitles, speed...) on a mouse move
+     * and never on a tap: a finger produces no pointer move, so the controls stay hidden. Every touch also
+     * sends the page a mouse move at the same point, as a hovering mouse would, then the tap goes on as usual.
+     * Runs in every frame: the controls live inside the player's own iframe.
+     */
+    val TOUCH_HOVER_SCRIPT: String = """
+        (() => {
+          if (window.__dfxTouchHover) return;
+          window.__dfxTouchHover = true;
+          const hover = e => {
+            const t = e.touches && e.touches[0];
+            if (!t) return;
+            const target = document.elementFromPoint(t.clientX, t.clientY) || document.body;
+            const base = { bubbles: true, cancelable: true, view: window, clientX: t.clientX, clientY: t.clientY,
+              screenX: t.screenX, screenY: t.screenY };
+            try {
+              const ptr = Object.assign({ pointerType: 'mouse', pointerId: 1, isPrimary: true }, base);
+              ['pointerover', 'pointerenter', 'pointermove'].forEach(n => target.dispatchEvent(new PointerEvent(n, ptr)));
+            } catch (_) {}
+            try {
+              ['mouseover', 'mouseenter', 'mousemove'].forEach(n => target.dispatchEvent(new MouseEvent(n, base)));
+            } catch (_) {}
+          };
+          document.addEventListener('touchstart', hover, { capture: true, passive: true });
+        })();
+    """.trimIndent()
+
+    /**
      * Removes the invisible full-screen layers that turn the first click into an ad: fixed elements
      * covering most of the page, without any video, frame or canvas inside, that are transparent or
      * are a bare link. Runs a few times while the page settles; the player's own elements are kept.

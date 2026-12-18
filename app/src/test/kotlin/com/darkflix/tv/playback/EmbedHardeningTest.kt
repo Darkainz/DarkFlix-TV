@@ -32,6 +32,20 @@ class EmbedHardeningTest {
     }
 
     @Test
+    fun `touch hover script answers a touch with a mouse move and runs once per frame`() {
+        val script = EmbedHardening.TOUCH_HOVER_SCRIPT
+
+        assertTrue(script.contains("'touchstart'"))
+        assertTrue(script.contains("pointerType: 'mouse'"))
+        assertTrue(script.contains("'pointermove'"))
+        assertTrue(script.contains("'mousemove'"))
+        assertTrue(script.contains("window.__dfxTouchHover"))
+        // It only adds events: the tap itself is never cancelled.
+        assertFalse(script.contains("preventDefault"))
+        assertFalse(script.contains("stopPropagation"))
+    }
+
+    @Test
     fun `site css applies to the host and its subdomains only`() {
         assertNotNull(EmbedHardening.siteCssScript("vidnest.fun"))
         assertNotNull(EmbedHardening.siteCssScript("player.VidNest.fun."))

@@ -199,7 +199,7 @@ fun EmbeddedWebPlayer(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
                         holder.webView = this
-                        configure(cleanOverlays = currentAdBlockEnabled)
+                        configure(cleanOverlays = currentAdBlockEnabled, touchMode = touchMode)
                         isFocusable = true
                         remote.attach(this)
                         setOnKeyListener { _, keyCode, event ->
@@ -591,7 +591,7 @@ private class WebViewHolder {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun WebView.configure(cleanOverlays: Boolean) {
+private fun WebView.configure(cleanOverlays: Boolean, touchMode: Boolean) {
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.mediaPlaybackRequiresUserGesture = false
@@ -614,6 +614,7 @@ private fun WebView.configure(cleanOverlays: Boolean) {
             add(EmbedHardening.POPUP_GUARD_SCRIPT)
             if (cleanOverlays) add(EmbedHardening.FRAME_OVERLAY_SCRIPT)
             add(EmbedHardening.FRAME_AUTOPLAY_SCRIPT)
+            if (touchMode) add(EmbedHardening.TOUCH_HOVER_SCRIPT)
         }
         scripts.forEach { WebViewCompat.addDocumentStartJavaScript(this, it, setOf("*")) }
     }
