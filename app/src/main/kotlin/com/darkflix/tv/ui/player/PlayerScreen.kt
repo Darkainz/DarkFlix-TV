@@ -250,6 +250,8 @@ private fun NativePlayerContent(
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsVisible by remember { mutableStateOf(false) }
     var subtitlesFirst by remember { mutableStateOf(false) }
+    // The panel reopens on the tab the viewer left it on.
+    var settingsTab by remember { mutableStateOf(SettingsTab.SOURCE) }
     val preferences = appContainer().playerPreferences
     val playerSettings by preferences.settings.collectAsStateWithLifecycle()
     val stepMs = playerSettings.seekStepSeconds * 1000L
@@ -506,6 +508,7 @@ private fun NativePlayerContent(
                     onToggleMute = viewModel::toggleMute,
                     onOpenSettings = { subtitles ->
                         subtitlesFirst = subtitles
+                        if (subtitles) settingsTab = SettingsTab.SUBTITLES
                         settingsVisible = true
                     },
                     onInteraction = { interaction++ },
@@ -546,6 +549,9 @@ private fun NativePlayerContent(
                     firstFocus = settingsFocus,
                     settings = playerSettings,
                     subtitlesFirst = subtitlesFirst,
+                    tab = settingsTab,
+                    onTab = { settingsTab = it },
+                    capabilities = PlayerCapabilities.of(state, android.os.Build.VERSION.SDK_INT),
                     modifier = Modifier.width(panelWidth).fillMaxHeight(),
                 )
             }
