@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -15,6 +16,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.data.library.LibraryRepository
@@ -38,6 +41,10 @@ import com.darkflix.tv.playback.TrackKind
 import com.darkflix.tv.playback.TrackOption
 import com.darkflix.tv.playback.TrackOptions
 import com.darkflix.tv.playback.TrackPreferencePlan
+import com.darkflix.tv.playback.UnsharpMaskEffect
+import com.darkflix.tv.playback.VideoEnhancement
+import com.darkflix.tv.playback.VideoEnhancementPerformanceMonitor
+import com.darkflix.tv.playback.VideoEnhancementPolicy
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.StreamKind
@@ -48,10 +55,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 
 /** Error shown over the player, with the recovery actions that make sense. */
@@ -79,6 +88,7 @@ data class PlayerUiState(
     val audioOptions: List<TrackOption> = emptyList(),
     val subtitleOptions: List<TrackOption> = emptyList(),
     val speed: Float = 1f,
+    val activeVideoEnhancement: VideoEnhancement = VideoEnhancement.OFF,
     val error: PlayerErrorUi? = null,
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
@@ -152,6 +162,14 @@ class PlayerViewModel internal constructor(
     private var lastPositionMs: Long = _state.value.request?.startPositionMs ?: 0L
     private var lastDurationMs: Long = 0L
     private var attached = false
+    private var enhancementFormat: Format? = null
+    private var enhancementSuspended = false
+    private var enhancementPipelineConfigured = false
+    private var enhancementGate: AtomicBoolean? = null
+    private val enhancementPerformanceMonitor = VideoEnhancementPerformanceMonitor()
+    private var observedEnhancementMode = preferences.settings.value.videoEnhancement
+    private var playerListener: Player.Listener? = null
+    private var playerAnalyticsListener: AnalyticsListener? = null
 
     /** The host took over the session for another episode: this instance must not play or save anything. */
     private var handedOver = false
@@ -166,6 +184,26 @@ class PlayerViewModel internal constructor(
 
     /** Key of the embed whose native playback failed: it is shown as a page from then on. */
     private var captureDisabledKey: String? = null
+
+    init {
+        viewModelScope.launch {
+            preferences.settings.collect { settings ->
+                val modeChanged = settings.videoEnhancement != observedEnhancementMode
+                observedEnhancementMode = settings.videoEnhancement
+                if (modeChanged) {
+                    enhancementSuspended = false
+                    enhancementPerformanceMonitor.reset()
+                }
+                if (modeChanged && settings.videoEnhancement == VideoEnhancement.OFF &&
+                    enhancementPipelineConfigured
+                ) {
+                    restartNativePlayer(withEnhancement = false)
+                } else {
+                    updateVideoEnhancement()
+                }
+            }
+        }
+    }
 
     /** Whether the page of [source] may hand its stream over to the native player. */
     fun canCapture(source: com.darkflix.tv.provider.StreamSource): Boolean =
@@ -439,6 +477,7 @@ class PlayerViewModel internal constructor(
                 selectedQuality = preferences.settings.value.maxVideoHeight,
                 audioOptions = emptyList(),
                 subtitleOptions = emptyList(),
+                activeVideoEnhancement = VideoEnhancement.OFF,
                 error = null,
             )
         }
@@ -455,7 +494,24 @@ class PlayerViewModel internal constructor(
             showError("Adresse du flux refusée (protocole non autorisé).")
             return
         }
-        val player = ensurePlayer()
+        enhancementFormat = null
+        enhancementSuspended = false
+        enhancementPerformanceMonitor.reset()
+        enhancementGate?.set(false)
+        var player = ensurePlayer()
+        if (
+            !enhancementPipelineConfigured &&
+            preferences.settings.value.videoEnhancement != VideoEnhancement.OFF &&
+            engine.supportsVideoEffects() &&
+            (preferences.settings.value.videoEnhancement != VideoEnhancement.AUTO ||
+                !preferences.automaticEnhancementSuppressed) &&
+            player.mediaItemCount == 0
+        ) {
+            if (!configureVideoEnhancement(player)) {
+                releasePlayer()
+                player = ensurePlayer()
+            }
+        }
         player.trackSelectionParameters = Media3Tracks.withPlan(
             player.trackSelectionParameters,
             TrackPreferencePlan.from(preferences.settings.value),
@@ -470,7 +526,14 @@ class PlayerViewModel internal constructor(
     private fun ensurePlayer(): ExoPlayer {
         _player.value?.let { return it }
         val player = engine.createPlayer()
-        player.addListener(listener)
+        playerListenerFor(player).also {
+            playerListener = it
+            player.addListener(it)
+        }
+        analyticsListenerFor(player).also {
+            playerAnalyticsListener = it
+            player.addAnalyticsListener(it)
+        }
         mediaSession = engine.createMediaSession(player, "darkflix-${sessionKey}-${System.identityHashCode(player)}")
         _player.value = player
         return player
@@ -481,10 +544,18 @@ class PlayerViewModel internal constructor(
         mediaSession?.release()
         mediaSession = null
         _player.value?.let { player ->
-            player.removeListener(listener)
+            playerListener?.let(player::removeListener)
+            playerAnalyticsListener?.let(player::removeAnalyticsListener)
             player.release()
         }
         _player.value = null
+        playerListener = null
+        enhancementFormat = null
+        enhancementPipelineConfigured = false
+        enhancementGate = null
+        enhancementPerformanceMonitor.reset()
+        _state.update { it.copy(activeVideoEnhancement = VideoEnhancement.OFF) }
+        playerAnalyticsListener = null
     }
 
     private fun startTicker() {
@@ -508,46 +579,77 @@ class PlayerViewModel internal constructor(
         }
     }
 
-    private val listener = object : Player.Listener {
+    private fun playerListenerFor(owner: ExoPlayer) = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            val player = _player.value ?: return
+            if (_player.value !== owner) return
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
                     isEnded = playbackState == Player.STATE_ENDED,
-                    durationMs = player.duration.coerceAtLeast(0L),
+                    durationMs = owner.duration.coerceAtLeast(0L),
                 )
             }
-            if (playbackState == Player.STATE_ENDED) onEnded(player)
+            if (playbackState == Player.STATE_ENDED) onEnded(owner)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (_player.value !== owner) return
             _state.update { it.copy(isPlaying = isPlaying) }
-            val player = _player.value ?: return
             // A user pause: the player is ready but no longer wants to play.
-            if (!isPlaying && player.playbackState == Player.STATE_READY && !player.playWhenReady) {
-                lastPositionMs = player.currentPosition.coerceAtLeast(0L)
+            if (!isPlaying && owner.playbackState == Player.STATE_READY && !owner.playWhenReady) {
+                lastPositionMs = owner.currentPosition.coerceAtLeast(0L)
                 saveProgress(forced = true)
             }
         }
 
-        override fun onTracksChanged(tracks: Tracks) = onTracks(Media3Tracks.describe(tracks))
+        override fun onTracksChanged(tracks: Tracks) {
+            if (_player.value !== owner) return
+            onTracks(Media3Tracks.describe(tracks))
+        }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (_player.value !== owner) return
             if (videoSize.height > 0) _state.update { it.copy(videoHeight = videoSize.height) }
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            if (_player.value !== owner) return
             _state.update { it.copy(speed = playbackParameters.speed) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val player = _player.value
-            val position = player?.currentPosition ?: 0L
+            if (_player.value !== owner) return
+            val position = owner.currentPosition
             if (position > 0L) lastPositionMs = position
+            val causeTypes = generateSequence(error.cause) { it.cause }
+                .take(MAX_LOGGED_CAUSES)
+                .joinToString("->") { it::class.java.simpleName.ifBlank { it::class.java.name } }
+                .ifBlank { "none" }
+            val format = enhancementFormat
+            Log.w(
+                TAG,
+                "Playback error code=${error.errorCodeName}; source=${_state.value.request?.source?.kind}; " +
+                    "enhancementMode=${preferences.settings.value.videoEnhancement}; " +
+                    "effectConfigured=$enhancementPipelineConfigured; " +
+                    "format=${format?.width ?: -1}x${format?.height ?: -1}; " +
+                    "transfer=${format?.colorInfo?.colorTransfer ?: "unknown"}; " +
+                    "positionMs=$position; causes=$causeTypes",
+            )
+            if (
+                enhancementPipelineConfigured &&
+                error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
+            ) {
+                enhancementSuspended = true
+                enhancementPerformanceMonitor.reset()
+                if (preferences.settings.value.videoEnhancement == VideoEnhancement.AUTO) {
+                    preferences.suppressAutomaticEnhancement()
+                }
+                Log.w(TAG, "Experimental video processing failed; retrying without the effect (${error.errorCodeName})")
+                showNotice("Effet vidéo indisponible : reprise sans traitement.")
+                restartNativePlayer(withEnhancement = false)
+                return
+            }
             saveProgress(forced = true)
-            // Only the error code is logged: never the URL.
-            Log.w(TAG, "Playback error ${error.errorCodeName}")
             val embed = capturedFrom
             val current = _state.value.request
             if (embed != null && current != null && embed.source.key == current.source.key && embed.episode == current.episode) {
@@ -560,6 +662,151 @@ class PlayerViewModel internal constructor(
             }
             showError(PlaybackErrors.messageFor(error.errorCode))
         }
+    }
+
+    private fun analyticsListenerFor(owner: ExoPlayer) = object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            if (_player.value !== owner) return
+            enhancementFormat = format
+            Log.i(
+                TAG,
+                "Video input ${format.width}x${format.height}; transfer=${format.colorInfo?.colorTransfer ?: "unknown"}",
+            )
+            if (
+                enhancementPipelineConfigured &&
+                !VideoEnhancementPolicy.isKnownSdr(format.colorInfo?.colorTransfer)
+            ) {
+                Log.i(TAG, "Experimental processing disabled for non-SDR or unknown video")
+                enhancementGate?.set(false)
+            }
+            updateVideoEnhancement()
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long,
+        ) {
+            if (enhancementPipelineConfigured && droppedFrames > 0) {
+                Log.w(TAG, "Video pipeline dropped $droppedFrames frames in ${elapsedMs}ms")
+            }
+            if (
+                _player.value !== owner ||
+                !enhancementPipelineConfigured ||
+                enhancementGate?.get() != true ||
+                !enhancementPerformanceMonitor.record(droppedFrames, elapsedMs)
+            ) {
+                return
+            }
+            val mode = preferences.settings.value.videoEnhancement
+            enhancementSuspended = true
+            enhancementPerformanceMonitor.reset()
+            if (mode == VideoEnhancement.AUTO) preferences.suppressAutomaticEnhancement()
+            setEnhancementActive(false)
+            Log.w(TAG, "Video enhancement suspended after repeated dropped frames while active; mode=$mode")
+            showNotice("Accentuation suspendue pour préserver la fluidité.")
+            viewModelScope.launch {
+                if (_player.value === owner && enhancementPipelineConfigured) {
+                    restartNativePlayer(withEnhancement = false)
+                }
+            }
+        }
+    }
+
+    private fun updateVideoEnhancement() {
+        val player = _player.value ?: return
+        val settings = preferences.settings.value
+        val enabled = VideoEnhancementPolicy.shouldApply(
+            mode = settings.videoEnhancement,
+            deviceSupported = engine.supportsVideoEffects(),
+            colorTransfer = enhancementFormat?.colorInfo?.colorTransfer,
+            processingFailed = enhancementSuspended,
+            autoSuppressed = preferences.automaticEnhancementSuppressed,
+        )
+        if (enabled && !enhancementPipelineConfigured) {
+            restartNativePlayer(withEnhancement = true)
+            return
+        }
+        if (
+            !enabled &&
+            enhancementPipelineConfigured &&
+            settings.videoEnhancement == VideoEnhancement.OFF &&
+            !enhancementSuspended
+        ) {
+            restartNativePlayer(withEnhancement = false)
+            return
+        }
+        setEnhancementActive(enabled)
+    }
+
+    private fun setEnhancementActive(enabled: Boolean) {
+        enhancementGate?.set(enabled)
+        _state.update {
+            it.copy(
+                activeVideoEnhancement = if (enabled) {
+                    preferences.settings.value.videoEnhancement
+                } else {
+                    VideoEnhancement.OFF
+                },
+            )
+        }
+    }
+
+    private fun configureVideoEnhancement(player: ExoPlayer): Boolean {
+        val gate = AtomicBoolean(false)
+        return try {
+            player.setVideoEffects(listOf(UnsharpMaskEffect(gate)))
+            enhancementGate = gate
+            enhancementPipelineConfigured = true
+            enhancementPerformanceMonitor.reset()
+            true
+        } catch (error: RuntimeException) {
+            enhancementSuspended = true
+            if (preferences.settings.value.videoEnhancement == VideoEnhancement.AUTO) {
+                preferences.suppressAutomaticEnhancement()
+            }
+            Log.w(TAG, "Could not configure experimental video processing; continuing without it", error)
+            showNotice("Effet vidéo indisponible : lecture normale.")
+            false
+        }
+    }
+
+    /**
+     * Rebuild the renderer pipeline so its effect list is present before Media3 enables the renderer.
+     * Selection parameters, speed, position, and play intent are retained across the rebuild.
+     */
+    private fun restartNativePlayer(withEnhancement: Boolean) {
+        val request = _state.value.request ?: return
+        if (!attached || request.source.kind == StreamKind.WEB_EMBED) return
+        val previous = _player.value
+        val position = (previous?.currentPosition ?: lastPositionMs).coerceAtLeast(0L)
+        val playWhenReady = previous?.playWhenReady ?: true
+        val playbackParameters = previous?.playbackParameters ?: PlaybackParameters(_state.value.speed)
+        val trackSelectionParameters = previous?.trackSelectionParameters
+        lastPositionMs = position
+        releasePlayer()
+        enhancementFormat = null
+
+        var player = ensurePlayer()
+        if (withEnhancement && !configureVideoEnhancement(player)) {
+            releasePlayer()
+            player = ensurePlayer()
+        }
+        player.trackSelectionParameters = trackSelectionParameters
+            ?: Media3Tracks.withPlan(
+                player.trackSelectionParameters,
+                TrackPreferencePlan.from(preferences.settings.value),
+            )
+        player.playbackParameters = playbackParameters
+        player.setMediaSource(engine.createMediaSource(request.source, streamClient), position)
+        player.prepare()
+        player.playWhenReady = playWhenReady
+        _state.update { it.copy(positionMs = position, error = null, isBuffering = true) }
+        startTicker()
     }
 
     private fun onTracks(described: List<TrackInfo>) {
@@ -668,6 +915,7 @@ class PlayerViewModel internal constructor(
         private const val TICK_MS = 500L
         private const val NOTICE_MS = 4_000L
         private const val STREAM_READ_TIMEOUT_SECONDS = 30L
+        private const val MAX_LOGGED_CAUSES = 4
         const val AUTOPLAY_COUNTDOWN_SECONDS = 10
 
         fun factory(

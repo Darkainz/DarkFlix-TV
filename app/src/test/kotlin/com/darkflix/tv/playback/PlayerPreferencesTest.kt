@@ -12,6 +12,21 @@ class PlayerPreferencesTest {
     fun `ad blocking is on by default`() {
         assertTrue(PlayerSettings().adBlockEnabled)
         assertTrue(PlayerPreferences(MapPreferences()).settings.value.adBlockEnabled)
+        assertEquals(VideoEnhancement.OFF, PlayerPreferences(MapPreferences()).settings.value.videoEnhancement)
+    }
+
+    @Test
+    fun `video enhancement is persisted and invalid stored modes default to off`() {
+        val store = MapPreferences()
+        val preferences = PlayerPreferences(store)
+
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+
+        assertEquals("STANDARD", store.values["video_enhancement"])
+        assertEquals(VideoEnhancement.STANDARD, PlayerPreferences(store).settings.value.videoEnhancement)
+
+        store.values["video_enhancement"] = "ANIME"
+        assertEquals(VideoEnhancement.OFF, PlayerPreferences(store).settings.value.videoEnhancement)
     }
 
     @Test
@@ -44,8 +59,48 @@ class PlayerPreferencesTest {
         assertEquals(720, reread.maxVideoHeight)
         assertFalse(reread.autoplayNextEpisode)
         assertFalse(reread.adBlockEnabled)
-        assertEquals(setOf("audio_language", "subtitle_language", "subtitles_enabled", "max_video_height", "autoplay_next", "ad_block_enabled", "video_fit", "seek_step_seconds", "volume_boost_db"), store.values.keys)
+        assertEquals(setOf("audio_language", "subtitle_language", "subtitles_enabled", "max_video_height", "autoplay_next", "ad_block_enabled", "video_fit", "seek_step_seconds", "volume_boost_db", "video_enhancement"), store.values.keys)
     }
+
+    @Test
+    fun `explicit off choice is persisted for a future player session`() {
+        val store = MapPreferences()
+        val preferences = PlayerPreferences(store)
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.OFF) }
+
+        assertEquals("OFF", store.values["video_enhancement"])
+        assertEquals(VideoEnhancement.OFF, PlayerPreferences(store).settings.value.videoEnhancement)
+    }
+
+    @Test
+    fun `auto mode is persisted and a detected failure stays suppressed until mode changes`() {
+        val store = MapPreferences()
+        val preferences = PlayerPreferences(store)
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.AUTO) }
+        preferences.suppressAutomaticEnhancement()
+
+        assertTrue(preferences.automaticEnhancementSuppressed)
+        val reopened = PlayerPreferences(store)
+        assertEquals(VideoEnhancement.AUTO, reopened.settings.value.videoEnhancement)
+        assertTrue(reopened.automaticEnhancementSuppressed)
+
+        reopened.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+        assertFalse(reopened.automaticEnhancementSuppressed)
+        reopened.update { it.copy(videoEnhancement = VideoEnhancement.AUTO) }
+        assertFalse(reopened.automaticEnhancementSuppressed)
+    }
+
+    @Test
+    fun `automatic failure suppression never overrides an explicit off choice`() {
+        val preferences = PlayerPreferences(MapPreferences())
+
+        preferences.suppressAutomaticEnhancement()
+
+        assertEquals(VideoEnhancement.OFF, preferences.settings.value.videoEnhancement)
+        assertFalse(preferences.automaticEnhancementSuppressed)
+    }
+
 }
 
 /** Minimal in-memory [SharedPreferences] for [PlayerPreferences]. */

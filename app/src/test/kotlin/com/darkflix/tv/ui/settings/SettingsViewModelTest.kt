@@ -1,6 +1,7 @@
 package com.darkflix.tv.ui.settings
 
 import com.darkflix.tv.playback.PlayerSettings
+import com.darkflix.tv.playback.VideoEnhancement
 import com.darkflix.tv.provider.InMemoryProviderSettings
 import com.darkflix.tv.provider.ProviderConfigField
 import com.darkflix.tv.provider.ProviderManager
@@ -200,4 +201,36 @@ class SettingsViewModelTest {
         assertNull(vm.uiState.value.sourcesMessage)
         assertEquals("••••••••", vm.uiState.value.providers.single().fields.single { it.field.key == "apiKey" }.displayValue)
     }
+
+    @Test
+    fun `settings publish the selected enhancement mode and its french label`() = runTest {
+        val player = MutableStateFlow(PlayerSettings())
+        val vm = viewModel(InMemoryProviderSettings(), player)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        assertEquals(VideoEnhancement.OFF, vm.uiState.value.player.videoEnhancement)
+        assertEquals(
+            "Désactivée",
+            SettingsViewModel.labelOf(SettingsViewModel.VIDEO_ENHANCEMENT_CHOICES, vm.uiState.value.player.videoEnhancement),
+        )
+
+        vm.updatePlayerSettings { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+
+        assertEquals(VideoEnhancement.STANDARD, vm.uiState.value.player.videoEnhancement)
+        assertEquals(
+            "Standard · expérimental",
+            SettingsViewModel.labelOf(SettingsViewModel.VIDEO_ENHANCEMENT_CHOICES, vm.uiState.value.player.videoEnhancement),
+        )
+
+        vm.updatePlayerSettings { it.copy(videoEnhancement = VideoEnhancement.AUTO) }
+        assertEquals(VideoEnhancement.AUTO, vm.uiState.value.player.videoEnhancement)
+        assertEquals(
+            "Automatique",
+            SettingsViewModel.labelOf(SettingsViewModel.VIDEO_ENHANCEMENT_CHOICES, vm.uiState.value.player.videoEnhancement),
+        )
+
+        vm.updatePlayerSettings { it.copy(videoEnhancement = VideoEnhancement.OFF) }
+        assertEquals(VideoEnhancement.OFF, vm.uiState.value.player.videoEnhancement)
+    }
+
 }

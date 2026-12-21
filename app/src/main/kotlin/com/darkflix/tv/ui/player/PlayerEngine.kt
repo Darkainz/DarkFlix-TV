@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.playback.Media3Tracks
+import com.darkflix.tv.playback.VideoEnhancementCapability
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.provider.StreamSource
 import okhttp3.OkHttpClient
@@ -22,6 +23,8 @@ import okhttp3.OkHttpClient
  */
 internal interface PlayerEngine {
     fun createPlayer(): ExoPlayer
+
+    fun supportsVideoEffects(): Boolean = false
 
     /** Media source of [source], fetched through [client] with the source's own HTTP headers. */
     fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource
@@ -35,6 +38,8 @@ internal interface PlayerEngine {
 internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngine {
 
     override fun createPlayer(): ExoPlayer = ExoPlayer.Builder(appContext).build()
+
+    override fun supportsVideoEffects(): Boolean = VideoEnhancementCapability.isSupported(appContext)
 
     override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource {
         val dataSourceFactory = OkHttpDataSource.Factory(client)
