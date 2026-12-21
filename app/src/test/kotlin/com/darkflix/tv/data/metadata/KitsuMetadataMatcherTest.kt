@@ -131,6 +131,8 @@ class KitsuMetadataMatcherTest {
         assertEquals("ete my hero academia", normalizeAnimeTitle("Été: My Hero, Academia!"))
         assertEquals("shingeki no kyojin", normalizeAnimeTitle("Shingeki-no-Kyojin"))
         assertTrue(normalizeAnimeTitle("ガ") != normalizeAnimeTitle("カ"))
+        assertEquals("saoirse", normalizeAnimeTitle("Saoirse"))
+        assertEquals("o", normalizeAnimeTitle("Ọ̀"))
     }
 
     @Test

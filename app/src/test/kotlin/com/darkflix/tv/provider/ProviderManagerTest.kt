@@ -7,6 +7,9 @@ import com.darkflix.tv.domain.model.ProviderRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
@@ -287,6 +290,27 @@ class ProviderManagerTest {
         manager(owner, finder, timeout = 120_000).streams(own).last()
 
         assertEquals(ProviderRef("b", "Heat"), finder.streamRef)
+    }
+
+    @Test
+    fun `concurrent stream requests share one title lookup`() = runTest {
+        val own = movie("a", "Heat")
+        val finder = FakeProvider(
+            "b",
+            capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.STREAMS),
+            searchDelay = 100,
+            searchResults = listOf(movie("b", "Heat")),
+        )
+        val providerManager = manager(FakeProvider("a"), finder, background = backgroundScope)
+
+        coroutineScope {
+            listOf(
+                async { providerManager.streams(own).last() },
+                async { providerManager.streams(own).last() },
+            ).awaitAll()
+        }
+
+        assertEquals(1, finder.searchCalls)
     }
 
     @Test

@@ -324,7 +324,7 @@ internal fun normalizeKitsuTitle(value: String): String =
 internal fun normalizeAnimeTitle(value: String): String {
     val decomposed = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKD)
     val normalized = StringBuilder()
-    var previousScript = Character.UnicodeScript.COMMON
+    var previousCharacterWasLatin = false
     var index = 0
     while (index < decomposed.length) {
         val codePoint = decomposed.codePointAt(index)
@@ -333,22 +333,35 @@ internal fun normalizeAnimeTitle(value: String): String {
             category == Character.COMBINING_SPACING_MARK.toInt() ||
             category == Character.ENCLOSING_MARK.toInt()
         when {
-            isMark && previousScript != Character.UnicodeScript.LATIN ->
+            isMark && !previousCharacterWasLatin ->
                 normalized.appendCodePoint(codePoint)
             isMark -> Unit
             Character.isLetterOrDigit(codePoint) -> {
                 normalized.appendCodePoint(codePoint)
-                previousScript = Character.UnicodeScript.of(codePoint)
+                previousCharacterWasLatin = isLatinLetter(codePoint)
             }
             normalized.isNotEmpty() && normalized.last() != ' ' -> {
                 normalized.append(' ')
-                previousScript = Character.UnicodeScript.COMMON
+                previousCharacterWasLatin = false
             }
         }
         index += Character.charCount(codePoint)
     }
     return normalized.toString().trim().lowercase(Locale.ROOT).replace("ß", "ss")
 }
+
+private fun isLatinLetter(codePoint: Int): Boolean =
+    codePoint in 0x0041..0x005A ||
+        codePoint in 0x0061..0x007A ||
+        codePoint in 0x00C0..0x024F ||
+        codePoint in 0x0250..0x02AF ||
+        codePoint in 0x1D00..0x1DBF ||
+        codePoint in 0x1E00..0x1EFF ||
+        codePoint in 0x2C60..0x2C7F ||
+        codePoint in 0xA720..0xA7FF ||
+        codePoint in 0xAB30..0xAB6F ||
+        codePoint in 0x10780..0x107BF ||
+        codePoint in 0x1DF00..0x1DFFF
 
 internal fun scoreAnimeTitle(query: String, candidate: String): Int {
     val normalizedQuery = normalizeAnimeTitle(query)
