@@ -58,6 +58,8 @@ Each source can be turned on or off in **Settings › Sources**.
 
 Requires Android 6.0 or later (API 23+).
 
+Starting with version 0.3.4, DarkFlix TV checks GitHub Releases when it opens and once per day while it is running. It downloads and verifies new APKs, then asks Android to install them; users must allow installs from DarkFlix TV and confirm the system installer. This is not a push notification, so users on older versions must install 0.3.4 manually once before in-app updates can reach them.
+
 ## Build from source
 
 You need JDK 17, the Android SDK with API 36, and ideally Android Studio.

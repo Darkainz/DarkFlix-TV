@@ -37,6 +37,7 @@ import com.darkflix.tv.ui.settings.SettingsViewModel
 import com.darkflix.tv.ui.setup.TmdbSetupScreen
 import com.darkflix.tv.ui.setup.TmdbSetupViewModel
 import com.darkflix.tv.ui.setup.needsTmdbSetup
+import com.darkflix.tv.ui.update.AppUpdatePrompt
 
 /**
  * The whole app navigation: one back stack of [NavKey] routes (ids only), one ViewModel per entry
@@ -90,6 +91,10 @@ fun DarkFlixNavigation() {
                 )
             }
         },
+    )
+    AppUpdatePrompt(
+        manager = container.appUpdates,
+        visible = backStack.lastOrNull() == HomeRoute || backStack.lastOrNull() == SettingsRoute,
     )
 }
 
@@ -248,7 +253,11 @@ private fun SettingsEntry(container: AppContainer, navigator: Navigator) {
         },
     )
     TopLevelScaffold(TopLevelDestination.SETTINGS, navigator::switchTopLevel) {
-        SettingsScreen(viewModel = viewModel, onBack = navigator::pop)
+        SettingsScreen(
+            viewModel = viewModel,
+            appUpdates = container.appUpdates,
+            onBack = navigator::pop,
+        )
     }
 }
 

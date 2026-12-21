@@ -1,7 +1,6 @@
 package com.darkflix.tv.ui.settings
 
 import android.view.KeyEvent
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.horizontalScroll
@@ -52,6 +51,8 @@ import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.SettingsRow
 import com.darkflix.tv.ui.components.TextInputDialog
 import com.darkflix.tv.ui.components.requestFocusSafely
+import com.darkflix.tv.data.update.AppUpdateManager
+import com.darkflix.tv.data.update.AppUpdateState
 import com.darkflix.tv.ui.setup.TmdbToken
 import com.darkflix.tv.playback.VideoEnhancementCapability
 import com.darkflix.tv.ui.theme.Bone
@@ -103,8 +104,9 @@ private enum class SettingsFocusPane { HEADER, CATEGORIES, SETTINGS }
 
 /** Réglages: Sources, Lecture, Données, À propos. */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
+internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateManager, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by appUpdates.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<EditingField?>(null) }
     var pendingAction by remember { mutableStateOf<DataAction?>(null) }
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.SOURCES) }
@@ -292,6 +294,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                                 onClick = {},
                             )
                             SettingsRow(
+                                title = "Mises à jour",
+                                description = "Appuie pour vérifier si une nouvelle version est publiée.",
+                                value = updateState.label(),
+                                modifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
+                                },
+                                onClick = { appUpdates.checkForUpdates(forcePrompt = true) },
+                            )
+                            SettingsRow(
                                 title = "Données de films et séries",
                                 description = TMDB_ATTRIBUTION,
                                 modifier = Modifier.onFocusChanged {
@@ -301,6 +312,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                             )
                         }
                     }
+
                 }
             }
         }
@@ -332,6 +344,17 @@ fun SettingsScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             onDismiss = { pendingAction = null },
         )
     }
+}
+
+private fun AppUpdateState.label(): String = when (this) {
+    AppUpdateState.Checking -> "Vérification…"
+    AppUpdateState.UpToDate -> "À jour"
+    AppUpdateState.CheckFailed -> "Indisponible"
+    is AppUpdateState.Available -> "v${release.versionName} disponible"
+    is AppUpdateState.Deferred -> "Mise à jour reportée"
+    is AppUpdateState.Downloading -> "Téléchargement…"
+    is AppUpdateState.ReadyToInstall -> "Prête à installer"
+    is AppUpdateState.DownloadFailed -> "Échec du téléchargement"
 }
 
 @Composable

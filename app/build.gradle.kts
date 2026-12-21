@@ -18,8 +18,8 @@ android {
         applicationId = "com.darkflix.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.3"
+        versionCode = 6
+        versionName = "0.3.4"
     }
 
     buildTypes {

@@ -10,6 +10,8 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.darkflix.tv.BuildConfig
+import com.darkflix.tv.data.update.AppUpdateManager
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.DarkFlixCacheDatabase
 import com.darkflix.tv.data.local.DarkFlixDatabase
@@ -105,6 +107,13 @@ class AppContainer(context: Context) {
 
     val playerPreferences = PlayerPreferences(appContext)
 
+    internal val appUpdates = AppUpdateManager(
+        context = appContext,
+        httpClient = httpClient,
+        applicationScope = applicationScope,
+        currentVersionCode = BuildConfig.VERSION_CODE,
+    )
+
     val playbackSessions = com.darkflix.tv.playback.PlaybackSessionStore()
 
     companion object {
@@ -124,6 +133,7 @@ class DarkFlixApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         val startedAt = SystemClock.elapsedRealtime()
         container = AppContainer(this)
+        container.appUpdates.start()
         Log.d(AppContainer.TIMING_TAG, "container ${SystemClock.elapsedRealtime() - startedAt}ms")
     }
 

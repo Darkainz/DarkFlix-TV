@@ -27,11 +27,13 @@ jobs:
       - name: Check the tag matches the app version
         run: |
           version="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
+          version_code="$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts)"
           if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
             echo "Tag ${GITHUB_REF_NAME} does not match versionName ${version} in app/build.gradle.kts" >&2
             exit 1
           fi
           echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=${version_code}" >> "$GITHUB_ENV"
 
       - name: Check signing secrets are present
         env:
@@ -70,6 +72,14 @@ jobs:
             --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
           "${build_tools}/apksigner" verify --print-certs "$apk"
           sha256sum "$apk" | tee "${apk}.sha256"
+          apk_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${apk}"
+          jq -n \
+            --arg versionName "$VERSION" \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg apkUrl "$apk_url" \
+            --arg sha256 "$(cut -d' ' -f1 "${apk}.sha256")" \
+            '{versionName: $versionName, versionCode: $versionCode, apkUrl: $apkUrl, sha256: $sha256}' \
+            > latest.json
           rm -f "$keystore"
           echo "APK=${apk}" >> "$GITHUB_ENV"
 
@@ -79,9 +89,9 @@ jobs:
         run: |
           notes="$(printf '%s\n\n%s\n\nSHA-256: `%s`\n' \
             "Install \`${APK}\` (Android 6.0 or later). On first launch, enter your free TMDB read access token." \
-            "Updates are signed with the same key, so they install over the previous release." \
+            "DarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation." \
             "$(cut -d' ' -f1 "${APK}.sha256")")"
-          gh release create "${GITHUB_REF_NAME}" "${APK}" "${APK}.sha256" \
+          gh release create "${GITHUB_REF_NAME}" "${APK}" "${APK}.sha256" latest.json \
             --title "DarkFlix TV ${VERSION}" \
             --generate-notes \
             --notes "$notes"
