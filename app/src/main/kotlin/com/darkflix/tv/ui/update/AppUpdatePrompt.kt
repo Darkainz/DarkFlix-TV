@@ -43,7 +43,12 @@ internal fun AppUpdatePrompt(manager: AppUpdateManager, visible: Boolean) {
                 Text("Téléchargement de la mise à jour…", color = BoneSoft)
             is AppUpdateState.ReadyToInstall -> {
                 Text("Le fichier a été téléchargé et vérifié.", color = BoneSoft)
-                if (current.installPermissionRequired) {
+                if (current.installFailed) {
+                    Text(
+                        "Android n’a pas pu ouvrir l’installation. Autorise les applications inconnues pour DarkFlix TV dans les réglages Android, puis réessaie.",
+                        color = BoneSoft,
+                    )
+                } else if (current.installPermissionRequired) {
                     Text(
                         "Autorise l’installation pour DarkFlix TV dans les réglages Android, reviens ici, puis relance l’installation.",
                         color = BoneSoft,

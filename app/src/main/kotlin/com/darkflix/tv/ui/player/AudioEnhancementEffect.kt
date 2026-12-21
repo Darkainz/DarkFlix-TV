@@ -10,12 +10,14 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.darkflix.tv.playback.AudioEnhancerMode
 import com.darkflix.tv.playback.AudioEnhancerProfile
 import com.darkflix.tv.playback.AudioEnhancerProfiles
 import com.darkflix.tv.playback.AudioEnhancerSettings
 
+@UnstableApi
 @Composable
 internal fun AudioEnhancementEffect(
     player: ExoPlayer?,
@@ -33,6 +35,7 @@ internal fun AudioEnhancementEffect(
     }
 }
 
+@UnstableApi
 private class AudioEffectController {
     private var player: ExoPlayer? = null
     private var listener: Player.Listener? = null
@@ -74,11 +77,24 @@ private class AudioEffectController {
         if (id == C.AUDIO_SESSION_ID_UNSET || (!hasEqualizerChange && !hasCompression)) {
             return
         }
+        // Boosts are only kept in full when a limiter is running behind them (Android 9+, DynamicsProcessing).
+        var limited = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && (hasCompression || AudioEnhancerProfiles.hasBoost(profile))) {
+            try {
+                val effect = Api28DynamicsProcessing(id, profile)
+                releaseDynamics = effect::release
+                limited = true
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Dynamics processing unavailable for the current audio session", error)
+                releaseDynamics = null
+            }
+        }
+        val equalizerProfile = if (limited) profile else AudioEnhancerProfiles.withoutLimiter(profile)
         if (hasEqualizerChange) {
             try {
                 val effect = Equalizer(0, id)
                 try {
-                    applyEqualizer(effect)
+                    applyEqualizer(effect, equalizerProfile)
                     effect.enabled = true
                     equalizer = effect
                 } catch (error: RuntimeException) {
@@ -89,18 +105,9 @@ private class AudioEffectController {
                 Log.w(TAG, "Equalizer unavailable for the current audio session", error)
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hasCompression) {
-            try {
-                val effect = Api28DynamicsProcessing(id, profile)
-                releaseDynamics = effect::release
-            } catch (error: RuntimeException) {
-                Log.w(TAG, "Dynamics processing unavailable for the current audio session", error)
-                releaseDynamics = null
-            }
-        }
     }
 
-    private fun applyEqualizer(effect: Equalizer) {
+    private fun applyEqualizer(effect: Equalizer, profile: AudioEnhancerProfile) {
         val range = effect.bandLevelRange
         val bands = effect.numberOfBands.toInt()
         for (index in 0 until bands) {
@@ -151,7 +158,7 @@ private class AudioEffectController {
                     1,
                     false,
                     0,
-                    false,
+                    true,
                 ).setMbcAllChannelsTo(
                     DynamicsProcessing.Mbc(true, true, 1).apply {
                         setBand(
@@ -171,6 +178,9 @@ private class AudioEffectController {
                             ),
                         )
                     },
+                ).setLimiterAllChannelsTo(
+                    // Catches peaks pushed over full scale by the equaliser's boost (about -1 dBFS ceiling).
+                    DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -1f, 0f),
                 ).build(),
             )
             try {

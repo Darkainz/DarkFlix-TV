@@ -673,7 +673,8 @@ private class RestrictedClient(
 
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         handler.cancel()
-        if (StreamMedia.isEmbedNavigationAllowed(allowedHosts, error.url)) {
+        // Once the page is showing, a bad certificate on one of its images or scripts is not a reason to drop it.
+        if (!pageShown && StreamMedia.isEmbedNavigationAllowed(allowedHosts, error.url)) {
             // Keep certificate checks strict, but fail over instead of leaving a black embed.
             onLoadError()
         }

@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.playback.AudioEnhancerSettings
 import com.darkflix.tv.playback.VideoFit
 import com.darkflix.tv.playback.VOLUME_BOOSTS_DB
 import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
@@ -121,7 +122,7 @@ internal fun TrackSettingsPanel(
             }
         }
 
-        ChoiceSection("Image", VideoFit.entries, settings.videoFit, { it.label }) { fit ->
+        ChoiceSection("Format de l’image", VideoFit.entries, settings.videoFit, { it.label }) { fit ->
             actions.onSettings { it.copy(videoFit = fit) }
         }
         ChoiceSection("Saut", SEEK_STEPS_SECONDS, settings.seekStepSeconds, { "$it s" }) { step ->
@@ -135,42 +136,45 @@ internal fun TrackSettingsPanel(
         ) { boost ->
             actions.onSettings { it.copy(volumeBoostDb = boost) }
         }
-        ChoiceSection("Amélioration audio", AudioEnhancerMode.entries, settings.audioEnhancerMode, { it.label }) { mode ->
+        ChoiceGridSection("Amélioration audio", AudioEnhancerMode.entries, settings.audioEnhancerMode, { it.label }) { mode ->
             actions.onSettings { it.copy(audioEnhancerMode = mode) }
         }
         if (settings.audioEnhancerMode == AudioEnhancerMode.CUSTOM) {
             AdjustmentControl(
                 "Graves",
                 "${settings.customAudioEnhancer.bassDb.formatAdjustment()} dB",
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb - 1f).coerceIn(-10f, 10f))) } },
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb + 1f).coerceIn(-10f, 10f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb - 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb + 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
             )
             AdjustmentControl(
                 "Médiums",
                 "${settings.customAudioEnhancer.midDb.formatAdjustment()} dB",
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb - 1f).coerceIn(-10f, 10f))) } },
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb + 1f).coerceIn(-10f, 10f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb - 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb + 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
             )
             AdjustmentControl(
                 "Aigus",
                 "${settings.customAudioEnhancer.trebleDb.formatAdjustment()} dB",
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb - 1f).coerceIn(-10f, 10f))) } },
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb + 1f).coerceIn(-10f, 10f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb - 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb + 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
             )
-            AdjustmentControl(
-                "Seuil du compresseur",
-                "${settings.customAudioEnhancer.compressorThresholdDb.formatAdjustment()} dB",
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb - 2f).coerceIn(-40f, 0f))) } },
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb + 2f).coerceIn(-40f, 0f))) } },
-            )
-            AdjustmentControl(
-                "Ratio du compresseur",
-                settings.customAudioEnhancer.compressorRatio.formatAdjustment(),
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio - 0.5f).coerceIn(1f, 8f))) } },
-                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio + 0.5f).coerceIn(1f, 8f))) } },
-            )
+            // The compressor is a DynamicsProcessing effect, which only exists from Android 9.
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                AdjustmentControl(
+                    "Seuil du compresseur",
+                    "${settings.customAudioEnhancer.compressorThresholdDb.formatAdjustment()} dB",
+                    { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb - 2f).coerceIn(-40f, 0f))) } },
+                    { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb + 2f).coerceIn(-40f, 0f))) } },
+                )
+                AdjustmentControl(
+                    "Ratio du compresseur",
+                    settings.customAudioEnhancer.compressorRatio.formatAdjustment(),
+                    { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio - 0.5f).coerceIn(1f, 8f))) } },
+                    { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio + 0.5f).coerceIn(1f, 8f))) } },
+                )
+            }
         }
-        ChoiceSection("Profil d’image SDR", VideoPictureMode.entries, settings.videoPictureMode, { it.label }) { mode ->
+        ChoiceGridSection("Profil d’image SDR", VideoPictureMode.entries, settings.videoPictureMode, { it.label }) { mode ->
             actions.onSettings { it.copy(videoPictureMode = mode) }
         }
         if (settings.videoPictureMode == VideoPictureMode.CUSTOM) {

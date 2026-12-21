@@ -3,6 +3,7 @@ package com.darkflix.tv.playback
 import android.app.ActivityManager
 import android.content.Context
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 
 /** Device and format checks shared by settings and the native playback path. */
@@ -18,11 +19,27 @@ object VideoEnhancementCapability {
     }
 }
 
-/** The effect is only safe to run for positively identified SDR video. */
+/**
+ * The effect only runs once the input format is known and is not HDR. HDR is always signalled (PQ or HLG
+ * transfer, or BT.2020 primaries), so a stream that declares no colour at all is ordinary SDR: many plain H.264
+ * files and HLS streams carry no colour information.
+ */
 @UnstableApi
 object VideoEnhancementPolicy {
+    /** The transfer to judge for [format]; null while the format is still unknown. */
+    fun colorTransferOf(format: Format?): Int? {
+        format ?: return null
+        val info = format.colorInfo ?: return Format.NO_VALUE
+        // BT.2020 without a transfer function is wide-gamut HDR in practice: leave it alone.
+        if (info.colorTransfer == Format.NO_VALUE && info.colorSpace == C.COLOR_SPACE_BT2020) {
+            return C.COLOR_TRANSFER_ST2084
+        }
+        return info.colorTransfer
+    }
+
     fun isKnownSdr(colorTransfer: Int?): Boolean =
-        colorTransfer == C.COLOR_TRANSFER_SDR || colorTransfer == C.COLOR_TRANSFER_SRGB
+        colorTransfer == C.COLOR_TRANSFER_SDR || colorTransfer == C.COLOR_TRANSFER_SRGB ||
+            colorTransfer == Format.NO_VALUE
 
     fun shouldApplyPicture(
         mode: VideoPictureMode,

@@ -145,7 +145,7 @@ class PlayerPreferencesTest {
 
         val reread = PlayerPreferences(store).settings.value
         assertEquals(AudioEnhancerMode.CUSTOM, reread.audioEnhancerMode)
-        assertEquals(AudioEnhancerSettings(10f, -3f, 2f, -40f, 8f), reread.customAudioEnhancer)
+        assertEquals(AudioEnhancerSettings(6f, -3f, 2f, -40f, 8f), reread.customAudioEnhancer)
         assertEquals(VideoPictureMode.CUSTOM, reread.videoPictureMode)
         assertEquals(VideoPictureAdjustment(1.5f, 0f, 0.7f, 0.5f), reread.customVideoPicture)
     }
