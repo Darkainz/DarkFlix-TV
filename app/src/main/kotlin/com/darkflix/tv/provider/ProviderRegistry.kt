@@ -4,6 +4,7 @@ import com.darkflix.tv.providers.animesama.AnimeSamaProvider
 import com.darkflix.tv.providers.archive.InternetArchiveProvider
 import com.darkflix.tv.providers.jellyfin.JellyfinProvider
 import com.darkflix.tv.providers.kitsu.KitsuProvider
+import com.darkflix.tv.providers.movix.MovixProvider
 import com.darkflix.tv.providers.streambert.StreamBertProvider
 import com.darkflix.tv.providers.tmdb.TmdbProvider
 import kotlinx.serialization.json.Json
@@ -40,6 +41,7 @@ object ProviderRegistry {
         InternetArchiveProvider(context),
         JellyfinProvider(context),
         AnimeSamaProvider(context),
+        MovixProvider(context),
         StreamBertProvider(context),
     )
 }

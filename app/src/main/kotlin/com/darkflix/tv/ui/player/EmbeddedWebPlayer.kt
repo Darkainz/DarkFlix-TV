@@ -5,7 +5,9 @@ import android.annotation.SuppressLint
 import android.os.Build
 import android.view.KeyEvent
 import android.content.Context
+import android.net.http.SslError
 import android.os.Message
+import android.webkit.SslErrorHandler
 import com.darkflix.tv.playback.EmbedRemote
 import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.EmbedLanguage
@@ -79,7 +81,8 @@ enum class EmbedFailure(val message: String) {
  *
  * - Navigation stays on the embed host (and its subdomains), https only: links to other sites,
  *   pop-ups and redirects elsewhere are ignored. A redirect of the page itself before anything is shown is reported
- *   as a failure, since nothing would ever show.
+ *   as a failure, since nothing would ever show. A blocked main-frame navigation from a "Redirecting..." interstitial
+ *   is also reported as a failure.
  * - The WebView is destroyed when this composable leaves (stopLoading, about:blank, destroy).
  * - When [adBlockEnabled] is true, every request to a host of [AdBlocker] (page, scripts, frames,
  *   images, XHR) gets an empty response. Blocked URLs are never logged; only a count is kept in
@@ -315,6 +318,8 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
         private set
     var speed by mutableStateOf(resume.speed)
         private set
+    var muted by mutableStateOf(false)
+        private set
 
     /** Bumped by every handled key, so the bar shows again. */
     var keyPresses by mutableIntStateOf(0)
@@ -378,7 +383,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                         pendingResumeMs = 0L
                     }
                     resume.reloading = false
-                    reply.postMessage(EmbedRemote.UNMUTE)
+                    reply.postMessage(if (muted) EmbedRemote.MUTE else EmbedRemote.UNMUTE)
                     reply.postMessage(EmbedRemote.fit(settings.videoFit.css))
                     reply.postMessage(EmbedRemote.rate(speed))
                 }
@@ -402,6 +407,11 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     /** The bar hid: the next arrow seeks again. */
     fun closeMenu() {
         menu = WebMenu()
+    }
+
+    fun toggleMute() {
+        muted = !muted
+        frame?.postMessage(if (muted) EmbedRemote.MUTE else EmbedRemote.UNMUTE)
     }
 
     fun handleKey(keyCode: Int, event: KeyEvent): Boolean {
@@ -453,6 +463,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
         when (action) {
             WebAction.None -> Unit
             WebAction.Toggle -> target.postMessage(EmbedRemote.TOGGLE)
+            WebAction.ToggleMute -> toggleMute()
             is WebAction.Seek -> target.postMessage(EmbedRemote.seek(action.direction * stepMs()))
             WebAction.ChooseSource -> onChooseSource()
             is WebAction.Change -> change(action.row, action.delta, target)
@@ -520,6 +531,7 @@ private fun WebRemoteBar(
     if (recentlyUsed || !playback.isPlaying) {
         RemoteTransportBar(
             playback = playback,
+            isMuted = remote.muted,
             title = title,
             season = season,
             episode = episode,
@@ -659,11 +671,21 @@ private class RestrictedClient(
         if (request.isForMainFrame) onLoadError()
     }
 
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        handler.cancel()
+        if (StreamMedia.isEmbedNavigationAllowed(allowedHosts, error.url)) {
+            // Keep certificate checks strict, but fail over instead of leaving a black embed.
+            onLoadError()
+        }
+    }
+
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val target = request.url.toString()
         // Before Android 7 a redirect cannot be told apart from another navigation: the timeout stays in charge.
         val redirect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && request.isRedirect
-        if (StreamMedia.isDeadEndRedirect(allowedHosts, target, request.isForMainFrame, redirect, pageShown)) {
+        if (StreamMedia.isDeadEndRedirect(allowedHosts, target, request.isForMainFrame, redirect, pageShown) ||
+            StreamMedia.isBlockedRedirectInterstitial(view.title, allowedHosts, target, request.isForMainFrame)
+        ) {
             view.post(onRedirectedAway)
         }
         return !StreamMedia.isEmbedNavigationAllowed(allowedHosts, target)

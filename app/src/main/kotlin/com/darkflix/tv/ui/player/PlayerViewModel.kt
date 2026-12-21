@@ -15,8 +15,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.core.AppContainer
@@ -45,6 +45,9 @@ import com.darkflix.tv.playback.UnsharpMaskEffect
 import com.darkflix.tv.playback.VideoEnhancement
 import com.darkflix.tv.playback.VideoEnhancementPerformanceMonitor
 import com.darkflix.tv.playback.VideoEnhancementPolicy
+import com.darkflix.tv.playback.VideoPictureAdjustment
+import com.darkflix.tv.playback.VideoPictureMode
+import com.darkflix.tv.playback.VideoPictureProfiles
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.StreamKind
@@ -61,6 +64,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.TimeUnit
 
 /** Error shown over the player, with the recovery actions that make sense. */
@@ -88,7 +92,9 @@ data class PlayerUiState(
     val audioOptions: List<TrackOption> = emptyList(),
     val subtitleOptions: List<TrackOption> = emptyList(),
     val speed: Float = 1f,
+    val isMuted: Boolean = false,
     val activeVideoEnhancement: VideoEnhancement = VideoEnhancement.OFF,
+    val activeVideoPicture: VideoPictureMode = VideoPictureMode.OFF,
     val error: PlayerErrorUi? = null,
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
@@ -166,8 +172,11 @@ class PlayerViewModel internal constructor(
     private var enhancementSuspended = false
     private var enhancementPipelineConfigured = false
     private var enhancementGate: AtomicBoolean? = null
+    private var pictureGate: AtomicBoolean? = null
+    private var pictureAdjustment = AtomicReference(VideoPictureAdjustment())
     private val enhancementPerformanceMonitor = VideoEnhancementPerformanceMonitor()
     private var observedEnhancementMode = preferences.settings.value.videoEnhancement
+    private var observedPictureMode = preferences.settings.value.videoPictureMode
     private var playerListener: Player.Listener? = null
     private var playerAnalyticsListener: AnalyticsListener? = null
 
@@ -188,19 +197,15 @@ class PlayerViewModel internal constructor(
     init {
         viewModelScope.launch {
             preferences.settings.collect { settings ->
-                val modeChanged = settings.videoEnhancement != observedEnhancementMode
+                val modeChanged = settings.videoEnhancement != observedEnhancementMode ||
+                    settings.videoPictureMode != observedPictureMode
                 observedEnhancementMode = settings.videoEnhancement
+                observedPictureMode = settings.videoPictureMode
                 if (modeChanged) {
                     enhancementSuspended = false
                     enhancementPerformanceMonitor.reset()
                 }
-                if (modeChanged && settings.videoEnhancement == VideoEnhancement.OFF &&
-                    enhancementPipelineConfigured
-                ) {
-                    restartNativePlayer(withEnhancement = false)
-                } else {
-                    updateVideoEnhancement()
-                }
+                updateVideoEnhancement()
             }
         }
     }
@@ -283,6 +288,12 @@ class PlayerViewModel internal constructor(
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
             player.play()
         }
+    }
+
+    fun toggleMute() {
+        val muted = !_state.value.isMuted
+        _player.value?.volume = if (muted) 0f else 1f
+        _state.update { it.copy(isMuted = muted) }
     }
 
     /** Relative seek; never jumps to 0 when the duration is still unknown. */
@@ -478,9 +489,15 @@ class PlayerViewModel internal constructor(
                 audioOptions = emptyList(),
                 subtitleOptions = emptyList(),
                 activeVideoEnhancement = VideoEnhancement.OFF,
+                activeVideoPicture = VideoPictureMode.OFF,
                 error = null,
             )
         }
+        enhancementGate?.set(false)
+        pictureGate?.set(false)
+        enhancementFormat = null
+        enhancementSuspended = false
+        enhancementPerformanceMonitor.reset()
         refreshAdjacency(request)
         if (!attached) return
 
@@ -501,10 +518,12 @@ class PlayerViewModel internal constructor(
         var player = ensurePlayer()
         if (
             !enhancementPipelineConfigured &&
-            preferences.settings.value.videoEnhancement != VideoEnhancement.OFF &&
+            (preferences.settings.value.videoEnhancement != VideoEnhancement.OFF ||
+                preferences.settings.value.videoPictureMode != VideoPictureMode.OFF) &&
             engine.supportsVideoEffects() &&
             (preferences.settings.value.videoEnhancement != VideoEnhancement.AUTO ||
-                !preferences.automaticEnhancementSuppressed) &&
+                !preferences.automaticEnhancementSuppressed ||
+                preferences.settings.value.videoPictureMode != VideoPictureMode.OFF) &&
             player.mediaItemCount == 0
         ) {
             if (!configureVideoEnhancement(player)) {
@@ -526,6 +545,7 @@ class PlayerViewModel internal constructor(
     private fun ensurePlayer(): ExoPlayer {
         _player.value?.let { return it }
         val player = engine.createPlayer()
+        player.volume = if (_state.value.isMuted) 0f else 1f
         playerListenerFor(player).also {
             playerListener = it
             player.addListener(it)
@@ -553,8 +573,15 @@ class PlayerViewModel internal constructor(
         enhancementFormat = null
         enhancementPipelineConfigured = false
         enhancementGate = null
+        pictureGate = null
+        pictureAdjustment = AtomicReference(VideoPictureAdjustment())
         enhancementPerformanceMonitor.reset()
-        _state.update { it.copy(activeVideoEnhancement = VideoEnhancement.OFF) }
+        _state.update {
+            it.copy(
+                activeVideoEnhancement = VideoEnhancement.OFF,
+                activeVideoPicture = VideoPictureMode.OFF,
+            )
+        }
         playerAnalyticsListener = null
     }
 
@@ -661,6 +688,11 @@ class PlayerViewModel internal constructor(
                 return
             }
             showError(PlaybackErrors.messageFor(error.errorCode))
+            if (PlaybackErrors.shouldAutoTryNext(error.errorCode)) {
+                val canTryNext = current != null &&
+                    SourceFallback.hasNext(current, triedSources + current.source.key)
+                if (canTryNext) nextSource()
+            }
         }
     }
 
@@ -682,6 +714,7 @@ class PlayerViewModel internal constructor(
             ) {
                 Log.i(TAG, "Experimental processing disabled for non-SDR or unknown video")
                 enhancementGate?.set(false)
+                pictureGate?.set(false)
             }
             updateVideoEnhancement()
         }
@@ -697,7 +730,7 @@ class PlayerViewModel internal constructor(
             if (
                 _player.value !== owner ||
                 !enhancementPipelineConfigured ||
-                enhancementGate?.get() != true ||
+                (enhancementGate?.get() != true && pictureGate?.get() != true) ||
                 !enhancementPerformanceMonitor.record(droppedFrames, elapsedMs)
             ) {
                 return
@@ -706,8 +739,8 @@ class PlayerViewModel internal constructor(
             enhancementSuspended = true
             enhancementPerformanceMonitor.reset()
             if (mode == VideoEnhancement.AUTO) preferences.suppressAutomaticEnhancement()
-            setEnhancementActive(false)
-            Log.w(TAG, "Video enhancement suspended after repeated dropped frames while active; mode=$mode")
+            setEnhancementActive(false, false)
+            Log.w(TAG, "Video processing suspended after repeated dropped frames while active; mode=$mode")
             showNotice("Accentuation suspendue pour préserver la fluidité.")
             viewModelScope.launch {
                 if (_player.value === owner && enhancementPipelineConfigured) {
@@ -720,47 +753,65 @@ class PlayerViewModel internal constructor(
     private fun updateVideoEnhancement() {
         val player = _player.value ?: return
         val settings = preferences.settings.value
+        val deviceSupported = engine.supportsVideoEffects()
         val enabled = VideoEnhancementPolicy.shouldApply(
             mode = settings.videoEnhancement,
-            deviceSupported = engine.supportsVideoEffects(),
+            deviceSupported = deviceSupported,
             colorTransfer = enhancementFormat?.colorInfo?.colorTransfer,
             processingFailed = enhancementSuspended,
             autoSuppressed = preferences.automaticEnhancementSuppressed,
         )
-        if (enabled && !enhancementPipelineConfigured) {
+        val pictureEnabled = VideoEnhancementPolicy.shouldApplyPicture(
+            mode = settings.videoPictureMode,
+            deviceSupported = deviceSupported,
+            colorTransfer = enhancementFormat?.colorInfo?.colorTransfer,
+            processingFailed = enhancementSuspended,
+        )
+        if ((enabled || pictureEnabled) && !enhancementPipelineConfigured) {
             restartNativePlayer(withEnhancement = true)
             return
         }
         if (
-            !enabled &&
             enhancementPipelineConfigured &&
             settings.videoEnhancement == VideoEnhancement.OFF &&
+            settings.videoPictureMode == VideoPictureMode.OFF &&
             !enhancementSuspended
         ) {
             restartNativePlayer(withEnhancement = false)
             return
         }
-        setEnhancementActive(enabled)
+        setEnhancementActive(enabled, pictureEnabled)
     }
 
-    private fun setEnhancementActive(enabled: Boolean) {
+    private fun setEnhancementActive(enabled: Boolean, pictureEnabled: Boolean) {
         enhancementGate?.set(enabled)
+        pictureGate?.set(pictureEnabled)
+        val settings = preferences.settings.value
+        pictureAdjustment.set(VideoPictureProfiles.adjustment(settings.videoPictureMode, settings.customVideoPicture))
         _state.update {
             it.copy(
                 activeVideoEnhancement = if (enabled) {
-                    preferences.settings.value.videoEnhancement
+                    settings.videoEnhancement
                 } else {
                     VideoEnhancement.OFF
                 },
+                activeVideoPicture = if (pictureEnabled) settings.videoPictureMode else VideoPictureMode.OFF,
             )
         }
     }
 
     private fun configureVideoEnhancement(player: ExoPlayer): Boolean {
         val gate = AtomicBoolean(false)
+        val colorGate = AtomicBoolean(false)
+        val settings = preferences.settings.value
+        val adjustment = AtomicReference(
+            VideoPictureProfiles.adjustment(settings.videoPictureMode, settings.customVideoPicture),
+        )
         return try {
-            player.setVideoEffects(listOf(UnsharpMaskEffect(gate)))
+            player.setVideoEffects(listOf(UnsharpMaskEffect(gate, adjustment, colorGate)))
             enhancementGate = gate
+            pictureAdjustment = adjustment
+            pictureGate = colorGate
             enhancementPipelineConfigured = true
             enhancementPerformanceMonitor.reset()
             true

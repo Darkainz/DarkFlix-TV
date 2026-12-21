@@ -5,6 +5,8 @@ import com.darkflix.tv.playback.VOLUME_BOOSTS_DB
 import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
 import com.darkflix.tv.playback.PlayerSettings
 import com.darkflix.tv.playback.VideoEnhancement
+import com.darkflix.tv.playback.AudioEnhancerMode
+import com.darkflix.tv.playback.VideoPictureMode
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,7 +40,7 @@ internal class TrackSettingsActions(
     val onChooseSource: () -> Unit,
 )
 
-/** Side panel: speed, subtitles, audio track and video quality. */
+/** Side panel: playback, track, audio and picture settings. */
 @Composable
 internal fun TrackSettingsPanel(
     state: PlayerUiState,
@@ -133,6 +135,70 @@ internal fun TrackSettingsPanel(
         ) { boost ->
             actions.onSettings { it.copy(volumeBoostDb = boost) }
         }
+        ChoiceSection("Amélioration audio", AudioEnhancerMode.entries, settings.audioEnhancerMode, { it.label }) { mode ->
+            actions.onSettings { it.copy(audioEnhancerMode = mode) }
+        }
+        if (settings.audioEnhancerMode == AudioEnhancerMode.CUSTOM) {
+            AdjustmentControl(
+                "Graves",
+                "${settings.customAudioEnhancer.bassDb.formatAdjustment()} dB",
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb - 1f).coerceIn(-10f, 10f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb + 1f).coerceIn(-10f, 10f))) } },
+            )
+            AdjustmentControl(
+                "Médiums",
+                "${settings.customAudioEnhancer.midDb.formatAdjustment()} dB",
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb - 1f).coerceIn(-10f, 10f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb + 1f).coerceIn(-10f, 10f))) } },
+            )
+            AdjustmentControl(
+                "Aigus",
+                "${settings.customAudioEnhancer.trebleDb.formatAdjustment()} dB",
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb - 1f).coerceIn(-10f, 10f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb + 1f).coerceIn(-10f, 10f))) } },
+            )
+            AdjustmentControl(
+                "Seuil du compresseur",
+                "${settings.customAudioEnhancer.compressorThresholdDb.formatAdjustment()} dB",
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb - 2f).coerceIn(-40f, 0f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb + 2f).coerceIn(-40f, 0f))) } },
+            )
+            AdjustmentControl(
+                "Ratio du compresseur",
+                settings.customAudioEnhancer.compressorRatio.formatAdjustment(),
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio - 0.5f).coerceIn(1f, 8f))) } },
+                { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio + 0.5f).coerceIn(1f, 8f))) } },
+            )
+        }
+        ChoiceSection("Profil d’image SDR", VideoPictureMode.entries, settings.videoPictureMode, { it.label }) { mode ->
+            actions.onSettings { it.copy(videoPictureMode = mode) }
+        }
+        if (settings.videoPictureMode == VideoPictureMode.CUSTOM) {
+            AdjustmentControl(
+                "Contraste",
+                settings.customVideoPicture.contrast.formatAdjustment(),
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(contrast = (it.customVideoPicture.contrast - 0.05f).coerceIn(0.5f, 1.5f))) } },
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(contrast = (it.customVideoPicture.contrast + 0.05f).coerceIn(0.5f, 1.5f))) } },
+            )
+            AdjustmentControl(
+                "Saturation",
+                settings.customVideoPicture.saturation.formatAdjustment(),
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(saturation = (it.customVideoPicture.saturation - 0.1f).coerceIn(0f, 2f))) } },
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(saturation = (it.customVideoPicture.saturation + 0.1f).coerceIn(0f, 2f))) } },
+            )
+            AdjustmentControl(
+                "Luminosité",
+                settings.customVideoPicture.brightness.formatAdjustment(),
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(brightness = (it.customVideoPicture.brightness - 0.05f).coerceIn(0.7f, 1.3f))) } },
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(brightness = (it.customVideoPicture.brightness + 0.05f).coerceIn(0.7f, 1.3f))) } },
+            )
+            AdjustmentControl(
+                "Sépia",
+                settings.customVideoPicture.sepia.formatAdjustment(),
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(sepia = (it.customVideoPicture.sepia - 0.05f).coerceIn(0f, 0.5f))) } },
+                { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(sepia = (it.customVideoPicture.sepia + 0.05f).coerceIn(0f, 0.5f))) } },
+            )
+        }
         ChoiceSection(
             "Accentuation vidéo",
             VideoEnhancement.entries,
@@ -148,7 +214,8 @@ internal fun TrackSettingsPanel(
             actions.onSettings { it.copy(videoEnhancement = mode) }
         }
         Text(
-            "Mode actif : ${state.activeVideoEnhancement.label}. Standard et Auto s’appliquent aux vidéos SDR compatibles.",
+            "Accentuation : ${state.activeVideoEnhancement.label}. Image : ${state.activeVideoPicture.label}. " +
+                "Le traitement vidéo s’applique uniquement aux flux SDR compatibles.",
             color = DfxMuted,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -184,3 +251,49 @@ private fun <T> ChoiceSection(title: String, values: List<T>, selected: T, label
         }
     }
 }
+
+@Composable
+private fun <T> ChoiceGridSection(
+    title: String,
+    values: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    DfxSettingsSection(title) {
+        values.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { value ->
+                    DfxSettingsOption(
+                        text = label(value),
+                        selected = value == selected,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSelect(value) },
+                    )
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdjustmentControl(label: String, value: String, onDecrease: () -> Unit, onIncrease: () -> Unit) {
+    DfxSettingsSection(label) {
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DfxSettingsOption("−", modifier = Modifier.weight(1f), onClick = onDecrease)
+            Text(
+                value,
+                modifier = Modifier.weight(1.2f),
+                color = DfxOnSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            DfxSettingsOption("+", modifier = Modifier.weight(1f), onClick = onIncrease)
+        }
+    }
+}
+
+private fun Float.formatAdjustment(): String = "%.2f".format(this)

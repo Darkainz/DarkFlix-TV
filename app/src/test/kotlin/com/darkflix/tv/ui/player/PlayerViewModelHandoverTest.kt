@@ -22,6 +22,7 @@ import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.VideoEnhancement
+import com.darkflix.tv.playback.VideoPictureMode
 import com.darkflix.tv.playback.episode
 import com.darkflix.tv.playback.managerOf
 import com.darkflix.tv.playback.season
@@ -626,6 +627,59 @@ class PlayerViewModelHandoverTest {
         clearAll()
     }
 
+    @Test
+    fun `native mute toggles output and remains muted after player recreation`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+
+        val first = engine.players.single()
+        assertEquals(1f, first.volume)
+        vm.toggleMute()
+        assertEquals(0f, first.volume)
+        assertTrue(vm.state.value.isMuted)
+
+        vm.detach()
+        runCurrent()
+        vm.attach()
+        runCurrent()
+
+        val recreated = engine.players.last()
+        assertEquals(0f, recreated.volume)
+        vm.toggleMute()
+        assertEquals(1f, recreated.volume)
+        assertFalse(vm.state.value.isMuted)
+        clearAll()
+    }
+
+    @Test
+    fun `picture profile is enabled for SDR and disabled for HDR`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        engine.formatOnPrepare = sdrFormat()
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_picture_mode" to VideoPictureMode.CINEMA.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+
+        vm.attach()
+        runCurrent()
+
+        val player = engine.players.single()
+        assertTrue(player.calls.contains("setVideoEffects"))
+        assertTrue(pictureEnabledOf(vm))
+        assertEquals(VideoPictureMode.CINEMA, vm.state.value.activeVideoPicture)
+
+        player.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), hdrFormat(), null)
+
+        assertFalse(pictureEnabledOf(vm))
+        assertEquals(VideoPictureMode.OFF, vm.state.value.activeVideoPicture)
+        clearAll()
+    }
+
 }
 
 /** An [ExoPlayer] stand-in: a dynamic proxy that records calls and answers the few getters the view model reads. */
@@ -639,6 +693,7 @@ private class FakePlayer(
     var listener: Player.Listener? = null
     var analyticsListener: AnalyticsListener? = null
     var playWhenReady = false
+    var volume = 1f
     var playbackParameters = PlaybackParameters.DEFAULT
     var trackSelectionParameters = TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT
     var mediaSourceStartPosition = 0L
@@ -666,6 +721,8 @@ private class FakePlayer(
                 "setPlaybackParameters" -> playbackParameters = args?.first() as PlaybackParameters
                 "getPlayWhenReady" -> return@InvocationHandler playWhenReady
                 "setPlayWhenReady" -> playWhenReady = args?.first() as Boolean
+                "getVolume" -> return@InvocationHandler volume
+                "setVolume" -> volume = args?.first() as Float
                 "setVideoEffects" -> if (failVideoEffectConfiguration) {
                     throw UnsupportedOperationException("test-only effect setup failure")
                 }
@@ -750,6 +807,11 @@ private fun enhancementEnabledOf(viewModel: PlayerViewModel): Boolean? =
     (PlayerViewModel::class.java.getDeclaredField("enhancementGate").apply {
         isAccessible = true
     }.get(viewModel) as java.util.concurrent.atomic.AtomicBoolean?)?.get()
+
+private fun pictureEnabledOf(viewModel: PlayerViewModel): Boolean =
+    (PlayerViewModel::class.java.getDeclaredField("pictureGate").apply {
+        isAccessible = true
+    }.get(viewModel) as java.util.concurrent.atomic.AtomicBoolean?)?.get() == true
 
 private fun unusedEventTime(): AnalyticsListener.EventTime {
     val unsafeClass = Class.forName("sun.misc.Unsafe")

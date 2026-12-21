@@ -105,6 +105,16 @@ object StreamMedia {
         pageShown: Boolean,
     ): Boolean = isMainFrame && isRedirect && !pageShown && !isEmbedNavigationAllowed(allowedHosts, targetUrl)
 
+    /** A redirect interstitial that tries to navigate the main frame outside this embed's host policy. */
+    fun isBlockedRedirectInterstitial(
+        title: String?,
+        allowedHosts: Set<String>,
+        targetUrl: String,
+        isMainFrame: Boolean,
+    ): Boolean = isMainFrame &&
+        title?.trim()?.equals("Redirecting...", ignoreCase = true) == true &&
+        !isEmbedNavigationAllowed(allowedHosts, targetUrl)
+
     /** Subtitles that may be attached to the media item (valid http(s) URLs only). */
     fun playableSubtitles(source: StreamSource): List<SubtitleTrack> =
         source.subtitles.filter { isAllowedUrl(it.url, StreamKind.PROGRESSIVE) }

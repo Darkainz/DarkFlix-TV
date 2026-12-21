@@ -100,6 +100,20 @@ class SourceRankingTest {
     }
 
     @Test
+    fun `blocked redirect interstitial fails only for a refused main frame navigation`() {
+        val hosts = setOf("voe.sx")
+        val elsewhere = "https://other.example/e/1"
+        fun blocked(title: String?, url: String = elsewhere, mainFrame: Boolean = true) =
+            StreamMedia.isBlockedRedirectInterstitial(title, hosts, url, mainFrame)
+
+        assertTrue(blocked("Redirecting..."))
+        assertTrue(blocked(" redirecting... "))
+        assertFalse(blocked("Redirecting...", url = "https://cdn.voe.sx/e/1"))
+        assertFalse(blocked("Redirecting...", mainFrame = false))
+        assertFalse(blocked("Video player"))
+    }
+
+    @Test
     fun `unavailable sources rank after playable options`() {
         val unavailable = source("a", "missing", quality = "4K").copy(
             url = "",

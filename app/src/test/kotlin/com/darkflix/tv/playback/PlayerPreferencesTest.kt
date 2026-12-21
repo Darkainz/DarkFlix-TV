@@ -54,12 +54,29 @@ class PlayerPreferencesTest {
         assertNull(preferences.settings.value.maxVideoHeight)
         assertTrue(preferences.settings.value.autoplayNextEpisode)
 
-        preferences.update { it.copy(maxVideoHeight = 720, autoplayNextEpisode = false, adBlockEnabled = false) }
+        preferences.update {
+            it.copy(
+                maxVideoHeight = 720,
+                autoplayNextEpisode = false,
+                adBlockEnabled = false,
+            )
+        }
         val reread = PlayerPreferences(store).settings.value
         assertEquals(720, reread.maxVideoHeight)
         assertFalse(reread.autoplayNextEpisode)
         assertFalse(reread.adBlockEnabled)
-        assertEquals(setOf("audio_language", "subtitle_language", "subtitles_enabled", "max_video_height", "autoplay_next", "ad_block_enabled", "video_fit", "seek_step_seconds", "volume_boost_db", "video_enhancement"), store.values.keys)
+        assertEquals(
+            setOf(
+                "audio_language", "subtitle_language", "subtitles_enabled", "max_video_height",
+                "autoplay_next", "ad_block_enabled", "video_fit", "seek_step_seconds",
+                "volume_boost_db", "video_enhancement", "audio_enhancer_mode",
+                "audio_enhancer_bass_db", "audio_enhancer_mid_db", "audio_enhancer_treble_db",
+                "audio_enhancer_threshold_db", "audio_enhancer_ratio", "video_picture_mode",
+                "video_picture_contrast", "video_picture_saturation", "video_picture_brightness",
+                "video_picture_sepia",
+            ),
+            store.values.keys,
+        )
     }
 
     @Test
@@ -99,6 +116,38 @@ class PlayerPreferencesTest {
 
         assertEquals(VideoEnhancement.OFF, preferences.settings.value.videoEnhancement)
         assertFalse(preferences.automaticEnhancementSuppressed)
+    }
+
+    @Test
+    fun `audio and picture profiles and bounded custom values persist`() {
+        val store = MapPreferences()
+        val preferences = PlayerPreferences(store)
+
+        preferences.update {
+            it.copy(
+                audioEnhancerMode = AudioEnhancerMode.CUSTOM,
+                customAudioEnhancer = AudioEnhancerSettings(
+                    bassDb = 12f,
+                    midDb = -3f,
+                    trebleDb = 2f,
+                    compressorThresholdDb = -45f,
+                    compressorRatio = 9f,
+                ),
+                videoPictureMode = VideoPictureMode.CUSTOM,
+                customVideoPicture = VideoPictureAdjustment(
+                    contrast = 1.8f,
+                    saturation = -1f,
+                    brightness = 0.6f,
+                    sepia = 0.7f,
+                ),
+            )
+        }
+
+        val reread = PlayerPreferences(store).settings.value
+        assertEquals(AudioEnhancerMode.CUSTOM, reread.audioEnhancerMode)
+        assertEquals(AudioEnhancerSettings(10f, -3f, 2f, -40f, 8f), reread.customAudioEnhancer)
+        assertEquals(VideoPictureMode.CUSTOM, reread.videoPictureMode)
+        assertEquals(VideoPictureAdjustment(1.5f, 0f, 0.7f, 0.5f), reread.customVideoPicture)
     }
 
 }

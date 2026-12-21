@@ -13,14 +13,19 @@ import androidx.media3.effect.GlShaderProgram
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Mild 5-tap unsharp mask. All frame sampling and processing stays on the GPU. */
 @UnstableApi
-internal class UnsharpMaskEffect(private val enabled: AtomicBoolean) : GlEffect {
+internal class UnsharpMaskEffect(
+    private val enabled: AtomicBoolean,
+    private val picture: AtomicReference<VideoPictureAdjustment>,
+    private val pictureEnabled: AtomicBoolean,
+) : GlEffect {
     private val submittedDrawCount = AtomicLong()
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        UnsharpMaskShaderProgram(enabled, allowSharpening = !useHdr, submittedDrawCount)
+        UnsharpMaskShaderProgram(enabled, picture, pictureEnabled, allowSharpening = !useHdr, submittedDrawCount)
 }
 
 internal object UnsharpMaskKernel {
@@ -34,6 +39,8 @@ internal object UnsharpMaskKernel {
 @UnstableApi
 private class UnsharpMaskShaderProgram(
     private val enabled: AtomicBoolean,
+    private val picture: AtomicReference<VideoPictureAdjustment>,
+    private val pictureEnabled: AtomicBoolean,
     private val allowSharpening: Boolean,
     private val submittedDrawCount: AtomicLong,
 ) : BaseGlShaderProgram(
@@ -76,7 +83,13 @@ private class UnsharpMaskShaderProgram(
         shader.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
         shader.setFloatsUniform("uTexelSize", texelSize)
         val sharpeningEnabled = allowSharpening && enabled.get()
+        val colorEnabled = allowSharpening && pictureEnabled.get()
+        val adjustment = picture.get()
         shader.setFloatUniform("uStrength", if (sharpeningEnabled) UnsharpMaskKernel.STRENGTH else 0f)
+        shader.setFloatUniform("uContrast", if (colorEnabled) adjustment.contrast else 1f)
+        shader.setFloatUniform("uSaturation", if (colorEnabled) adjustment.saturation else 1f)
+        shader.setFloatUniform("uBrightness", if (colorEnabled) adjustment.brightness else 1f)
+        shader.setFloatUniform("uSepia", if (colorEnabled) adjustment.sepia else 0f)
         shader.bindAttributesAndUniforms()
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GlUtil.checkGlError()
@@ -145,20 +158,34 @@ private class UnsharpMaskShaderProgram(
             uniform sampler2D uTexSampler;
             uniform vec2 uTexelSize;
             uniform float uStrength;
+            uniform float uContrast;
+            uniform float uSaturation;
+            uniform float uBrightness;
+            uniform float uSepia;
             varying vec2 vTexCoords;
             void main() {
                 vec4 center = texture2D(uTexSampler, vTexCoords);
-                if (uStrength <= 0.0) {
-                    gl_FragColor = center;
-                    return;
+                vec3 color = center.rgb;
+                if (uStrength > 0.0) {
+                    vec3 blur = center.rgb * ${UnsharpMaskKernel.CENTER_WEIGHT} +
+                        texture2D(uTexSampler, vTexCoords + vec2(-uTexelSize.x, 0.0)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT} +
+                        texture2D(uTexSampler, vTexCoords + vec2(uTexelSize.x, 0.0)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT} +
+                        texture2D(uTexSampler, vTexCoords + vec2(0.0, -uTexelSize.y)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT} +
+                        texture2D(uTexSampler, vTexCoords + vec2(0.0, uTexelSize.y)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT};
+                    color = clamp(color + (color - blur) * uStrength, 0.0, 1.0);
                 }
-                vec3 blur = center.rgb * ${UnsharpMaskKernel.CENTER_WEIGHT} +
-                    texture2D(uTexSampler, vTexCoords + vec2(-uTexelSize.x, 0.0)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT} +
-                    texture2D(uTexSampler, vTexCoords + vec2(uTexelSize.x, 0.0)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT} +
-                    texture2D(uTexSampler, vTexCoords + vec2(0.0, -uTexelSize.y)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT} +
-                    texture2D(uTexSampler, vTexCoords + vec2(0.0, uTexelSize.y)).rgb * ${UnsharpMaskKernel.NEIGHBOR_WEIGHT};
-                vec3 sharpened = clamp(center.rgb + (center.rgb - blur) * uStrength, 0.0, 1.0);
-                gl_FragColor = vec4(sharpened, center.a);
+                if (uContrast != 1.0 || uSaturation != 1.0 || uBrightness != 1.0 || uSepia > 0.0) {
+                    color = (color - vec3(0.5)) * uContrast + vec3(0.5);
+                    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+                    color = mix(vec3(luma), color, uSaturation) * uBrightness;
+                    vec3 sepia = vec3(
+                        dot(color, vec3(0.393, 0.769, 0.189)),
+                        dot(color, vec3(0.349, 0.686, 0.168)),
+                        dot(color, vec3(0.272, 0.534, 0.131))
+                    );
+                    color = clamp(mix(color, sepia, uSepia), 0.0, 1.0);
+                }
+                gl_FragColor = vec4(color, center.a);
             }
         """
     }

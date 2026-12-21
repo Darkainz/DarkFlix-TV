@@ -17,6 +17,8 @@ internal object PlayerIcons {
     val Forward = stroked("Forward", "M20 12.5 A8 8 0 1 1 12 4.5 H16 M13.5 2 L16 4.5 L13.5 7")
     val Previous = filled("Previous", "M6 5 h2.5 v14 h-2.5 Z M19 5 v14 L9 12 Z")
     val Next = filled("Next", "M15.5 5 h2.5 v14 h-2.5 Z M5 5 L15 12 L5 19 Z")
+    val Volume = stroked("Volume", "M4 9 V15 H8 L13 19 V5 L8 9 Z", "M16 9 A4 4 0 0 1 16 15", "M18 6 A8 8 0 0 1 18 18")
+    val VolumeOff = stroked("VolumeOff", "M4 9 V15 H8 L13 19 V5 L8 9 Z", "M17 9 L22 14", "M22 9 L17 14")
     val Subtitles = stroked("Subtitles", "M3 6 H21 V18 H3 Z M6.5 11 H9.5 M12.5 11 H17.5 M6.5 14.5 H11.5 M14.5 14.5 H17.5")
     val Settings = stroked(
         "Settings",

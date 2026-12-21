@@ -24,6 +24,17 @@ object VideoEnhancementPolicy {
     fun isKnownSdr(colorTransfer: Int?): Boolean =
         colorTransfer == C.COLOR_TRANSFER_SDR || colorTransfer == C.COLOR_TRANSFER_SRGB
 
+    fun shouldApplyPicture(
+        mode: VideoPictureMode,
+        deviceSupported: Boolean,
+        colorTransfer: Int?,
+        processingFailed: Boolean,
+    ): Boolean =
+        mode != VideoPictureMode.OFF &&
+            deviceSupported &&
+            !processingFailed &&
+            isKnownSdr(colorTransfer)
+
     fun shouldApply(
         mode: VideoEnhancement,
         deviceSupported: Boolean,

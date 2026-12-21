@@ -4,7 +4,7 @@ package com.darkflix.tv.ui.player
  * Remote navigation of the web player's bar. The focus stays on the page (the WebView needs it), so the
  * selection drawn on DarkFlix's buttons is this state, not the Compose focus.
  */
-internal enum class WebButton { PLAY, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS }
+internal enum class WebButton { PLAY, MUTE, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS }
 
 internal enum class WebRow { SUBTITLES, LANGUAGE, AUDIO, SPEED, FIT, STEP, SOURCE }
 
@@ -16,6 +16,7 @@ internal data class WebMenu(val button: WebButton? = null, val row: WebRow? = nu
 internal sealed interface WebAction {
     data object None : WebAction
     data object Toggle : WebAction
+    data object ToggleMute : WebAction
     data class Seek(val direction: Int) : WebAction
     data class Change(val row: WebRow, val delta: Int) : WebAction
     data object ChooseSource : WebAction
@@ -48,6 +49,7 @@ private fun buttonKey(menu: WebMenu, button: WebButton, key: WebKey, rows: List<
     WebKey.DOWN -> WebStep(menu)
     WebKey.OK -> when (button) {
         WebButton.PLAY -> WebStep(menu, WebAction.Toggle)
+        WebButton.MUTE -> WebStep(menu, WebAction.ToggleMute)
         WebButton.STEP_BACK -> WebStep(menu, WebAction.Seek(-1))
         WebButton.STEP_FORWARD -> WebStep(menu, WebAction.Seek(1))
         WebButton.SUBTITLES -> WebStep(menu.copy(row = WebRow.SUBTITLES.takeIf { it in rows } ?: rows.first()))

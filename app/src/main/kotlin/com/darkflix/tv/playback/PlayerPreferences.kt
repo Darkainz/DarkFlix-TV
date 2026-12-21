@@ -43,6 +43,10 @@ data class PlayerSettings(
     val seekStepSeconds: Int = 10,
     val volumeBoostDb: Int = 0,
     val videoEnhancement: VideoEnhancement = VideoEnhancement.OFF,
+    val audioEnhancerMode: AudioEnhancerMode = AudioEnhancerMode.OFF,
+    val customAudioEnhancer: AudioEnhancerSettings = AudioEnhancerSettings(),
+    val videoPictureMode: VideoPictureMode = VideoPictureMode.OFF,
+    val customVideoPicture: VideoPictureAdjustment = VideoPictureAdjustment(),
 )
 
 class PlayerPreferences internal constructor(private val prefs: SharedPreferences) {
@@ -56,7 +60,11 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
         get() = prefs.getBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
 
     fun update(transform: (PlayerSettings) -> PlayerSettings) {
-        val next = transform(state.value)
+        val proposed = transform(state.value)
+        val next = proposed.copy(
+            customAudioEnhancer = proposed.customAudioEnhancer.bounded(),
+            customVideoPicture = proposed.customVideoPicture.bounded(),
+        )
         val editor = prefs.edit()
             .putString(KEY_AUDIO, next.preferredAudioLanguage)
             .putString(KEY_SUBTITLE, next.preferredSubtitleLanguage)
@@ -68,6 +76,17 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             .putInt(KEY_SEEK_STEP, next.seekStepSeconds)
             .putInt(KEY_BOOST, next.volumeBoostDb)
             .putString(KEY_VIDEO_ENHANCEMENT, next.videoEnhancement.name)
+            .putString(KEY_AUDIO_ENHANCER, next.audioEnhancerMode.name)
+            .putFloat(KEY_AUDIO_BASS, next.customAudioEnhancer.bassDb)
+            .putFloat(KEY_AUDIO_MID, next.customAudioEnhancer.midDb)
+            .putFloat(KEY_AUDIO_TREBLE, next.customAudioEnhancer.trebleDb)
+            .putFloat(KEY_AUDIO_THRESHOLD, next.customAudioEnhancer.compressorThresholdDb)
+            .putFloat(KEY_AUDIO_RATIO, next.customAudioEnhancer.compressorRatio)
+            .putString(KEY_VIDEO_PICTURE, next.videoPictureMode.name)
+            .putFloat(KEY_PICTURE_CONTRAST, next.customVideoPicture.contrast)
+            .putFloat(KEY_PICTURE_SATURATION, next.customVideoPicture.saturation)
+            .putFloat(KEY_PICTURE_BRIGHTNESS, next.customVideoPicture.brightness)
+            .putFloat(KEY_PICTURE_SEPIA, next.customVideoPicture.sepia)
         if (next.videoEnhancement != state.value.videoEnhancement) {
             editor.putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
         }
@@ -100,6 +119,25 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             videoEnhancement = VideoEnhancement.entries.firstOrNull {
                 it.name == prefs.getString(KEY_VIDEO_ENHANCEMENT, null)
             } ?: defaults.videoEnhancement,
+            audioEnhancerMode = AudioEnhancerMode.entries.firstOrNull {
+                it.name == prefs.getString(KEY_AUDIO_ENHANCER, null)
+            } ?: defaults.audioEnhancerMode,
+            customAudioEnhancer = AudioEnhancerSettings(
+                bassDb = prefs.getFloat(KEY_AUDIO_BASS, 0f),
+                midDb = prefs.getFloat(KEY_AUDIO_MID, 0f),
+                trebleDb = prefs.getFloat(KEY_AUDIO_TREBLE, 0f),
+                compressorThresholdDb = prefs.getFloat(KEY_AUDIO_THRESHOLD, -20f),
+                compressorRatio = prefs.getFloat(KEY_AUDIO_RATIO, 1f),
+            ).bounded(),
+            videoPictureMode = VideoPictureMode.entries.firstOrNull {
+                it.name == prefs.getString(KEY_VIDEO_PICTURE, null)
+            } ?: defaults.videoPictureMode,
+            customVideoPicture = VideoPictureAdjustment(
+                contrast = prefs.getFloat(KEY_PICTURE_CONTRAST, 1f),
+                saturation = prefs.getFloat(KEY_PICTURE_SATURATION, 1f),
+                brightness = prefs.getFloat(KEY_PICTURE_BRIGHTNESS, 1f),
+                sepia = prefs.getFloat(KEY_PICTURE_SEPIA, 0f),
+            ).bounded(),
         )
     }
 
@@ -115,5 +153,16 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
         const val KEY_BOOST = "volume_boost_db"
         const val KEY_VIDEO_ENHANCEMENT = "video_enhancement"
         const val KEY_AUTO_ENHANCEMENT_SUPPRESSED = "video_enhancement_auto_suppressed"
+        const val KEY_AUDIO_ENHANCER = "audio_enhancer_mode"
+        const val KEY_AUDIO_BASS = "audio_enhancer_bass_db"
+        const val KEY_AUDIO_MID = "audio_enhancer_mid_db"
+        const val KEY_AUDIO_TREBLE = "audio_enhancer_treble_db"
+        const val KEY_AUDIO_THRESHOLD = "audio_enhancer_threshold_db"
+        const val KEY_AUDIO_RATIO = "audio_enhancer_ratio"
+        const val KEY_VIDEO_PICTURE = "video_picture_mode"
+        const val KEY_PICTURE_CONTRAST = "video_picture_contrast"
+        const val KEY_PICTURE_SATURATION = "video_picture_saturation"
+        const val KEY_PICTURE_BRIGHTNESS = "video_picture_brightness"
+        const val KEY_PICTURE_SEPIA = "video_picture_sepia"
     }
 }
