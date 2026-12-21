@@ -15,6 +15,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -283,6 +284,12 @@ class PlayerViewModel internal constructor(
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
             player.play()
         }
+    }
+
+    fun toggleMute() {
+        val muted = !_state.value.isMuted
+        _player.value?.volume = if (muted) 0f else 1f
+        _state.update { it.copy(isMuted = muted) }
     }
 
     /** Relative seek; never jumps to 0 when the duration is still unknown. */
@@ -661,6 +668,11 @@ class PlayerViewModel internal constructor(
                 return
             }
             showError(PlaybackErrors.messageFor(error.errorCode))
+            if (PlaybackErrors.shouldAutoTryNext(error.errorCode)) {
+                val canTryNext = current != null &&
+                    SourceFallback.hasNext(current, triedSources + current.source.key)
+                if (canTryNext) nextSource()
+            }
         }
     }
 

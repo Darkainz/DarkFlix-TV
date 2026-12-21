@@ -184,3 +184,49 @@ private fun <T> ChoiceSection(title: String, values: List<T>, selected: T, label
         }
     }
 }
+
+@Composable
+private fun <T> ChoiceGridSection(
+    title: String,
+    values: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    DfxSettingsSection(title) {
+        values.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { value ->
+                    DfxSettingsOption(
+                        text = label(value),
+                        selected = value == selected,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSelect(value) },
+                    )
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdjustmentControl(label: String, value: String, onDecrease: () -> Unit, onIncrease: () -> Unit) {
+    DfxSettingsSection(label) {
+        Row(
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DfxSettingsOption("−", modifier = Modifier.weight(1f), onClick = onDecrease)
+            Text(
+                value,
+                modifier = Modifier.weight(1.2f),
+                color = DfxOnSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            DfxSettingsOption("+", modifier = Modifier.weight(1f), onClick = onIncrease)
+        }
+    }
+}
+
+private fun Float.formatAdjustment(): String = "%.2f".format(this)

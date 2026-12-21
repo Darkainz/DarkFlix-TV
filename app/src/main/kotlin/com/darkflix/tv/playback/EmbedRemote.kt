@@ -17,7 +17,9 @@ object EmbedRemote {
     const val PLAY = "play"
     const val PAUSE = "pause"
 
-    /** Sent to the one frame the app drives: ads and side videos stay muted. */
+    const val MUTE = "mute"
+
+    /** Sent to the one frame the app drives when its audio should be audible. */
     const val UNMUTE = "unmute"
 
     /** Shorter videos are ads or previews: they never take the remote. */
@@ -79,6 +81,7 @@ object EmbedRemote {
             .filter(v => v.readyState > 0 && isFinite(v.duration))
             .sort((a, b) => b.duration - a.duration)[0];
           let unmute = false;
+          let mutedByUser = false;
           // Vidrift draws its own tracks: its documented messages list and select them.
           const vidrift = location.hostname === 'embed.vidrift.net';
           let player = null;
@@ -106,12 +109,12 @@ object EmbedRemote {
             const v = pick();
             if (!v) return;
             restore(v);
-            // Some embeds start muted and remember it. DarkFlix has no mute control: the TV remote owns the
-            // volume, so the sound is switched back on (a few times only, never an endless fight).
-            if (unmute && !v.paused && (v.muted || v.volume === 0) && (v.__dfxUnmutes || 0) < 3) {
+            if (mutedByUser) {
+              v.muted = true;
+            } else if (unmute && !v.paused && (v.muted || v.volume === 0) && (v.__dfxUnmutes || 0) < 3) {
               v.__dfxUnmutes = (v.__dfxUnmutes || 0) + 1;
               v.muted = false;
-              v.volume = 1;
+              if (v.volume === 0) v.volume = 1;
             }
             if (vidrift && !player) tell({ type: 'vidrift:get-state' });
             const tracks = textTracks(v);
@@ -137,8 +140,14 @@ object EmbedRemote {
               play(v);
             } else if (command === '$PAUSE') {
               v.pause();
+            } else if (command === '$MUTE') {
+              mutedByUser = true;
+              v.muted = true;
             } else if (command === '$UNMUTE') {
+              mutedByUser = false;
               unmute = true;
+              v.muted = false;
+              if (v.volume === 0) v.volume = 1;
             } else if (command.startsWith('rate:')) {
               const rate = Number(command.slice(5));
               if (rate >= 0.25 && rate <= 4) v.playbackRate = wantedRate = rate;

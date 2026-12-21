@@ -725,6 +725,8 @@ private class FakeEngine : PlayerEngine {
 
     override fun supportsVideoEffects(): Boolean = videoEffectsSupported
 
+    override fun supportsVideoEffects(): Boolean = videoEffectsSupported
+
     override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource =
         Proxy.newProxyInstance(
             MediaSource::class.java.classLoader,

@@ -1,0 +1,821 @@
+package com.darkflix.tv.providers.movix
+
+import android.util.Log
+import com.darkflix.tv.core.SafeDns
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.provider.MediaProvider
+import com.darkflix.tv.provider.ProviderCapability
+import com.darkflix.tv.provider.ProviderConfigField
+import com.darkflix.tv.provider.ProviderContext
+import com.darkflix.tv.provider.ProviderError
+import com.darkflix.tv.provider.ProviderInfo
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.ResolvableStreams
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamRequest
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import okhttp3.Request
+import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
+
+enum class MovixCatalog(val displayName: String) {
+    PURSTREAM("PurStream"),
+    FSTREAM("FStream"),
+    WIFLIX("Lynx"),
+    CPASMAL("Cpasmal"),
+    VOIRDRAMA("Voirdrama"),
+    LINKS("Community"),
+    FRENCH_STREAM("FrenchStream"),
+}
+
+data class MovixCatalogRoute(
+    val catalog: MovixCatalog,
+    val sources: List<StreamSource>,
+    val unavailableReason: String? = null,
+) {
+    val available: Boolean get() = unavailableReason == null && sources.isNotEmpty()
+}
+
+class MovixProvider internal constructor(
+    private val context: ProviderContext,
+    private val api: MovixApi,
+) : MediaProvider, ResolvableStreams {
+    constructor(context: ProviderContext) : this(context, MovixApi(context))
+
+    override val info = ProviderInfo(
+        id = PROVIDER_ID,
+        displayName = "Movix",
+        capabilities = setOf(ProviderCapability.STREAMS),
+        supportedTypes = setOf(
+            MediaType.MOVIE,
+            MediaType.SERIES,
+            MediaType.CARTOON,
+            MediaType.DOCUMENTARY,
+        ),
+        enabledByDefault = true,
+        timeoutMillis = 35_000L,
+        description = "Lecteurs français VF/VOSTFR issus des catalogues publics Movix.",
+        configFields = listOf(
+            ProviderConfigField(PORTAL_KEY, "Portail Movix", hint = "URL HTTPS du portail officiel"),
+            ProviderConfigField(API_KEY, "API Movix", hint = "Optionnel: origine API explicite"),
+        ),
+    )
+
+    override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> {
+        val media = request.media
+        val tmdbId = knownTmdbId(media)
+            ?: return ProviderResult.Failure(ProviderError.NotFound("Identifiant TMDB Movix introuvable."))
+        val isMovie = media.isFilm || media.type == MediaType.MOVIE
+        val season = request.season
+        val episode = request.episode
+        if (!isMovie && (season == null || episode == null)) {
+            return ProviderResult.Success(emptyList())
+        }
+
+        return try {
+            val seasonNumber = season?.sourceSeasonNumber ?: season?.number
+            withContext(Dispatchers.IO) {
+                api.streams(
+                    tmdbId = tmdbId,
+                    imdbId = knownImdbId(media),
+                    isMovie = isMovie,
+                    season = seasonNumber,
+                    episode = episode?.number,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ProviderResult.Failure(ProviderError.Network())
+        }
+    }
+
+    override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> =
+        api.resolve(source)
+
+    private fun knownTmdbId(media: Media): Long? = sequenceOf(
+        media.externalIds.tmdbId,
+        media.id.takeIf { it.startsWith("tmdb:") }?.substringAfterLast(':'),
+        media.sources.firstOrNull { it.providerId == "tmdb" }?.itemId?.substringAfterLast(':'),
+    ).mapNotNull { it?.toLongOrNull()?.takeIf { id -> id > 0 } }.firstOrNull()
+
+    private fun knownImdbId(media: Media): String? = sequenceOf(
+        media.externalIds.imdbId,
+        media.id.takeIf { it.startsWith("imdb:") }?.substringAfter(':'),
+    ).mapNotNull { it?.takeIf(Regex("""tt\d+""")::matches) }.firstOrNull()
+
+    companion object {
+        const val PROVIDER_ID = "movix"
+        const val PORTAL_KEY = "portal"
+        const val API_KEY = "api"
+        const val DEFAULT_PORTAL = "https://movix.ninja"
+        const val DEFAULT_API = "https://api.movix.ninja"
+    }
+}
+
+class MovixApi internal constructor(
+    private val context: ProviderContext,
+    private val testApiBaseResolver: (suspend () -> String?)? = null,
+    private val testApiBasesResolver: (suspend () -> List<String>)? = null,
+) {
+    private val httpClient = context.httpClient.newBuilder().apply {
+        if (testApiBaseResolver == null && testApiBasesResolver == null) {
+            dns(SafeDns(MovixDns()))
+        }
+    }.build()
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    @Volatile
+    private var apiBase: String? = null
+
+    @Volatile
+    private var apiBases: List<String> = emptyList()
+
+    private val apiBaseLock = Any()
+
+    internal data class CatalogStats(
+        val successfulCalls: java.util.concurrent.atomic.AtomicInteger =
+            java.util.concurrent.atomic.AtomicInteger(),
+        val networkFailures: java.util.concurrent.atomic.AtomicInteger =
+            java.util.concurrent.atomic.AtomicInteger(),
+        val plannedCalls: java.util.concurrent.atomic.AtomicInteger =
+            java.util.concurrent.atomic.AtomicInteger(),
+        val httpFailures: MutableList<Int> = CopyOnWriteArrayList(),
+        val parsingFailureCount: java.util.concurrent.atomic.AtomicInteger =
+            java.util.concurrent.atomic.AtomicInteger(),
+    ) {
+        @Synchronized
+        fun success() { successfulCalls.incrementAndGet() }
+
+        @Synchronized
+        fun networkFailure() { networkFailures.incrementAndGet() }
+
+        @Synchronized
+        fun httpFailure(code: Int) { httpFailures += code }
+
+        @Synchronized
+        fun parsingFailure() { parsingFailureCount.incrementAndGet() }
+
+        @Synchronized
+        fun snapshot(): CatalogStats =
+            CatalogStats(
+                java.util.concurrent.atomic.AtomicInteger(successfulCalls.get()),
+                java.util.concurrent.atomic.AtomicInteger(networkFailures.get()),
+                java.util.concurrent.atomic.AtomicInteger(plannedCalls.get()),
+                CopyOnWriteArrayList(httpFailures),
+                parsingFailureCount,
+            )
+    }
+
+    suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+        val embedUrl = source.resolverKey ?: return ProviderResult.Success(source)
+        val uri = runCatching { URI(embedUrl) }.getOrNull()
+            ?: return ProviderResult.Failure(ProviderError.NotFound("Lien Vidzy invalide."))
+        val embedOrigin = "${uri.scheme}://${uri.host}"
+        val page = execute(
+            Request.Builder()
+                .url(embedUrl)
+                .header("Accept", "text/html")
+                .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+                .header("Referer", "https://movix.ninja/")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+                .build(),
+        )?.second ?: return ProviderResult.Failure(ProviderError.NotFound("Lecteur Vidzy indisponible."))
+        val directUrl = extractVidzyHls(page) ?: return ProviderResult.Failure(
+            ProviderError.NotFound("Flux Vidzy introuvable."),
+        )
+        if (!isReachable(directUrl, referer = embedUrl, origin = embedOrigin)) {
+            return ProviderResult.Failure(ProviderError.NotFound("Flux Vidzy refusé."))
+        }
+        return ProviderResult.Success(
+            source.copy(
+                url = directUrl,
+                kind = StreamKind.HLS,
+                qualityLabel = source.qualityLabel ?: "Auto",
+                headers = mapOf(
+                    "Referer" to embedUrl,
+                    "Origin" to embedOrigin,
+                ),
+                resolverKey = null,
+                navigationAllowedHosts = emptySet(),
+            ),
+        )
+    }
+
+    internal fun extractVidzyHls(page: String): String? {
+        val normalized = page
+            .replace("""\/""", "/")
+            .replace("\\u002F", "/")
+            .replace("&amp;", "&")
+        val candidate = Regex(
+            """https://[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?""",
+            RegexOption.IGNORE_CASE,
+        ).find(normalized)?.value
+            ?: Regex("""//[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?""", RegexOption.IGNORE_CASE)
+                .find(normalized)?.value?.let { "https:$it" }
+            ?: return null
+        return candidate.takeIf {
+            val uri = runCatching { URI(it) }.getOrNull()
+            uri != null && uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+        }
+    }
+
+    suspend fun streams(
+        tmdbId: Long,
+        imdbId: String?,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+    ): ProviderResult<List<StreamSource>> = coroutineScope {
+        val base = resolveApiBase()
+            ?: return@coroutineScope ProviderResult.Failure(
+                ProviderError.Network("Movix est inaccessible."),
+            )
+        val stats = CatalogStats()
+        val routeCatalogs = if (isMovie) {
+            listOf(
+                MovixCatalog.PURSTREAM,
+                MovixCatalog.FSTREAM,
+                MovixCatalog.WIFLIX,
+                MovixCatalog.CPASMAL,
+                MovixCatalog.LINKS,
+            ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
+        } else if (season != null && episode != null) {
+            listOf(
+                MovixCatalog.PURSTREAM,
+                MovixCatalog.FSTREAM,
+                MovixCatalog.WIFLIX,
+                MovixCatalog.CPASMAL,
+                MovixCatalog.VOIRDRAMA,
+                MovixCatalog.LINKS,
+            ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
+        } else {
+            emptyList()
+        }
+        stats.plannedCalls.set(routeCatalogs.size)
+        val found = routes(
+            base = base,
+            tmdbId = tmdbId,
+            imdbId = imdbId,
+            isMovie = isMovie,
+            season = season,
+            episode = episode,
+            stats = stats,
+            catalogs = routeCatalogs,
+        ).flatMap { it.sources }.distinctBy { it.url }
+        val finalStats = stats.snapshot()
+        if (found.isNotEmpty() || finalStats.successfulCalls.get() > 0) {
+            ProviderResult.Success(found)
+        } else {
+            val non404Http = finalStats.httpFailures.filter { it != 404 }.distinct()
+            val completedCalls =
+                finalStats.httpFailures.size +
+                    finalStats.networkFailures.get() +
+                    finalStats.parsingFailureCount.get() +
+                    finalStats.successfulCalls.get()
+            val allCalls404 =
+                finalStats.plannedCalls.get() > 0 &&
+                    completedCalls == finalStats.plannedCalls.get() &&
+                    finalStats.httpFailures.isNotEmpty() &&
+                    finalStats.httpFailures.all { it == 404 } &&
+                    finalStats.networkFailures.get() == 0 &&
+                    finalStats.parsingFailureCount.get() == 0
+            when {
+                non404Http.isNotEmpty() -> ProviderResult.Failure(ProviderError.Http(non404Http.minOrNull() ?: 0))
+                finalStats.parsingFailureCount.get() > 0 -> ProviderResult.Failure(ProviderError.Parsing())
+                finalStats.networkFailures.get() > 0 ->
+                    ProviderResult.Failure(ProviderError.Network("Movix est inaccessible."))
+                allCalls404 -> ProviderResult.Failure(
+                    ProviderError.NotFound("Aucune source Movix pour ce contenu."),
+                )
+                else -> ProviderResult.Failure(ProviderError.Network("Movix est inaccessible."))
+            }
+        }
+    }
+
+    internal suspend fun routes(
+        base: String,
+        tmdbId: Long,
+        imdbId: String?,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+        catalogs: List<MovixCatalog>,
+    ): List<MovixCatalogRoute> = coroutineScope {
+        catalogs.map { catalog ->
+            async {
+                val sources = when (catalog) {
+                    MovixCatalog.PURSTREAM ->
+                        purstream(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.FSTREAM ->
+                        fstream(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.WIFLIX ->
+                        wiflix(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.CPASMAL ->
+                        cpasmal(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.VOIRDRAMA ->
+                        if (isMovie || season == null || episode == null) emptyList()
+                        else voirdrama(base, tmdbId, season, episode, stats)
+                    MovixCatalog.LINKS ->
+                        links(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.FRENCH_STREAM ->
+                        if (imdbId == null) emptyList()
+                        else frenchStream(base, imdbId, isMovie, season, episode, stats)
+                }
+                MovixCatalogRoute(
+                    catalog = catalog,
+                    sources = sources,
+                    unavailableReason = if (sources.isEmpty()) "Ce catalogue n’a pas répondu." else null,
+                )
+            }
+        }.awaitAll()
+    }
+
+    private suspend fun resolveApiBase(): String? {
+        apiBase?.let { return it }
+        testApiBasesResolver?.invoke()?.takeIf { it.isNotEmpty() }?.let { bases ->
+            return setApiBases(bases)
+        }
+        testApiBaseResolver?.invoke()?.trimEnd('/')?.let { base ->
+            return setApiBases(listOf(base))
+        }
+        context.config(MovixProvider.PROVIDER_ID, MovixProvider.API_KEY)
+            ?.trim()?.takeIf { it.isNotEmpty() }?.let(::normalizeHttpsOrigin)?.let {
+                return setApiBases(listOf(it))
+            }
+
+        val portal = context.config(MovixProvider.PROVIDER_ID, MovixProvider.PORTAL_KEY)
+            ?.trim()?.takeIf { it.isNotEmpty() }?.let(::normalizeHttpsOrigin)
+            ?: MovixProvider.DEFAULT_PORTAL
+        if (portal == MovixProvider.DEFAULT_PORTAL) {
+            val candidates = defaultApiBases()
+            return setApiBases(candidates)
+        }
+
+        val portalPage = execute(Request.Builder().url(portal).header("Accept", "text/html").build())?.second
+            ?: return null
+        Regex("""https://api\.[a-z0-9.-]*movix[a-z0-9.-]+""", RegexOption.IGNORE_CASE)
+            .find(portalPage)?.value?.trimEnd('/')?.let {
+            return setApiBases(listOf(it))
+            }
+
+        val origins = buildList {
+            add(portal)
+            Regex("""href=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE).findAll(portalPage).forEach {
+                normalizeHttpsOrigin(it.groupValues[1])?.let(::add)
+            }
+            Regex("""(?:[a-z0-9-]+\.)*movix\.[a-z]{2,12}""", RegexOption.IGNORE_CASE).findAll(portalPage).forEach {
+                add("https://${it.value}")
+            }
+        }.distinct().take(6)
+
+        for (origin in origins) {
+            val html = execute(Request.Builder().url(origin).header("Accept", "text/html").build())?.second ?: continue
+            val assets = Regex("""(?:src|href)=["']([^"']*/assets/[^"']+\.js)["']""", RegexOption.IGNORE_CASE)
+                .findAll(html).map { it.groupValues[1] }.take(12).map { asset ->
+                    when {
+                        asset.startsWith("//") -> "https:$asset"
+                        asset.startsWith("/") -> "$origin$asset"
+                        else -> asset
+                    }
+                }.distinct()
+            for (asset in assets) {
+                val bundle = execute(Request.Builder().url(asset).header("Accept", "application/javascript").build())?.second
+                    ?: continue
+                Regex("""https://api\.[a-z0-9.-]*movix[a-z0-9.-]+""", RegexOption.IGNORE_CASE)
+                    .find(bundle)?.value?.trimEnd('/')?.let {
+                        return setApiBases(listOf(it))
+                    }
+            }
+            val probe = execute(Request.Builder().url("$origin/api/tmdb/movie/603").header("Accept", "application/json").build())?.second
+            if (probe?.contains("\"tmdb_details\"") == true) {
+                return setApiBases(listOf(origin))
+            }
+        }
+        return null
+    }
+
+    private suspend fun defaultApiBases(): List<String> {
+        val configured = execute(
+            Request.Builder()
+                .url(MOVIX_ADDRESSES_URL)
+                .header("Accept", "application/json")
+                .build(),
+        )?.second?.let(::apiBasesFromAddressJson).orEmpty()
+        if (configured.isEmpty()) {
+            Log.w(TAG, "Movix active API list unavailable; using built-in mirrors")
+        } else {
+            Log.i(TAG, "Loaded ${configured.size} active Movix API mirror(s)")
+        }
+        return (configured + FALLBACK_API_BASES).distinct()
+    }
+
+    internal fun apiBasesFromAddressJson(body: String): List<String> {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
+        val portalUrls = buildList {
+            (root["primary"] as? JsonObject)?.string("url")?.let(::add)
+            (root["active"] as? JsonArray)?.forEach { entry ->
+                (entry as? JsonObject)?.string("url")?.let(::add)
+            }
+        }
+        return portalUrls.mapNotNull(::apiBaseFromPortalUrl).distinct()
+    }
+
+    private fun apiBaseFromPortalUrl(value: String): String? {
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
+        val tld = host.removePrefix("movix.")
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            uri.userInfo != null ||
+            (uri.port != -1 && uri.port != 443) ||
+            !host.startsWith("movix.") ||
+            !Regex("[a-z]{2,12}").matches(tld)
+        ) return null
+        return "https://api.$host"
+    }
+
+    private fun setApiBases(bases: List<String>, selected: String = bases.first()): String =
+        synchronized(apiBaseLock) {
+            apiBases = bases
+            apiBase = selected
+            Log.i(TAG, "Using Movix API host=${URI(selected).host}")
+            selected
+        }
+
+    private fun refreshApiBase(failedBase: String): String? = synchronized(apiBaseLock) {
+        val current = apiBase
+        if (current != failedBase) return@synchronized current
+        val next = apiBases.drop(apiBases.indexOf(failedBase).coerceAtLeast(0) + 1)
+            .firstOrNull { it != failedBase }
+            ?: return@synchronized null
+        apiBase = next
+        Log.i(TAG, "Retrying Movix API on host=${URI(next).host}")
+        next
+    }
+
+    private suspend fun purstream(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) "/api/purstream/movie/$tmdbId/stream"
+        else "/api/purstream/tv/$tmdbId/stream?season=$season&episode=$episode"
+        val payload = getJson(base, path, stats) ?: return emptyList()
+        return payload.array("sources").mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val name = obj.string("name").orEmpty()
+            val server = name.substringBefore("|").trim().ifBlank { null }
+            val url = obj.string("url") ?: return@mapNotNull null
+            val format = obj.string("format")
+            val kind = classifyKind(url, format)
+            if (kind == StreamKind.HLS && !isReachable(url, "https://api.movix.ninja/")) return@mapNotNull null
+            toSource("Bravo", url, name, languageFromName(name), server, format)
+        }
+    }
+
+    internal suspend fun isReachable(url: String, referer: String, origin: String? = null): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val loopbackTestScheme =
+            testApiBaseResolver != null &&
+                uri.scheme.equals("http", ignoreCase = true) &&
+                uri.host?.isNotBlank() == true
+        if (!loopbackTestScheme && !uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.host.isNullOrBlank()) return false
+        val requestOrigin = origin ?: "${uri.scheme}://${uri.host}"
+        val response = executeResponse(
+            Request.Builder()
+                .url(url)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+                .header("Origin", requestOrigin)
+                .header("Referer", referer)
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+                .build(),
+        )
+        return response?.first?.let { it in 200..299 } == true
+    }
+
+    private suspend fun fstream(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> =
+        if (isMovie) {
+            val payload = getJson(base, "/api/fstream/movie/$tmdbId", stats) ?: return emptyList()
+            players("FStream", payload["players"])
+        } else {
+            val payload = getJson(base, "/api/fstream/tv/$tmdbId/season/$season", stats) ?: return emptyList()
+            val node = payload.jsonObjectValue("episodes")?.get(episode.toString()) as? JsonObject
+            players("FStream", node?.get("languages"), episode)
+        }
+
+    private suspend fun wiflix(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> =
+        if (isMovie) {
+            val payload = getJson(base, "/api/wiflix/movie/$tmdbId", stats) ?: return emptyList()
+            players("Lynx", payload["players"])
+        } else {
+            val payload = getJson(base, "/api/wiflix/tv/$tmdbId/$season", stats) ?: return emptyList()
+            val node = payload.jsonObjectValue("episodes")?.get(episode.toString()) as? JsonObject
+            players("Lynx", node, episode)
+        }
+
+    private suspend fun cpasmal(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) "/api/cpasmal/movie/$tmdbId"
+        else "/api/cpasmal/tv/$tmdbId/$season/$episode"
+        val payload = getJson(base, path, stats) ?: return emptyList()
+        return payload.jsonObjectValue("links")?.entries?.flatMap { (language, links) ->
+            links as? JsonArray ?: return@flatMap emptyList()
+            links.mapNotNull { node ->
+                val obj = node as? JsonObject ?: return@mapNotNull null
+                toSource("Cpasmal", obj.string("url") ?: obj.string("link"), "Auto", language,
+                    obj.string("server") ?: obj.string("name"))
+            }
+        }.orEmpty()
+    }
+
+    private suspend fun voirdrama(
+        base: String,
+        tmdbId: Long,
+        season: Int,
+        episode: Int,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val payload = getJson(base, "/api/drama/tv/$tmdbId?season=$season&episode=$episode", stats) ?: return emptyList()
+        return payload.array("data").mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            toSource("Voirdrama", obj.string("link") ?: obj.string("url"), "Auto", "?", obj.string("name"))
+        }
+    }
+
+    private suspend fun frenchStream(
+        base: String,
+        imdbId: String,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> =
+        if (isMovie) {
+            val payload = getJson(base, "/api/imdb/movie/$imdbId", stats) ?: return emptyList()
+            payload.array("player_links").mapNotNull { node ->
+                val obj = node as? JsonObject ?: return@mapNotNull null
+                val quality = if (obj.boolean("is_hd")) "HD" else "Auto"
+                toSource("FrenchStream", obj.string("link"), quality, "?", obj.string("player"))
+            }
+        } else {
+            val payload = getJson(base, "/api/imdb/tv/$imdbId", stats) ?: return emptyList()
+            payload.array("series").flatMap { seriesNode ->
+                val series = seriesNode as? JsonObject ?: return@flatMap emptyList()
+                series.array("seasons").flatMap { seasonNode ->
+                    val seasonObj = seasonNode as? JsonObject ?: return@flatMap emptyList()
+                    if (seasonObj.string("number") != season.toString()) return@flatMap emptyList()
+                    seasonObj.array("episodes").flatMap { episodeNode ->
+                        val episodeObj = episodeNode as? JsonObject ?: return@flatMap emptyList()
+                        if (episodeObj.string("number") != episode.toString()) return@flatMap emptyList()
+                        players("FrenchStream", episodeObj["versions"], episode)
+                    }
+                }
+            }
+        }
+
+    private suspend fun links(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val payload = getJson(base, "/api/links/" + (if (isMovie) "movie" else "tv") + "/$tmdbId", stats) ?: return emptyList()
+        if (isMovie) {
+            val data = payload["data"] as? JsonObject ?: return emptyList()
+            return community(data["links"])
+        }
+        return payload.array("data").flatMap { node ->
+            val obj = node as? JsonObject ?: return@flatMap emptyList()
+            if (obj.string("season_number") == season.toString() &&
+                obj.string("episode_number") == episode.toString()
+            ) community(obj["links"]) else emptyList()
+        }
+    }
+
+    private fun community(links: JsonElement?): List<StreamSource> {
+        val array = links as? JsonArray ?: return emptyList()
+        return array.mapNotNull { node ->
+            val url = if (node is JsonPrimitive) node.content
+            else (node as? JsonObject)?.string("url")
+            toSource("Community", url, "Auto", "?", null)
+        }
+    }
+
+    private fun players(source: String, languages: JsonElement?, episode: Int? = null): List<StreamSource> {
+        val languageObject = languages as? JsonObject ?: return emptyList()
+        return languageObject.entries.flatMap { (language, value) ->
+            val array = ((value as? JsonObject)?.get("players") as? JsonArray)
+                ?: (value as? JsonArray)
+                ?: return@flatMap emptyList()
+            array.mapNotNull { node ->
+                val player = node as? JsonObject ?: return@mapNotNull null
+                if (episode != null) {
+                    val playerEpisode = player.string("episode") ?: player.integer("episode")?.toString()
+                    if (playerEpisode != null && playerEpisode != episode.toString()) return@mapNotNull null
+                }
+                val server = player.string("name") ?: player.string("server") ?: player.string("player") ?: player.string("label")
+                val quality = player.string("quality") ?: player.string("label") ?: server
+                toSource(source, player.string("url") ?: player.string("link"), quality, language, server)
+            }
+        }
+    }
+
+    private suspend fun getJson(base: String, path: String, stats: CatalogStats): JsonObject? {
+        val request = Request.Builder().url(base + path).header("Accept", "application/json").build()
+        var response = executeResponse(request)
+        if (response == null) {
+            val retryBase = refreshApiBase(base)
+            if (retryBase != null && retryBase != base) {
+                response = executeResponse(request.newBuilder().url(retryBase + path).build())
+            }
+        }
+        if (response == null) {
+            stats.networkFailure()
+            return null
+        }
+        val (code, body) = response
+        if (code !in 200..299) {
+            stats.httpFailure(code)
+            return null
+        }
+        val payload = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+        if (payload == null) {
+            stats.parsingFailure()
+        } else {
+            stats.success()
+        }
+        return payload
+    }
+
+    private suspend fun executeResponse(request: Request): Pair<Int, String>? = withContext(Dispatchers.IO) {
+        try {
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string()
+                if (body.isNullOrBlank()) response.code to "" else response.code to body
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Movix request failed host=${request.url.host}; type=${error.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private suspend fun execute(request: Request): Pair<Int, String>? =
+        executeResponse(request)?.takeIf { (code, body) -> code in 200..299 && body.isNotBlank() }
+
+    private fun toSource(
+        source: String,
+        url: String?,
+        quality: String? = "Auto",
+        language: String? = "?",
+        server: String? = null,
+        format: String? = null,
+    ): StreamSource? {
+        val cleanUrl = url?.trim()?.takeIf { it.startsWith("https://") } ?: return null
+        val label = buildString {
+            append("Movix · ").append(source)
+            if (!server.isNullOrBlank()) append(" · ").append(server)
+        }
+        val kind = classifyKind(cleanUrl, format)
+        val uri = runCatching { URI(cleanUrl) }.getOrNull()
+        val host = uri?.host?.lowercase()?.takeIf { it.isNotBlank() }
+        val headers = if (kind != StreamKind.WEB_EMBED && host != null) {
+            mapOf("Referer" to "${uri.scheme}://$host/")
+        } else emptyList<Pair<String, String>>().toMap()
+        val navigationHosts = if (kind == StreamKind.WEB_EMBED && host != null) setOf(host) else emptySet()
+        val resolverKey = if (kind == StreamKind.WEB_EMBED &&
+            host?.contains("vidzy", ignoreCase = true) == true
+        ) cleanUrl else null
+        return StreamSource(
+            providerId = MovixProvider.PROVIDER_ID,
+            id = "movix:${source}:${server ?: ""}:${cleanUrl}",
+            label = label,
+            url = cleanUrl,
+            kind = kind,
+            qualityLabel = qualityLabel(quality),
+            language = normalizeLanguage(language),
+            headers = headers,
+            navigationAllowedHosts = navigationHosts,
+            resolverKey = resolverKey,
+        )
+    }
+
+    private fun classifyKind(url: String, format: String?): StreamKind {
+        val type = format?.uppercase()
+        val lower = url.lowercase()
+        return when {
+            type == "M3U8" || lower.contains(".m3u8") -> StreamKind.HLS
+            type == "MPD" || lower.contains(".mpd") -> StreamKind.DASH
+            type == "MP4" || lower.contains(".mp4") || lower.contains(".webm") ||
+                lower.contains(".m4v") || lower.contains(".mov") -> StreamKind.PROGRESSIVE
+            else -> StreamKind.WEB_EMBED
+        }
+    }
+
+    private fun normalizeHttpsOrigin(value: String?): String? {
+        val clean = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val withScheme = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else "https://$clean"
+        val uri = runCatching { URI(withScheme) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank() ||
+            uri.userInfo != null || (uri.port != -1 && uri.port != 443)
+        ) return null
+        return "https://${uri.host}${if (uri.port > 0) ":${uri.port}" else ""}"
+    }
+
+    private fun qualityLabel(value: String?): String? =
+        Regex("""(\d{3,4})\s*p""", RegexOption.IGNORE_CASE).find(value.orEmpty())?.let {
+            "${it.groupValues[1]}p"
+        } ?: if (value.isNullOrBlank() || value == "Auto") null else value
+
+    private fun normalizeLanguage(value: String?): String? =
+        when (value?.trim()?.uppercase()) {
+            "VF", "VFQ", "VFF", "TRUEFRENCH", "FRENCH" -> "VF"
+            "VOSTFR" -> "VOSTFR"
+            "VO", "VOENG" -> "VO"
+            "MULTI" -> "MULTI"
+            "?" -> null
+            else -> value?.trim()?.takeIf { it.isNotBlank() }
+        }
+
+    private fun languageFromName(name: String): String =
+        listOf("MULTI", "VOSTFR", "VF", "VO").firstOrNull { it in name.uppercase() } ?: "?"
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.let { it.content.takeIf { content -> content.isNotBlank() } }
+
+    private fun JsonObject.integer(key: String): Int? = string(key)?.toIntOrNull()
+    private fun JsonObject.boolean(key: String): Boolean =
+        (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
+    private fun JsonObject.jsonObjectValue(key: String): JsonObject? = this[key] as? JsonObject
+    private fun JsonObject.array(key: String): List<JsonElement> =
+        (this[key] as? JsonArray)?.toList().orEmpty()
+    private fun JsonArray?.orEmpty(): List<JsonElement> = this?.toList().orEmpty()
+
+    private companion object {
+        const val TAG = "DarkFlixMovix"
+        const val MOVIX_ADDRESSES_URL = "https://movix.online/address.json"
+        val FALLBACK_API_BASES = listOf(
+            MovixProvider.DEFAULT_API,
+            "https://api.movix.tokyo",
+            "https://api.movix.miami",
+            "https://api.movix.dog",
+            "https://api.movix.luxe",
+            "https://api.movix.college",
+            "https://api.movix.men",
+            "https://api.movix.fun",
+            "https://api.movix.show",
+            "https://api.movix.date",
+            "https://api.movix.chat",
+            "https://api.movix.golf",
+            "https://api.movix.cloud",
+            "https://api.movix.cash",
+        )
+    }
+}

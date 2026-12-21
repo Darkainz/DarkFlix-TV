@@ -14,6 +14,7 @@ object PlaybackErrors {
     const val ERROR_CODE_IO_BAD_HTTP_STATUS = 2004
     const val ERROR_CODE_IO_FILE_NOT_FOUND = 2005
     const val ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED = 2007
+    const val ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED = 3003
 
     fun messageFor(errorCode: Int): String = when {
         errorCode == ERROR_CODE_BEHIND_LIVE_WINDOW -> "Le direct a pris trop d’avance. Réessayez."
@@ -32,4 +33,10 @@ object PlaybackErrors {
 
     /** Whether trying the same source again may help (transient network problems). */
     fun isRetryable(errorCode: Int): Boolean = errorCode == ERROR_CODE_BEHIND_LIVE_WINDOW || errorCode in 2000..2999
+
+    /** A refused, missing or unreadable stream should try another route rather than stop at an error. */
+    fun shouldAutoTryNext(errorCode: Int): Boolean =
+        errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS ||
+            errorCode == ERROR_CODE_IO_FILE_NOT_FOUND ||
+            errorCode in 3000..3999
 }

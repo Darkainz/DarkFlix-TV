@@ -1,0 +1,485 @@
+package com.darkflix.tv.providers.movix
+
+import com.darkflix.tv.domain.model.ExternalIds
+import com.darkflix.tv.domain.model.Media
+import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.provider.InMemoryProviderSettings
+import com.darkflix.tv.provider.ProviderContext
+import com.darkflix.tv.provider.ProviderError
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamRequest
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.MockWebServer
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MovixProviderTest {
+    @Test
+    fun `reads only HTTPS Movix domains from the active address document`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val api = MovixApi(providerContext(server))
+            val bases = api.apiBasesFromAddressJson(
+                """
+                {
+                  "primary": {"url": "https://movix.ninja"},
+                  "active": [
+                    {"url": "https://movix.tokyo/watch"},
+                    {"url": "http://movix.insecure"},
+                    {"url": "https://example.com"},
+                    {"url": "https://user@movix.credentials"}
+                  ]
+                }
+                """.trimIndent(),
+            )
+
+            assertEquals(
+                listOf("https://api.movix.ninja", "https://api.movix.tokyo"),
+                bases,
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `retries catalog requests on the next API mirror after a network failure`() = runTest {
+        val mirror = MockWebServer()
+        mirror.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty().startsWith("/api/fstream/movie/603")) {
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"players":{"vf":[{"name":"vidzy.org","url":"https://vidzy.org/embed-test","quality":"HD"}]}}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        mirror.start()
+        try {
+            val unavailableHost = "api.movix.unavailable.test"
+            val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
+                if (chain.request().url.host == unavailableHost) {
+                    throw IOException("Simulated unavailable Movix API mirror")
+                }
+                chain.proceed(chain.request())
+            }.build()
+            val providerContext = providerContext(mirror, httpClient)
+            val api = MovixApi(
+                providerContext,
+                testApiBasesResolver = {
+                    listOf(
+                        "https://$unavailableHost",
+                        mirror.url("/").toString().trimEnd('/'),
+                    )
+                },
+            )
+            val provider = MovixProvider(providerContext, api)
+
+            val result = provider.streams(movieRequest())
+
+            assertTrue(
+                "result=$result; mirrorRequests=${mirror.requestCount}",
+                result is ProviderResult.Success,
+            )
+            val sources = (result as ProviderResult.Success<List<StreamSource>>).value
+            assertEquals(1, sources.size)
+            assertEquals("Movix · FStream · vidzy.org", sources.single().label)
+            assertTrue(mirror.requestCount > 0)
+        } finally {
+            mirror.shutdown()
+        }
+    }
+
+    @Test
+    fun `extracts escaped Vidzy HLS URL and preserves query signature`() {
+        val api = MovixApi(context(MockWebServer()))
+        val page = """{"file":"https:\/\/u14.vidzy.org\/px\/master.m3u8?token=a%2Fb&expires=123456&sig=abc=="}"""
+        assertEquals(
+            "https://u14.vidzy.org/px/master.m3u8?token=a%2Fb&expires=123456&sig=abc==",
+            api.extractVidzyHls(page),
+        )
+
+        val plain = """{"file":"https://u14.vidzy.org/px/master.m3u8?token=x&expires=42"}"""
+        assertEquals(
+            "https://u14.vidzy.org/px/master.m3u8?token=x&expires=42",
+            api.extractVidzyHls(plain),
+        )
+    }
+
+    @Test
+    fun `uses the Vidzy embed origin and page as HLS request headers`() = runTest {
+        val embedUrl = "https://vidzy.test/embed?id=fixture"
+        val embedOrigin = "https://vidzy.test"
+        val hlsUrl = "https://u14.vidzy.test/master.m3u8?token=a%2Fb&sig=abc=="
+        val hlsRequests = CopyOnWriteArrayList<Request>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.host) {
+                "vidzy.test" -> """{"file":"$hlsUrl"}"""
+                "u14.vidzy.test" -> {
+                    hlsRequests += request
+                    "#EXTM3U\n"
+                }
+                else -> error("Unexpected request host: ${request.url.host}")
+            }
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                .build()
+        }.build()
+        val providerContext = ProviderContext(
+            httpClient = client,
+            json = Json { ignoreUnknownKeys = true },
+            cache = TestProviderCache(),
+            settings = InMemoryProviderSettings(),
+        )
+        val api = MovixApi(providerContext)
+        val source = StreamSource(
+            providerId = MovixProvider.PROVIDER_ID,
+            id = "vidzy-test",
+            label = "Movix · FStream · Vidzy",
+            url = embedUrl,
+            kind = StreamKind.WEB_EMBED,
+            resolverKey = embedUrl,
+        )
+
+        val result = api.resolve(source)
+
+        assertTrue(result is ProviderResult.Success)
+        val resolved = (result as ProviderResult.Success).value
+        assertEquals(hlsUrl, resolved.url)
+        assertEquals(embedUrl, resolved.headers["Referer"])
+        assertEquals(embedOrigin, resolved.headers["Origin"])
+        assertEquals(1, hlsRequests.size)
+        assertEquals(embedUrl, hlsRequests.single().header("Referer"))
+        assertEquals(embedOrigin, hlsRequests.single().header("Origin"))
+    }
+
+    @Test
+    fun `uses the mock API and filters an unreachable HLS source`() = runTest {
+        val apiServer = MockWebServer()
+        val hlsServer = MockWebServer()
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        val apiRequestOrigins = CopyOnWriteArrayList<Pair<String?, String?>>()
+        val hlsRequestedPaths = CopyOnWriteArrayList<String>()
+        apiServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths += path
+                apiRequestOrigins += request.getHeader("Origin") to request.getHeader("Referer")
+                return when {
+                    path.startsWith("/api/purstream/movie/603/stream") ->
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"sources":[{"name":"PurStream | 1080p | VOSTFR","url":"${hlsServer.url("/blocked.m3u8")}","format":"M3U8"}]}""",
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        hlsServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                hlsRequestedPaths += request.path.orEmpty()
+                return MockResponse().setResponseCode(403)
+            }
+        }
+        apiServer.start()
+        hlsServer.start()
+        try {
+            val providerContext = providerContext(apiServer)
+            val api = MovixApi(
+                providerContext,
+                testApiBaseResolver = { apiServer.url("/").toString().trimEnd('/') },
+            )
+            val provider = MovixProvider(
+                providerContext,
+                api,
+            )
+            assertFalse(api.isReachable(hlsServer.url("/blocked.m3u8").toString(), "https://api.test/"))
+            val result = provider.streams(movieRequest())
+
+            assertEquals(
+                "result=${result::class.simpleName} paths=$requestedPaths",
+                ProviderResult.Success::class,
+                result::class,
+            )
+            val sources = (result as ProviderResult.Success<List<StreamSource>>).value
+            assertFalse(
+                "paths=$requestedPaths sources=${sources.map { it.kind to it.url }}",
+                sources.any { it.kind == StreamKind.HLS },
+            )
+            assertTrue(
+                "missing PurStream request: $requestedPaths",
+                requestedPaths.any { it.startsWith("/api/purstream/movie/603/stream") },
+            )
+            assertTrue(
+                "missing blocked HLS request: api=$requestedPaths hls=$hlsRequestedPaths count=${hlsServer.requestCount}",
+                hlsRequestedPaths.any { it == "/blocked.m3u8" },
+            )
+            assertTrue(
+                "Movix API requests must not send browser origin or referer: $apiRequestOrigins",
+                apiRequestOrigins.isNotEmpty() &&
+                    apiRequestOrigins.all { (origin, referer) -> origin == null && referer == null },
+            )
+        } finally {
+            hlsServer.shutdown()
+            apiServer.shutdown()
+        }
+    }
+
+    @Test
+    fun `returns HTTP failure when every catalog call fails`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(503)
+        }
+        server.start()
+        try {
+            val providerContext = providerContext(server)
+            val provider = MovixProvider(
+                providerContext,
+                MovixApi(
+                    providerContext,
+                    testApiBaseResolver = { server.url("/").toString().trimEnd('/') },
+                ),
+            )
+            val result = provider.streams(movieRequest())
+
+            assertTrue("result=${result::class.simpleName}", result is ProviderResult.Failure)
+            val failure = (result as ProviderResult.Failure).error
+            assertTrue(failure is ProviderError.Http)
+            assertEquals(503, (failure as ProviderError.Http).code)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `returns NotFound when every catalog response is 404`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(404)
+        }
+        server.start()
+        try {
+            val providerContext = providerContext(server)
+            val provider = MovixProvider(
+                providerContext,
+                MovixApi(providerContext, testApiBaseResolver = { server.url("/").toString().trimEnd('/') }),
+            )
+            val result = provider.streams(movieRequest())
+            assertTrue(result is ProviderResult.Failure)
+            assertTrue((result as ProviderResult.Failure).error is ProviderError.NotFound)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `404 plus network failure returns network instead of NotFound`() = runTest {
+        val server = MockWebServer()
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requestedPaths += request.path.orEmpty()
+                return MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val providerContext = providerContext(
+                server,
+                OkHttpClient.Builder().addInterceptor { chain ->
+                    if (!chain.request().url.encodedPath.startsWith("/api/purstream/")) {
+                        throw IOException("Simulated catalog connection failure")
+                    }
+                    chain.proceed(chain.request())
+                }.build(),
+            )
+            val provider = MovixProvider(
+                providerContext,
+                MovixApi(providerContext, testApiBaseResolver = { server.url("/").toString().trimEnd('/') }),
+            )
+            val result = provider.streams(movieRequest())
+            assertTrue(result is ProviderResult.Failure)
+            assertTrue(
+                "Expected a network failure, got ${(result as ProviderResult.Failure).error}; requests=$requestedPaths",
+                result.error is ProviderError.Network,
+            )
+            assertEquals(listOf("/api/purstream/movie/603/stream"), requestedPaths.toList())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `returns network failure when every catalog call is unreachable`() = runTest {
+        val server = MockWebServer()
+        server.start()
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        server.shutdown()
+
+        val providerContext = providerContext(server)
+        val provider = MovixProvider(
+            providerContext,
+            MovixApi(providerContext, testApiBaseResolver = { baseUrl }),
+        )
+        val result = provider.streams(movieRequest())
+
+        assertTrue(result is ProviderResult.Failure)
+        assertTrue((result as ProviderResult.Failure).error is ProviderError.Network)
+    }
+
+    @Test
+    fun `returns parsing failure for malformed successful catalog response`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty().startsWith("/api/purstream/")) {
+                    MockResponse().setResponseCode(200).setBody("not-json")
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        server.start()
+        try {
+            val providerContext = providerContext(server)
+            val provider = MovixProvider(
+                providerContext,
+                MovixApi(providerContext, testApiBaseResolver = { server.url("/").toString().trimEnd('/') }),
+            )
+            val result = provider.streams(movieRequest())
+            assertTrue(result is ProviderResult.Failure)
+            assertTrue((result as ProviderResult.Failure).error is ProviderError.Parsing)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `404 and 503 choose HTTP 503 instead of NotFound`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return if (path.startsWith("/api/purstream/")) {
+                    MockResponse().setResponseCode(503)
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val providerContext = providerContext(server)
+            val provider = MovixProvider(
+                providerContext,
+                MovixApi(providerContext, testApiBaseResolver = { server.url("/").toString().trimEnd('/') }),
+            )
+            val result = provider.streams(movieRequest())
+            assertTrue(result is ProviderResult.Failure)
+            val failure = (result as ProviderResult.Failure).error
+            assertTrue(failure is ProviderError.Http)
+            assertEquals(503, (failure as ProviderError.Http).code)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `keeps partial sources when only one catalog succeeds`() = runTest {
+        val server = MockWebServer()
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths += path
+                return if (path.startsWith("/api/wiflix/movie/603")) {
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"players":{"vf":[{"name":"vidzy.org","url":"https://vidzy.org/embed-test","quality":"HD"}]}}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(503)
+                }
+            }
+        }
+        server.start()
+        try {
+            val providerContext = providerContext(server)
+            val provider = MovixProvider(
+                providerContext,
+                MovixApi(
+                    providerContext,
+                    testApiBaseResolver = { server.url("/").toString().trimEnd('/') },
+                ),
+            )
+            val result = provider.streams(movieRequest())
+
+            assertTrue("result=${result::class.simpleName} paths=$requestedPaths", result is ProviderResult.Success)
+            val sources = (result as ProviderResult.Success<List<StreamSource>>).value
+            assertEquals("paths=$requestedPaths labels=${sources.map { it.label }}", 1, sources.size)
+            assertEquals("Movix · Lynx · vidzy.org", sources.single().label)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    private fun providerContext(
+        server: MockWebServer,
+        httpClient: OkHttpClient = OkHttpClient(),
+    ): ProviderContext =
+        ProviderContext(
+            httpClient = httpClient,
+            json = Json { ignoreUnknownKeys = true },
+            cache = TestProviderCache(),
+            settings = InMemoryProviderSettings(
+                config = mutableMapOf(
+                    "${MovixProvider.PROVIDER_ID}.${MovixProvider.API_KEY}" to
+                        server.url("/").toString().trimEnd('/'),
+                ),
+            ),
+        )
+
+    private fun context(server: MockWebServer): ProviderContext = providerContext(server)
+
+    private fun movieRequest(): StreamRequest = StreamRequest(
+        media = Media(
+            id = "tmdb:movie:603",
+            title = "The Matrix",
+            type = MediaType.MOVIE,
+            externalIds = ExternalIds(tmdbId = "603", imdbId = "tt0133093"),
+            isFilm = true,
+        ),
+        ref = null,
+    )
+
+    private class TestProviderCache : com.darkflix.tv.provider.ProviderCache {
+        private val values = mutableMapOf<String, String>()
+        override suspend fun get(key: String): String? = values[key]
+        override suspend fun put(key: String, value: String, ttlMillis: Long) { values[key] = value }
+        override suspend fun remove(key: String) { values.remove(key) }
+        override suspend fun clear() { values.clear() }
+    }
+}

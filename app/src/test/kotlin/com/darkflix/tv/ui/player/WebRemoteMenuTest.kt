@@ -20,14 +20,20 @@ class WebRemoteMenuTest {
     @Test
     fun `down selects the buttons, up and back leave them`() {
         assertEquals(WebButton.PLAY, press(WebKey.DOWN).menu.button)
-        assertEquals(WebButton.STEP_BACK, press(WebKey.DOWN, WebKey.RIGHT).menu.button)
+        assertEquals(WebButton.MUTE, press(WebKey.DOWN, WebKey.RIGHT).menu.button)
         assertEquals(WebMenu(), press(WebKey.DOWN, WebKey.UP).menu)
         assertEquals(WebMenu(), press(WebKey.DOWN, WebKey.BACK).menu)
     }
 
     @Test
+    fun `the mute button toggles audio without opening settings`() {
+        val mute = WebMenu(button = WebButton.MUTE)
+        assertEquals(WebAction.ToggleMute, webMenuKey(mute, WebKey.OK, rows)!!.action)
+    }
+
+    @Test
     fun `the settings button opens the panel, which changes values and closes on back`() {
-        val toSettings = arrayOf(WebKey.DOWN, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.OK)
+        val toSettings = arrayOf(WebKey.DOWN, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.OK)
         assertEquals(WebRow.SPEED, press(*toSettings).menu.row)
         assertEquals(WebAction.Change(WebRow.FIT, 1), press(*toSettings, WebKey.DOWN, WebKey.RIGHT).action)
         assertEquals(WebButton.SETTINGS, press(*toSettings, WebKey.BACK).menu.button)

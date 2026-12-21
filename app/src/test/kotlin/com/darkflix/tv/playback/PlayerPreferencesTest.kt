@@ -54,7 +54,13 @@ class PlayerPreferencesTest {
         assertNull(preferences.settings.value.maxVideoHeight)
         assertTrue(preferences.settings.value.autoplayNextEpisode)
 
-        preferences.update { it.copy(maxVideoHeight = 720, autoplayNextEpisode = false, adBlockEnabled = false) }
+        preferences.update {
+            it.copy(
+                maxVideoHeight = 720,
+                autoplayNextEpisode = false,
+                adBlockEnabled = false,
+            )
+        }
         val reread = PlayerPreferences(store).settings.value
         assertEquals(720, reread.maxVideoHeight)
         assertFalse(reread.autoplayNextEpisode)

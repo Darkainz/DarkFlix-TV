@@ -23,4 +23,14 @@ class PlaybackErrorsTest {
         assertTrue(PlaybackErrors.isRetryable(PlaybackErrors.ERROR_CODE_BEHIND_LIVE_WINDOW))
         assertFalse(PlaybackErrors.isRetryable(4001))
     }
+
+    @Test
+    fun `refused missing and unreadable streams automatically try another source`() {
+        assertTrue(PlaybackErrors.shouldAutoTryNext(2004))
+        assertTrue(PlaybackErrors.shouldAutoTryNext(2005))
+        assertTrue(PlaybackErrors.shouldAutoTryNext(PlaybackErrors.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED))
+        assertTrue(PlaybackErrors.shouldAutoTryNext(3001))
+        assertFalse(PlaybackErrors.shouldAutoTryNext(2001))
+        assertFalse(PlaybackErrors.shouldAutoTryNext(4001))
+    }
 }

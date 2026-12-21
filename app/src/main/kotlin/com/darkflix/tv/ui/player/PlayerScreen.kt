@@ -254,6 +254,7 @@ private fun NativePlayerContent(
     val playerSettings by preferences.settings.collectAsStateWithLifecycle()
     val stepMs = playerSettings.seekStepSeconds * 1000L
     VolumeBoost(player, playerSettings.volumeBoostDb)
+    AudioEnhancementEffect(player, playerSettings.audioEnhancerMode, playerSettings.customAudioEnhancer)
     var interaction by remember { mutableIntStateOf(0) }
     var timelineFocused by remember { mutableStateOf(false) }
     // A seek from the bare video shows the controls with the timeline focused, so a held key keeps seeking.
@@ -502,6 +503,7 @@ private fun NativePlayerContent(
                     },
                     onPrevious = if (state.hasPrevious) ({ viewModel.changeEpisode(EpisodeDirection.PREVIOUS) }) else null,
                     onNext = if (state.hasNext) ({ viewModel.changeEpisode(EpisodeDirection.NEXT) }) else null,
+                    onToggleMute = viewModel::toggleMute,
                     onOpenSettings = { subtitles ->
                         subtitlesFirst = subtitles
                         settingsVisible = true

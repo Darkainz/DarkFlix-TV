@@ -158,6 +158,7 @@ internal class TransportActions(
     val onSeekToFraction: (Float) -> Unit = {},
     val onPrevious: (() -> Unit)?,
     val onNext: (() -> Unit)?,
+    val onToggleMute: () -> Unit,
     val onOpenSettings: (subtitles: Boolean) -> Unit,
     val onInteraction: () -> Unit,
 )
@@ -233,6 +234,12 @@ internal fun TransportBar(
                     onFocused = actions.onInteraction,
                     onClick = { actions.onSeekBy(stepSeconds * 1000L) },
                 )
+                PlayerButton(
+                    if (state.isMuted) PlayerIcons.VolumeOff else PlayerIcons.Volume,
+                    if (state.isMuted) "Rétablir le son" else "Couper le son",
+                    onFocused = actions.onInteraction,
+                    onClick = actions.onToggleMute,
+                )
                 actions.onPrevious?.let {
                     PlayerButton(PlayerIcons.Previous, "Épisode précédent", onFocused = actions.onInteraction, onClick = it)
                 }
@@ -302,6 +309,7 @@ private fun PlayerGlyph(icon: ImageVector, badge: String?) {
 @Composable
 internal fun RemoteTransportBar(
     playback: EmbedPlayback,
+    isMuted: Boolean,
     title: String,
     season: Season?,
     episode: Episode?,
@@ -348,6 +356,7 @@ internal fun RemoteTransportBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             WebButtonGlyph(menu, WebButton.PLAY, if (playback.isPlaying) PlayerIcons.Pause else PlayerIcons.Play)
+            WebButtonGlyph(menu, WebButton.MUTE, if (isMuted) PlayerIcons.VolumeOff else PlayerIcons.Volume)
             WebButtonGlyph(menu, WebButton.STEP_BACK, PlayerIcons.Replay, "$stepSeconds")
             WebButtonGlyph(menu, WebButton.STEP_FORWARD, PlayerIcons.Forward, "$stepSeconds")
             Spacer(Modifier.weight(1f))
