@@ -85,6 +85,58 @@ class VideoEnhancementTest {
     }
 
     @Test
+    fun `picture profiles run only on a supported device with known SDR video`() {
+        assertTrue(
+            VideoEnhancementPolicy.shouldApplyPicture(
+                VideoPictureMode.CINEMA,
+                deviceSupported = true,
+                colorTransfer = C.COLOR_TRANSFER_SDR,
+                processingFailed = false,
+            ),
+        )
+        assertTrue(
+            VideoEnhancementPolicy.shouldApplyPicture(
+                VideoPictureMode.VIVID,
+                deviceSupported = true,
+                colorTransfer = C.COLOR_TRANSFER_SRGB,
+                processingFailed = false,
+            ),
+        )
+        assertFalse(picturePolicy(VideoPictureMode.OFF, true, C.COLOR_TRANSFER_SDR))
+        assertFalse(picturePolicy(VideoPictureMode.NATURAL, false, C.COLOR_TRANSFER_SDR))
+        assertFalse(picturePolicy(VideoPictureMode.NATURAL, true, null))
+        assertFalse(picturePolicy(VideoPictureMode.NATURAL, true, C.COLOR_TRANSFER_ST2084))
+        assertFalse(picturePolicy(VideoPictureMode.NATURAL, true, C.COLOR_TRANSFER_HLG))
+        assertFalse(
+            VideoEnhancementPolicy.shouldApplyPicture(
+                VideoPictureMode.CUSTOM,
+                deviceSupported = true,
+                colorTransfer = C.COLOR_TRANSFER_SDR,
+                processingFailed = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `built in and custom picture profiles produce bounded adjustments`() {
+        assertEquals(
+            VideoPictureAdjustment(1.04f, 1.08f, 1.01f, 0f),
+            VideoPictureProfiles.adjustment(VideoPictureMode.NATURAL, VideoPictureAdjustment()),
+        )
+        assertEquals(
+            VideoPictureAdjustment(),
+            VideoPictureProfiles.adjustment(VideoPictureMode.OFF, VideoPictureAdjustment(1.2f, 1.4f, 1.1f, 0.2f)),
+        )
+        assertEquals(
+            VideoPictureAdjustment(1.5f, 0f, 0.7f, 0.5f),
+            VideoPictureProfiles.adjustment(
+                VideoPictureMode.CUSTOM,
+                VideoPictureAdjustment(1.8f, -1f, 0.6f, 0.7f),
+            ),
+        )
+    }
+
+    @Test
     fun `device is compatible only when it reports GLES 2 or newer`() {
         assertFalse(VideoEnhancementCapability.supportsOpenGlEs2(0x00010000))
         assertTrue(VideoEnhancementCapability.supportsOpenGlEs2(0x00020000))
@@ -132,4 +184,7 @@ class VideoEnhancementTest {
 
     private fun policy(mode: VideoEnhancement, supported: Boolean, transfer: Int?): Boolean =
         VideoEnhancementPolicy.shouldApply(mode, supported, transfer, processingFailed = false)
+
+    private fun picturePolicy(mode: VideoPictureMode, supported: Boolean, transfer: Int?): Boolean =
+        VideoEnhancementPolicy.shouldApplyPicture(mode, supported, transfer, processingFailed = false)
 }
