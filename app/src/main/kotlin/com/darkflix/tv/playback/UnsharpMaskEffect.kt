@@ -25,7 +25,7 @@ internal class UnsharpMaskEffect(
     private val submittedDrawCount = AtomicLong()
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
-        UnsharpMaskShaderProgram(enabled, picture, pictureEnabled, allowSharpening = !useHdr, submittedDrawCount)
+        UnsharpMaskShaderProgram(enabled, picture, pictureEnabled, useHdr, submittedDrawCount)
 }
 
 internal object UnsharpMaskKernel {
@@ -41,12 +41,14 @@ private class UnsharpMaskShaderProgram(
     private val enabled: AtomicBoolean,
     private val picture: AtomicReference<VideoPictureAdjustment>,
     private val pictureEnabled: AtomicBoolean,
-    private val allowSharpening: Boolean,
+    useHdr: Boolean,
     private val submittedDrawCount: AtomicLong,
 ) : BaseGlShaderProgram(
-    /* useHighPrecisionColorComponents= */ true,
+    // 8-bit frames are enough for SDR video; half-float textures would double the memory traffic on weak GPUs.
+    /* useHighPrecisionColorComponents= */ useHdr,
     /* texturePoolCapacity= */ 1,
 ) {
+    private val allowSharpening = !useHdr
     private var program: GlProgram? = null
     private val texelSize = floatArrayOf(0f, 0f)
     private var batchStartNanos = 0L
@@ -154,7 +156,11 @@ private class UnsharpMaskShaderProgram(
         """
 
         val FRAGMENT_SHADER = """
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
             precision mediump float;
+            #endif
             uniform sampler2D uTexSampler;
             uniform vec2 uTexelSize;
             uniform float uStrength;

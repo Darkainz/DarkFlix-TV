@@ -664,7 +664,10 @@ class PlayerViewModel internal constructor(
             )
             if (
                 enhancementPipelineConfigured &&
-                error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
+                (
+                    error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED
+                    )
             ) {
                 enhancementSuspended = true
                 enhancementPerformanceMonitor.reset()
@@ -710,7 +713,7 @@ class PlayerViewModel internal constructor(
             )
             if (
                 enhancementPipelineConfigured &&
-                !VideoEnhancementPolicy.isKnownSdr(format.colorInfo?.colorTransfer)
+                !VideoEnhancementPolicy.isKnownSdr(VideoEnhancementPolicy.colorTransferOf(format))
             ) {
                 Log.i(TAG, "Experimental processing disabled for non-SDR or unknown video")
                 enhancementGate?.set(false)
@@ -738,7 +741,8 @@ class PlayerViewModel internal constructor(
             val mode = preferences.settings.value.videoEnhancement
             enhancementSuspended = true
             enhancementPerformanceMonitor.reset()
-            if (mode == VideoEnhancement.AUTO) preferences.suppressAutomaticEnhancement()
+            // Dropped frames can come from a slow stream or a busy moment, not only from the device: the
+            // suspension lasts for this playback, whereas a processing error (above) is remembered for AUTO.
             setEnhancementActive(false, false)
             Log.w(TAG, "Video processing suspended after repeated dropped frames while active; mode=$mode")
             showNotice("Accentuation suspendue pour préserver la fluidité.")
@@ -757,14 +761,14 @@ class PlayerViewModel internal constructor(
         val enabled = VideoEnhancementPolicy.shouldApply(
             mode = settings.videoEnhancement,
             deviceSupported = deviceSupported,
-            colorTransfer = enhancementFormat?.colorInfo?.colorTransfer,
+            colorTransfer = VideoEnhancementPolicy.colorTransferOf(enhancementFormat),
             processingFailed = enhancementSuspended,
             autoSuppressed = preferences.automaticEnhancementSuppressed,
         )
         val pictureEnabled = VideoEnhancementPolicy.shouldApplyPicture(
             mode = settings.videoPictureMode,
             deviceSupported = deviceSupported,
-            colorTransfer = enhancementFormat?.colorInfo?.colorTransfer,
+            colorTransfer = VideoEnhancementPolicy.colorTransferOf(enhancementFormat),
             processingFailed = enhancementSuspended,
         )
         if ((enabled || pictureEnabled) && !enhancementPipelineConfigured) {

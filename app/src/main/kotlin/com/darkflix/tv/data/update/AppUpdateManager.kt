@@ -23,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -98,8 +99,37 @@ internal sealed interface AppUpdateState {
         val release: AppUpdateRelease,
         val apkFile: File,
         val installPermissionRequired: Boolean = false,
+        /** Android could not open the installer or the settings screen; the verified file is kept. */
+        val installFailed: Boolean = false,
     ) : AppUpdateState
     data class DownloadFailed(val release: AppUpdateRelease) : AppUpdateState
+}
+
+/** The state a finished check leads to: a download or an update in front of the user is never replaced by it. */
+internal fun AppUpdateState.afterCheck(
+    latest: AppUpdateRelease,
+    currentVersionCode: Int,
+    forcePrompt: Boolean,
+    dismissed: Boolean,
+): AppUpdateState = when {
+    !latest.isNewerThan(currentVersionCode) -> AppUpdateState.UpToDate
+    this is AppUpdateState.Downloading && release.versionCode == latest.versionCode -> this
+    this is AppUpdateState.ReadyToInstall && release.versionCode == latest.versionCode -> this
+    !forcePrompt && dismissed -> AppUpdateState.Deferred(latest)
+    else -> AppUpdateState.Available(latest)
+}
+
+/** A failed check only matters while it is the one being shown; it never erases an update or a staged file. */
+internal fun AppUpdateState.afterFailedCheck(): AppUpdateState =
+    if (this is AppUpdateState.Checking) AppUpdateState.CheckFailed else this
+
+/** States in front of the user that a running check must not hide. */
+private fun AppUpdateState.staysDuringCheck(): Boolean = when (this) {
+    is AppUpdateState.Available,
+    is AppUpdateState.Downloading,
+    is AppUpdateState.ReadyToInstall,
+    is AppUpdateState.DownloadFailed -> true
+    else -> false
 }
 
 /** Checks the published metadata and stages a checksum-verified APK for Android's package installer. */
@@ -120,6 +150,7 @@ internal class AppUpdateManager(
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        applicationScope.launch(Dispatchers.IO) { deleteUnfinishedDownloads() }
         checkForUpdates()
         applicationScope.launch {
             while (isActive) {
@@ -132,20 +163,19 @@ internal class AppUpdateManager(
     fun checkForUpdates(forcePrompt: Boolean = false) {
         if (!checking.compareAndSet(false, true)) return
         applicationScope.launch {
-            val previousState = _state.value
-            _state.value = AppUpdateState.Checking
+            _state.update { if (it.staysDuringCheck()) it else AppUpdateState.Checking }
             try {
                 val latest = repository.fetchLatest()
-                _state.value = when {
-                    !latest.isNewerThan(currentVersionCode) -> AppUpdateState.UpToDate
-                    !forcePrompt && isDismissed(latest) -> AppUpdateState.Deferred(latest)
-                    else -> previousState.preserveDownloadFor(latest) ?: AppUpdateState.Available(latest)
+                val dismissed = isDismissed(latest)
+                _state.update { it.afterCheck(latest, currentVersionCode, forcePrompt, dismissed) }
+                if (!latest.isNewerThan(currentVersionCode)) {
+                    withContext(Dispatchers.IO) { deleteUpdateFiles() }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 Log.w(TAG, "Could not check for app updates", error)
-                _state.value = AppUpdateState.CheckFailed
+                _state.update { it.afterFailedCheck() }
             } finally {
                 checking.set(false)
             }
@@ -162,7 +192,7 @@ internal class AppUpdateManager(
         _state.value = AppUpdateState.Downloading(release)
         applicationScope.launch {
             try {
-                val apkFile = repository.download(release, File(appContext.cacheDir, UPDATE_DIRECTORY))
+                val apkFile = repository.download(release, updateDirectory())
                 _state.value = if (isDismissed(release)) {
                     AppUpdateState.Deferred(release)
                 } else {
@@ -194,17 +224,18 @@ internal class AppUpdateManager(
                 )
             } catch (error: Exception) {
                 Log.w(TAG, "Could not open unknown-app installation settings", error)
-                _state.value = AppUpdateState.DownloadFailed(ready.release)
+                _state.value = ready.copy(installPermissionRequired = true, installFailed = true)
             }
             return
         }
 
         try {
-            val apkUri = FileProvider.getUriForFile(
-                appContext,
-                "${appContext.packageName}.updates",
-                ready.apkFile,
-            )
+            // Android 6 hands content:// URIs to the installer without understanding them: it needs a file.
+            val apkUri = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                Uri.fromFile(ready.apkFile)
+            } else {
+                FileProvider.getUriForFile(appContext, "${appContext.packageName}.updates", ready.apkFile)
+            }
             appContext.startActivity(
                 Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(apkUri, APK_MIME_TYPE)
@@ -213,8 +244,23 @@ internal class AppUpdateManager(
             )
         } catch (error: Exception) {
             Log.w(TAG, "Could not launch the package installer", error)
-            _state.value = AppUpdateState.DownloadFailed(ready.release)
+            _state.value = ready.copy(installFailed = true)
         }
+    }
+
+    /** Where the APK is staged; Android 6's installer cannot read the app's private cache, so it gets the public one. */
+    private fun updateDirectory(): File {
+        val base = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) appContext.externalCacheDir else null
+        return File(base ?: appContext.cacheDir, UPDATE_DIRECTORY)
+    }
+
+    private fun deleteUpdateFiles() {
+        updateDirectory().listFiles()?.forEach { it.delete() }
+    }
+
+    /** Partial downloads left by a process killed mid-way are never resumed. */
+    private fun deleteUnfinishedDownloads() {
+        updateDirectory().listFiles { file -> file.name.endsWith(".part") }?.forEach { it.delete() }
     }
 
     fun dismissUpdate() {
@@ -225,13 +271,6 @@ internal class AppUpdateManager(
         }
         _state.value = AppUpdateState.Deferred(release)
     }
-
-    private fun AppUpdateState.preserveDownloadFor(latest: AppUpdateRelease): AppUpdateState? =
-        when (this) {
-            is AppUpdateState.Downloading -> takeIf { release.versionCode == latest.versionCode }
-            is AppUpdateState.ReadyToInstall -> takeIf { release.versionCode == latest.versionCode }
-            else -> null
-        }
 
     private fun AppUpdateState.releaseOrNull(): AppUpdateRelease? = when (this) {
         is AppUpdateState.Available -> release
@@ -275,9 +314,11 @@ private class AppUpdateRepository(private val httpClient: OkHttpClient) {
             if (response.request.url.scheme != "https") throw IOException("Update metadata did not use HTTPS")
             val responseBody = response.body ?: throw IOException("Update metadata response is empty")
             if (responseBody.contentLength() > MAX_METADATA_BYTES) throw IOException("Update metadata is too large")
-            val body = responseBody.string()
-            if (body.length > MAX_METADATA_BYTES) throw IOException("Update metadata is too large")
-            AppUpdateRelease.parse(body)
+            // Chunked responses have no length: read one byte past the cap instead of buffering everything.
+            val source = responseBody.source()
+            source.request(MAX_METADATA_BYTES + 1)
+            if (source.buffer.size > MAX_METADATA_BYTES) throw IOException("Update metadata is too large")
+            AppUpdateRelease.parse(source.buffer.readUtf8())
         }
     }
 
@@ -287,6 +328,10 @@ private class AppUpdateRepository(private val httpClient: OkHttpClient) {
         }
         val apkFile = File(updateDirectory, "DarkFlix-TV-${release.versionName}.apk")
         val partialFile = File(updateDirectory, "${apkFile.name}.part")
+        // A file kept from a postponed download is reused when it still matches the published checksum.
+        if (apkFile.isFile && apkFile.length() > 0 && sha256Of(apkFile).equals(release.sha256, ignoreCase = true)) {
+            return@withContext apkFile
+        }
         val request = Request.Builder()
             .url(release.apkUrl)
             .header("Cache-Control", "no-cache")
@@ -336,6 +381,19 @@ private class AppUpdateRepository(private val httpClient: OkHttpClient) {
         const val BUFFER_SIZE = 8 * 1024
         const val MAX_APK_BYTES = 300L * 1024 * 1024
     }
+}
+
+private fun sha256Of(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().toHex()
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { byte ->

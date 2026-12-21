@@ -1,6 +1,8 @@
 package com.darkflix.tv.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
 import com.darkflix.tv.ui.settings.SettingsViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -180,6 +182,27 @@ class VideoEnhancementTest {
         val timelyMonitor = VideoEnhancementPerformanceMonitor()
         assertFalse(timelyMonitor.record(droppedFrames = 4, elapsedMs = 10_000))
         assertTrue(timelyMonitor.record(droppedFrames = 1, elapsedMs = 10_000))
+    }
+
+    @Test
+    fun `a stream that declares no colour is treated as SDR once its format is known`() {
+        val plain = Format.Builder().setWidth(1920).setHeight(1080).build()
+        val unsetTransfer = Format.Builder().setColorInfo(ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT709).build()).build()
+
+        assertEquals(Format.NO_VALUE, VideoEnhancementPolicy.colorTransferOf(plain))
+        assertTrue(VideoEnhancementPolicy.isKnownSdr(VideoEnhancementPolicy.colorTransferOf(plain)))
+        assertTrue(VideoEnhancementPolicy.isKnownSdr(VideoEnhancementPolicy.colorTransferOf(unsetTransfer)))
+        assertTrue(policy(VideoEnhancement.STANDARD, true, Format.NO_VALUE))
+        assertTrue(picturePolicy(VideoPictureMode.NATURAL, true, Format.NO_VALUE))
+    }
+
+    @Test
+    fun `the format still unknown, or wide-gamut without a transfer, is never processed`() {
+        val wideGamut = Format.Builder().setColorInfo(ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).build()).build()
+
+        assertEquals(null, VideoEnhancementPolicy.colorTransferOf(null))
+        assertFalse(VideoEnhancementPolicy.isKnownSdr(VideoEnhancementPolicy.colorTransferOf(null)))
+        assertFalse(VideoEnhancementPolicy.isKnownSdr(VideoEnhancementPolicy.colorTransferOf(wideGamut)))
     }
 
     private fun policy(mode: VideoEnhancement, supported: Boolean, transfer: Int?): Boolean =

@@ -44,7 +44,6 @@ Browse, pick a title and play it, all from the D-pad or your fingertips.
 | [TMDB](https://www.themoviedb.org/) | Catalogue and metadata: posters, cast, seasons |
 | [Kitsu](https://kitsu.app/) | Anime metadata |
 | Anime-Sama | Anime episodes, VF and VOSTFR |
-| Movix | French and global movie/series stream catalogs |
 | Internet Archive | Public-domain films and series |
 | Jellyfin | Your own media server, direct playback |
 

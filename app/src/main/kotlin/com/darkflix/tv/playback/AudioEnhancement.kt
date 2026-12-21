@@ -17,12 +17,18 @@ data class AudioEnhancerSettings(
     val compressorRatio: Float = 1f,
 ) {
     fun bounded(): AudioEnhancerSettings = copy(
-        bassDb = bassDb.coerceIn(-10f, 10f),
-        midDb = midDb.coerceIn(-10f, 10f),
-        trebleDb = trebleDb.coerceIn(-10f, 10f),
+        bassDb = bassDb.coerceIn(MIN_BAND_DB, MAX_BAND_DB),
+        midDb = midDb.coerceIn(MIN_BAND_DB, MAX_BAND_DB),
+        trebleDb = trebleDb.coerceIn(MIN_BAND_DB, MAX_BAND_DB),
         compressorThresholdDb = compressorThresholdDb.coerceIn(-40f, 0f),
         compressorRatio = compressorRatio.coerceIn(1f, 8f),
     )
+
+    companion object {
+        const val MIN_BAND_DB = -10f
+        /** Boosts leave headroom: a larger gain clips loud scenes, and a limiter is not available everywhere. */
+        const val MAX_BAND_DB = 6f
+    }
 }
 
 data class AudioEnhancerProfile(
@@ -36,6 +42,19 @@ data class AudioEnhancerProfile(
 )
 
 object AudioEnhancerProfiles {
+    /** The most a band may be boosted when no limiter protects the output (before Android 9). */
+    const val MAX_BOOST_WITHOUT_LIMITER_DB = 4f
+
+    fun hasBoost(profile: AudioEnhancerProfile): Boolean =
+        profile.bassDb > 0f || profile.midDb > 0f || profile.trebleDb > 0f
+
+    /** [profile] with every boost brought down to what is safe without a limiter; cuts are left alone. */
+    fun withoutLimiter(profile: AudioEnhancerProfile): AudioEnhancerProfile = profile.copy(
+        bassDb = profile.bassDb.coerceAtMost(MAX_BOOST_WITHOUT_LIMITER_DB),
+        midDb = profile.midDb.coerceAtMost(MAX_BOOST_WITHOUT_LIMITER_DB),
+        trebleDb = profile.trebleDb.coerceAtMost(MAX_BOOST_WITHOUT_LIMITER_DB),
+    )
+
     fun profile(mode: AudioEnhancerMode, custom: AudioEnhancerSettings): AudioEnhancerProfile = when (mode) {
         AudioEnhancerMode.OFF -> AudioEnhancerProfile(0f, 0f, 0f, 0f, 1f)
         AudioEnhancerMode.CINEMA -> AudioEnhancerProfile(3f, 1f, 2f, -24f, 3f, attackMs = 8f, releaseMs = 180f)

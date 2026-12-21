@@ -21,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,6 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
@@ -391,12 +393,9 @@ class MovixApi internal constructor(
         for (origin in origins) {
             val html = execute(Request.Builder().url(origin).header("Accept", "text/html").build())?.second ?: continue
             val assets = Regex("""(?:src|href)=["']([^"']*/assets/[^"']+\.js)["']""", RegexOption.IGNORE_CASE)
-                .findAll(html).map { it.groupValues[1] }.take(12).map { asset ->
-                    when {
-                        asset.startsWith("//") -> "https:$asset"
-                        asset.startsWith("/") -> "$origin$asset"
-                        else -> asset
-                    }
+                .findAll(html).map { it.groupValues[1] }.take(12).mapNotNull { asset ->
+                    // Relative, root-relative and protocol-relative paths all resolve against the portal; only https is kept.
+                    origin.toHttpUrlOrNull()?.resolve(asset)?.takeIf { it.isHttps }?.toString()
                 }.distinct()
             for (asset in assets) {
                 val bundle = execute(Request.Builder().url(asset).header("Accept", "application/javascript").build())?.second
@@ -466,7 +465,11 @@ class MovixApi internal constructor(
         if (current != failedBase) return@synchronized current
         val next = apiBases.drop(apiBases.indexOf(failedBase).coerceAtLeast(0) + 1)
             .firstOrNull { it != failedBase }
-            ?: return@synchronized null
+        if (next == null) {
+            // Every mirror failed: start again from the first one next time instead of staying on the last for good.
+            apiBases.firstOrNull()?.let { apiBase = it }
+            return@synchronized null
+        }
         apiBase = next
         Log.i(TAG, "Retrying Movix API on host=${URI(next).host}")
         next
@@ -483,15 +486,22 @@ class MovixApi internal constructor(
         val path = if (isMovie) "/api/purstream/movie/$tmdbId/stream"
         else "/api/purstream/tv/$tmdbId/stream?season=$season&episode=$episode"
         val payload = getJson(base, path, stats) ?: return emptyList()
-        return payload.array("sources").mapNotNull { node ->
-            val obj = node as? JsonObject ?: return@mapNotNull null
-            val name = obj.string("name").orEmpty()
-            val server = name.substringBefore("|").trim().ifBlank { null }
-            val url = obj.string("url") ?: return@mapNotNull null
-            val format = obj.string("format")
-            val kind = classifyKind(url, format)
-            if (kind == StreamKind.HLS && !isReachable(url, "https://api.movix.ninja/")) return@mapNotNull null
-            toSource("Bravo", url, name, languageFromName(name), server, format)
+        // Probes run side by side and each is capped, so several dead links cannot eat the whole stream timeout.
+        return coroutineScope {
+            payload.array("sources").map { node ->
+                async {
+                    val obj = node as? JsonObject ?: return@async null
+                    val name = obj.string("name").orEmpty()
+                    val server = name.substringBefore("|").trim().ifBlank { null }
+                    val url = obj.string("url") ?: return@async null
+                    val format = obj.string("format")
+                    val kind = classifyKind(url, format)
+                    if (kind == StreamKind.HLS &&
+                        withTimeoutOrNull(PROBE_TIMEOUT_MS) { isReachable(url, "https://api.movix.ninja/") } != true
+                    ) return@async null
+                    toSource("Bravo", url, name, languageFromName(name), server, format)
+                }
+            }.awaitAll().filterNotNull()
         }
     }
 
@@ -513,6 +523,7 @@ class MovixApi internal constructor(
                 .header("Referer", referer)
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
                 .build(),
+            readBody = false,
         )
         return response?.first?.let { it in 200..299 } == true
     }
@@ -693,10 +704,14 @@ class MovixApi internal constructor(
         return payload
     }
 
-    private suspend fun executeResponse(request: Request): Pair<Int, String>? = withContext(Dispatchers.IO) {
+    /**
+     * The status and body of [request]. A body larger than [MAX_RESPONSE_BYTES] is dropped (read as empty) rather
+     * than buffered, and [readBody] = false skips the body when only the status matters.
+     */
+    private suspend fun executeResponse(request: Request, readBody: Boolean = true): Pair<Int, String>? = withContext(Dispatchers.IO) {
         try {
             httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string()
+                val body = if (readBody) response.body?.let(::readCapped) else null
                 if (body.isNullOrBlank()) response.code to "" else response.code to body
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -705,6 +720,13 @@ class MovixApi internal constructor(
             Log.w(TAG, "Movix request failed host=${request.url.host}; type=${error.javaClass.simpleName}")
             null
         }
+    }
+
+    private fun readCapped(body: okhttp3.ResponseBody): String {
+        val source = body.source()
+        source.request(MAX_RESPONSE_BYTES + 1)
+        if (source.buffer.size > MAX_RESPONSE_BYTES) return ""
+        return source.buffer.readString(body.contentType()?.charset() ?: Charsets.UTF_8)
     }
 
     private suspend fun execute(request: Request): Pair<Int, String>? =
@@ -747,14 +769,15 @@ class MovixApi internal constructor(
         )
     }
 
-    private fun classifyKind(url: String, format: String?): StreamKind {
+    internal fun classifyKind(url: String, format: String?): StreamKind {
         val type = format?.uppercase()
-        val lower = url.lowercase()
+        // The extension is read from the path only: '.mov' in a host such as movie4k.to is not a video file.
+        val path = runCatching { URI(url).path }.getOrNull().orEmpty().lowercase()
         return when {
-            type == "M3U8" || lower.contains(".m3u8") -> StreamKind.HLS
-            type == "MPD" || lower.contains(".mpd") -> StreamKind.DASH
-            type == "MP4" || lower.contains(".mp4") || lower.contains(".webm") ||
-                lower.contains(".m4v") || lower.contains(".mov") -> StreamKind.PROGRESSIVE
+            type == "M3U8" || path.endsWith(".m3u8") -> StreamKind.HLS
+            type == "MPD" || path.endsWith(".mpd") -> StreamKind.DASH
+            type == "MP4" || path.endsWith(".mp4") || path.endsWith(".webm") ||
+                path.endsWith(".m4v") || path.endsWith(".mov") -> StreamKind.PROGRESSIVE
             else -> StreamKind.WEB_EMBED
         }
     }
@@ -772,7 +795,7 @@ class MovixApi internal constructor(
     private fun qualityLabel(value: String?): String? =
         Regex("""(\d{3,4})\s*p""", RegexOption.IGNORE_CASE).find(value.orEmpty())?.let {
             "${it.groupValues[1]}p"
-        } ?: if (value.isNullOrBlank() || value == "Auto") null else value
+        } ?: value?.trim()?.takeIf { it.uppercase() in NAMED_QUALITIES }
 
     private fun normalizeLanguage(value: String?): String? =
         when (value?.trim()?.uppercase()) {
@@ -784,8 +807,10 @@ class MovixApi internal constructor(
             else -> value?.trim()?.takeIf { it.isNotBlank() }
         }
 
-    private fun languageFromName(name: String): String =
-        listOf("MULTI", "VOSTFR", "VF", "VO").firstOrNull { it in name.uppercase() } ?: "?"
+    internal fun languageFromName(name: String): String =
+        listOf("MULTI", "VOSTFR", "VF", "VO").firstOrNull { tag ->
+            Regex("(?<![A-Z0-9])$tag(?![A-Z0-9])").containsMatchIn(name.uppercase())
+        } ?: "?"
 
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.let { it.content.takeIf { content -> content.isNotBlank() } }
@@ -800,6 +825,9 @@ class MovixApi internal constructor(
 
     private companion object {
         const val TAG = "DarkFlixMovix"
+        const val PROBE_TIMEOUT_MS = 8_000L
+        const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
+        val NAMED_QUALITIES = setOf("4K", "2K", "UHD", "FHD", "HD", "SD")
         const val MOVIX_ADDRESSES_URL = "https://movix.online/address.json"
         val FALLBACK_API_BASES = listOf(
             MovixProvider.DEFAULT_API,

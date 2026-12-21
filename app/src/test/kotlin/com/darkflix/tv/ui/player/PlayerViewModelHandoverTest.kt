@@ -452,7 +452,7 @@ class PlayerViewModelHandoverTest {
     }
 
     @Test
-    fun `auto enhancement suspends after repeated dropped frames and preserves playback`() = runTest(dispatcher) {
+    fun `auto enhancement suspends after repeated dropped frames for this playback only`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
             InMemoryPreferences(
@@ -484,7 +484,7 @@ class PlayerViewModelHandoverTest {
         assertFalse(fallback.playWhenReady)
         assertEquals(-1, fallback.calls.indexOf("setVideoEffects"))
         assertEquals(VideoEnhancement.OFF, activeMode)
-        assertTrue(suppressed)
+        assertFalse(suppressed)
         assertFalse(isBuffering)
     }
 

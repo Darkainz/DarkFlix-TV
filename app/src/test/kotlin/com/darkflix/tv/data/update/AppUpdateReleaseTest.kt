@@ -1,6 +1,8 @@
 package com.darkflix.tv.data.update
 
+import java.io.File
 import java.io.IOException
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,6 +36,48 @@ class AppUpdateReleaseTest {
 
         assertTrue(release.checksumMatches("abc".toByteArray()))
         assertFalse(release.checksumMatches("abd".toByteArray()))
+    }
+
+    @Test
+    fun `a finished check never replaces a download or a staged file for the same release`() {
+        val latest = AppUpdateRelease.parse(metadata())
+        val downloading = AppUpdateState.Downloading(latest)
+        val ready = AppUpdateState.ReadyToInstall(latest, File("update.apk"))
+
+        assertEquals(downloading, downloading.afterCheck(latest, currentVersionCode = 5, forcePrompt = true, dismissed = false))
+        assertEquals(ready, ready.afterCheck(latest, currentVersionCode = 5, forcePrompt = false, dismissed = true))
+    }
+
+    @Test
+    fun `a finished check offers the update, or defers it when it was dismissed`() {
+        val latest = AppUpdateRelease.parse(metadata())
+
+        assertEquals(
+            AppUpdateState.Available(latest),
+            AppUpdateState.Checking.afterCheck(latest, currentVersionCode = 5, forcePrompt = false, dismissed = false),
+        )
+        assertEquals(
+            AppUpdateState.Deferred(latest),
+            AppUpdateState.Checking.afterCheck(latest, currentVersionCode = 5, forcePrompt = false, dismissed = true),
+        )
+        assertEquals(
+            AppUpdateState.Available(latest),
+            AppUpdateState.Checking.afterCheck(latest, currentVersionCode = 5, forcePrompt = true, dismissed = true),
+        )
+        assertEquals(
+            AppUpdateState.UpToDate,
+            AppUpdateState.Checking.afterCheck(latest, currentVersionCode = 6, forcePrompt = true, dismissed = false),
+        )
+    }
+
+    @Test
+    fun `a failed check only replaces the checking state`() {
+        val latest = AppUpdateRelease.parse(metadata())
+        val ready = AppUpdateState.ReadyToInstall(latest, File("update.apk"))
+
+        assertEquals(AppUpdateState.CheckFailed, AppUpdateState.Checking.afterFailedCheck())
+        assertEquals(ready, ready.afterFailedCheck())
+        assertEquals(AppUpdateState.Available(latest), AppUpdateState.Available(latest).afterFailedCheck())
     }
 
     private fun assertRejected(json: String) {

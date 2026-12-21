@@ -31,6 +31,39 @@ import org.junit.Test
 
 class MovixProviderTest {
     @Test
+    fun `classifies a link by the extension of its path, not by its host or query`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val api = MovixApi(providerContext(server))
+
+            assertEquals(StreamKind.WEB_EMBED, api.classifyKind("https://www.movie4k.to/embed/1", null))
+            assertEquals(StreamKind.WEB_EMBED, api.classifyKind("https://embed.test/player?file=a.m3u8", null))
+            assertEquals(StreamKind.HLS, api.classifyKind("https://cdn.test/v/master.m3u8?token=1", null))
+            assertEquals(StreamKind.PROGRESSIVE, api.classifyKind("https://cdn.test/v/film.MP4", null))
+            assertEquals(StreamKind.HLS, api.classifyKind("https://cdn.test/stream/1", "M3U8"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `reads a language tag only as a whole word`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val api = MovixApi(providerContext(server))
+
+            assertEquals("VOSTFR", api.languageFromName("PurStream | 1080p | VOSTFR"))
+            assertEquals("VF", api.languageFromName("Lecteur 1 - VF"))
+            assertEquals("?", api.languageFromName("Voe"))
+            assertEquals("?", api.languageFromName("Bravo | HD"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `reads only HTTPS Movix domains from the active address document`() {
         val server = MockWebServer()
         server.start()
