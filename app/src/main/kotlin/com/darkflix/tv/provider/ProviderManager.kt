@@ -7,6 +7,7 @@ import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -297,13 +298,22 @@ class ProviderManager(
      */
     private fun lookUpRef(provider: MediaProvider, media: Media): Deferred<ProviderRef?> {
         val key = "${provider.info.id}|${media.id}"
-        return refLookups.computeIfAbsent(key) {
-            backgroundScope.async {
+        return synchronized(refLookups) {
+            refLookups[key]?.let { return@synchronized it }
+            lateinit var lookup: Deferred<ProviderRef?>
+            lookup = backgroundScope.async(start = CoroutineStart.LAZY) {
                 val ref = withTimeoutOrNull(STREAM_TIMEOUT_MILLIS) { findByTitle(provider, media, tryOtherNames = true) }
                     ?.refFor(provider.info.id)
-                if (ref == null) refLookups.remove(key)
+                if (ref == null) {
+                    synchronized(refLookups) {
+                        if (refLookups[key] === lookup) refLookups.remove(key)
+                    }
+                }
                 ref
             }
+            refLookups[key] = lookup
+            lookup.start()
+            lookup
         }
     }
 

@@ -4,6 +4,7 @@ import com.darkflix.tv.playback.VideoFit
 import com.darkflix.tv.playback.VOLUME_BOOSTS_DB
 import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
 import com.darkflix.tv.playback.PlayerSettings
+import com.darkflix.tv.playback.VideoEnhancement
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -132,6 +133,25 @@ internal fun TrackSettingsPanel(
         ) { boost ->
             actions.onSettings { it.copy(volumeBoostDb = boost) }
         }
+        ChoiceSection(
+            "Accentuation vidéo",
+            VideoEnhancement.entries,
+            settings.videoEnhancement,
+            {
+                when (it) {
+                    VideoEnhancement.OFF -> "Désactivée"
+                    VideoEnhancement.STANDARD -> "Standard"
+                    VideoEnhancement.AUTO -> "Auto"
+                }
+            },
+        ) { mode ->
+            actions.onSettings { it.copy(videoEnhancement = mode) }
+        }
+        Text(
+            "Mode actif : ${state.activeVideoEnhancement.label}. Standard et Auto s’appliquent aux vidéos SDR compatibles.",
+            color = DfxMuted,
+            style = MaterialTheme.typography.bodySmall,
+        )
         DfxSettingsSection("Source") {
             DfxSettingsOption("Changer de source", onClick = actions.onChooseSource)
         }

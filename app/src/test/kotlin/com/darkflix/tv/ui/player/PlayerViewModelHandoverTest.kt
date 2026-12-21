@@ -2,10 +2,15 @@ package com.darkflix.tv.ui.player
 
 import android.content.SharedPreferences
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.data.library.LibraryRepository
@@ -16,6 +21,7 @@ import com.darkflix.tv.playback.FakeStreamProvider
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
+import com.darkflix.tv.playback.VideoEnhancement
 import com.darkflix.tv.playback.episode
 import com.darkflix.tv.playback.managerOf
 import com.darkflix.tv.playback.season
@@ -38,6 +44,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -84,6 +91,9 @@ class PlayerViewModelHandoverTest {
     private fun newViewModel(
         store: ViewModelStore,
         key: String = sessionKey,
+        preferences: PlayerPreferences = PlayerPreferences(
+            InMemoryPreferences("audio_language" to null, "subtitle_language" to null),
+        ),
         onEpisodeChanged: ((String, String?) -> Unit)?,
     ) = PlayerViewModel(
         engine = engine,
@@ -92,7 +102,7 @@ class PlayerViewModelHandoverTest {
         providerManager = managerOf(provider),
         library = library,
         // No preferred languages: Media3's language normalisation needs android.text.TextUtils.
-        preferences = PlayerPreferences(InMemoryPreferences("audio_language" to null, "subtitle_language" to null)),
+        preferences = preferences,
         httpClient = OkHttpClient(),
         applicationScope = CoroutineScope(dispatcher),
         onEpisodeChanged = onEpisodeChanged,
@@ -260,14 +270,379 @@ class PlayerViewModelHandoverTest {
         assertTrue(engine.players.isEmpty())
         clearAll()
     }
+
+    @Test
+    fun `standard effect is configured before initial prepare and SDR enables it without rebuilding`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+
+        val player = engine.players.single()
+        assertTrue(player.calls.indexOf("setVideoEffects") < player.calls.indexOf("setMediaSource"))
+        assertTrue(player.calls.indexOf("setVideoEffects") < player.calls.indexOf("prepare"))
+        assertSame(player.proxy, vm.player.value)
+
+        player.analyticsListener!!.onVideoInputFormatChanged(
+            unusedEventTime(),
+            sdrFormat(),
+            null,
+        )
+
+        assertEquals(1, engine.players.size)
+        assertFalse(player.released)
+        assertTrue(enhancementEnabledOf(vm) == true)
+        clearAll()
+    }
+
+    @Test
+    fun `events from a replaced player cannot change the active player state`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.OFF.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        val original = engine.players.single()
+        original.listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        original.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+        runCurrent()
+        val active = engine.players.last()
+        active.listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        assertFalse(vm.state.value.isBuffering)
+
+        original.listener!!.onPlaybackStateChanged(Player.STATE_BUFFERING)
+        original.listener!!.onPlayerError(playbackError(PlaybackException.ERROR_CODE_DECODING_FAILED))
+
+        assertFalse(vm.state.value.isBuffering)
+        assertNull(vm.state.value.error)
+        assertSame(active.proxy, vm.player.value)
+        clearAll()
+    }
+
+    @Test
+    fun `format reported synchronously during replacement prepare is retained`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val formatReportedDuringPrepare = sdrFormat()
+        engine.formatOnPrepare = formatReportedDuringPrepare
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+
+        assertSame(formatReportedDuringPrepare, enhancementFormatOf(vm))
+        assertEquals(1, engine.players.size)
+        clearAll()
+    }
+
+    @Test
+    fun `switching enhancement off restores a player without a video effect graph`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        engine.players.single().analyticsListener!!.onVideoInputFormatChanged(
+            unusedEventTime(),
+            sdrFormat(),
+            null,
+        )
+        val enhanced = engine.players.last()
+
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.OFF) }
+        runCurrent()
+
+        val restored = engine.players.last()
+        assertTrue(enhanced.released)
+        assertEquals(-1, restored.calls.indexOf("setVideoEffects"))
+        assertTrue(restored.calls.indexOf("setMediaSource") < restored.calls.indexOf("prepare"))
+        clearAll()
+    }
+
+    @Test
+    fun `both mode switches rebuild the pipeline and HDR input disables enhancement`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        engine.players.single().analyticsListener!!.onVideoInputFormatChanged(
+            unusedEventTime(),
+            sdrFormat(),
+            null,
+        )
+        val firstEnhanced = engine.players.last()
+
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.OFF) }
+        runCurrent()
+        val offPlayer = engine.players.last()
+        assertTrue(firstEnhanced.released)
+        assertEquals(-1, offPlayer.calls.indexOf("setVideoEffects"))
+
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+        runCurrent()
+        offPlayer.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        val secondEnhanced = engine.players.last()
+        assertTrue(offPlayer.released)
+        assertTrue(secondEnhanced.calls.contains("setVideoEffects"))
+
+        secondEnhanced.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), hdrFormat(), null)
+        assertFalse(secondEnhanced.released)
+        assertSame(secondEnhanced.proxy, vm.player.value)
+        assertTrue(enhancementEnabledOf(vm) == false)
+        clearAll()
+    }
+
+    @Test
+    fun `switching from standard to auto keeps the configured player and reports active mode`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        val player = engine.players.single()
+        player.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        assertEquals(VideoEnhancement.STANDARD, vm.state.value.activeVideoEnhancement)
+
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.AUTO) }
+        runCurrent()
+
+        assertEquals(1, engine.players.size)
+        assertFalse(player.released)
+        assertEquals(VideoEnhancement.AUTO, vm.state.value.activeVideoEnhancement)
+        clearAll()
+    }
+
+    @Test
+    fun `auto enhancement suspends after repeated dropped frames and preserves playback`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.AUTO.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        val enhanced = engine.players.single()
+        enhanced.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        enhanced.positionMs = 45_000L
+        enhanced.playWhenReady = false
+
+        enhanced.analyticsListener!!.onDroppedVideoFrames(unusedEventTime(), 5, 10_000L)
+        runCurrent()
+
+        val fallback = engine.players.last()
+        fallback.listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        val activeMode = vm.state.value.activeVideoEnhancement
+        val isBuffering = vm.state.value.isBuffering
+        val suppressed = preferences.automaticEnhancementSuppressed
+        clearAll()
+
+        assertTrue(enhanced.released)
+        assertEquals(45_000L, fallback.mediaSourceStartPosition)
+        assertFalse(fallback.playWhenReady)
+        assertEquals(-1, fallback.calls.indexOf("setVideoEffects"))
+        assertEquals(VideoEnhancement.OFF, activeMode)
+        assertTrue(suppressed)
+        assertFalse(isBuffering)
+    }
+
+    @Test
+    fun `processing failure falls back to native playback preserving pause position and speed`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        engine.players.single().analyticsListener!!.onVideoInputFormatChanged(
+            unusedEventTime(),
+            sdrFormat(),
+            null,
+        )
+        val enhanced = engine.players.last()
+        vm.setSpeed(1.5f)
+        enhanced.positionMs = 45_000L
+        enhanced.playWhenReady = false
+
+        enhanced.listener!!.onPlayerError(
+            playbackError(PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED),
+        )
+
+        val fallback = engine.players.last()
+        assertTrue(enhanced.released)
+        assertEquals(-1, fallback.calls.indexOf("setVideoEffects"))
+        assertEquals(45_000L, fallback.mediaSourceStartPosition)
+        assertFalse(fallback.playWhenReady)
+        assertEquals(1.5f, fallback.playbackParameters.speed)
+        fallback.listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        assertFalse(vm.state.value.isBuffering)
+        assertNull(vm.state.value.error)
+        assertEquals(VideoEnhancement.OFF, vm.state.value.activeVideoEnhancement)
+        clearAll()
+    }
+
+    @Test
+    fun `auto processing failure remains suppressed across a new playback session`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.AUTO.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        engine.players.single().analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        engine.players.last().listener!!.onPlayerError(
+            playbackError(PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED),
+        )
+        runCurrent()
+
+        assertTrue(preferences.automaticEnhancementSuppressed)
+        vm.retry()
+        runCurrent()
+
+        assertEquals(VideoEnhancement.AUTO, preferences.settings.value.videoEnhancement)
+        assertTrue(preferences.automaticEnhancementSuppressed)
+        assertTrue(engine.players.last().calls.none { it == "setVideoEffects" })
+        clearAll()
+    }
+
+    @Test
+    fun `effect setup exception restores playback without the graph`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        engine.failVideoEffectConfiguration = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        val failedSetup = engine.players.first()
+        val fallback = engine.players.last()
+        assertTrue(failedSetup.released)
+        assertTrue(engine.players.size >= 2)
+        assertEquals(-1, fallback.calls.indexOf("setVideoEffects"))
+        assertTrue(fallback.calls.indexOf("setMediaSource") < fallback.calls.indexOf("prepare"))
+        clearAll()
+    }
+
+    @Test
+    fun `switching standard off and back preserves position pause and speed`() = runTest(dispatcher) {
+        engine.videoEffectsSupported = true
+        val preferences = PlayerPreferences(
+            InMemoryPreferences(
+                "audio_language" to null,
+                "subtitle_language" to null,
+                "video_enhancement" to VideoEnhancement.STANDARD.name,
+            ),
+        )
+        val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
+        vm.attach()
+        runCurrent()
+        val enhanced = engine.players.single()
+        enhanced.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        vm.setSpeed(1.5f)
+        enhanced.positionMs = 45_000L
+        enhanced.playWhenReady = false
+
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.OFF) }
+        runCurrent()
+
+        val normal = engine.players.last()
+        assertTrue(enhanced.released)
+        assertEquals(45_000L, normal.mediaSourceStartPosition)
+        assertFalse(normal.playWhenReady)
+        assertEquals(1.5f, normal.playbackParameters.speed)
+        assertEquals(-1, normal.calls.indexOf("setVideoEffects"))
+
+        normal.positionMs = 78_000L
+        engine.formatOnPrepare = sdrFormat()
+        preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
+        runCurrent()
+        normal.analyticsListener!!.onVideoInputFormatChanged(unusedEventTime(), sdrFormat(), null)
+        val enhancedAgain = engine.players.last()
+
+        assertTrue(normal.released)
+        assertEquals(78_000L, enhancedAgain.mediaSourceStartPosition)
+        assertFalse(enhancedAgain.playWhenReady)
+        assertEquals(1.5f, enhancedAgain.playbackParameters.speed)
+        assertTrue(enhancedAgain.calls.contains("setVideoEffects"))
+        assertTrue(enhancementEnabledOf(vm) == true)
+        enhancedAgain.listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        assertFalse(vm.state.value.isBuffering)
+        clearAll()
+    }
+
 }
 
 /** An [ExoPlayer] stand-in: a dynamic proxy that records calls and answers the few getters the view model reads. */
-private class FakePlayer {
+private class FakePlayer(
+    private val failVideoEffectConfiguration: Boolean = false,
+    private val formatOnPrepare: Format? = null,
+) {
     val calls = mutableListOf<String>()
     var positionMs = 0L
     var released = false
     var listener: Player.Listener? = null
+    var analyticsListener: AnalyticsListener? = null
+    var playWhenReady = false
+    var playbackParameters = PlaybackParameters.DEFAULT
+    var trackSelectionParameters = TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT
+    var mediaSourceStartPosition = 0L
+    private var hasMediaSource = false
 
     fun count(name: String) = calls.count { it == name }
 
@@ -284,7 +659,26 @@ private class FakePlayer {
             when (method.name) {
                 "release" -> released = true
                 "addListener" -> listener = args?.firstOrNull() as? Player.Listener
-                "getTrackSelectionParameters" -> return@InvocationHandler TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT
+                "addAnalyticsListener" -> analyticsListener = args?.firstOrNull() as? AnalyticsListener
+                "getTrackSelectionParameters" -> return@InvocationHandler trackSelectionParameters
+                "setTrackSelectionParameters" -> trackSelectionParameters = args?.first() as TrackSelectionParameters
+                "getPlaybackParameters" -> return@InvocationHandler playbackParameters
+                "setPlaybackParameters" -> playbackParameters = args?.first() as PlaybackParameters
+                "getPlayWhenReady" -> return@InvocationHandler playWhenReady
+                "setPlayWhenReady" -> playWhenReady = args?.first() as Boolean
+                "setVideoEffects" -> if (failVideoEffectConfiguration) {
+                    throw UnsupportedOperationException("test-only effect setup failure")
+                }
+                "setMediaSource" -> {
+                    hasMediaSource = true
+                    if ((args?.size ?: 0) > 1) {
+                        mediaSourceStartPosition = args!![1] as Long
+                    }
+                }
+                "getMediaItemCount" -> return@InvocationHandler if (hasMediaSource) 1 else 0
+                "prepare" -> formatOnPrepare?.let { format ->
+                    analyticsListener?.onVideoInputFormatChanged(unusedEventTime(), format, null)
+                }
                 "getCurrentPosition" -> return@InvocationHandler positionMs
                 "getDuration" -> return@InvocationHandler 1_200_000L
                 "getPlaybackState" -> return@InvocationHandler Player.STATE_READY
@@ -298,11 +692,17 @@ private class FakePlayer {
  * A [PlaybackException] without running its constructor, which reads android.os.SystemClock (not available in
  * JVM unit tests). The view model only reads the error code from it.
  */
-private fun playbackError(): PlaybackException {
+private fun playbackError(errorCode: Int = 0): PlaybackException {
     val unsafeClass = Class.forName("sun.misc.Unsafe")
     val field = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
     val unsafe = field.get(null)
-    return unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, PlaybackException::class.java) as PlaybackException
+    val error = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        .invoke(unsafe, PlaybackException::class.java) as PlaybackException
+    PlaybackException::class.java.getDeclaredField("errorCode").apply {
+        isAccessible = true
+        setInt(error, errorCode)
+    }
+    return error
 }
 
 private fun defaultFor(type: Class<*>): Any? = when (type) {
@@ -316,8 +716,14 @@ private fun defaultFor(type: Class<*>): Any? = when (type) {
 
 private class FakeEngine : PlayerEngine {
     val players = mutableListOf<FakePlayer>()
+    var videoEffectsSupported = false
+    var failVideoEffectConfiguration = false
+    var formatOnPrepare: Format? = null
 
-    override fun createPlayer(): ExoPlayer = FakePlayer().also { players += it }.proxy
+    override fun createPlayer(): ExoPlayer =
+        FakePlayer(failVideoEffectConfiguration, formatOnPrepare).also { players += it }.proxy
+
+    override fun supportsVideoEffects(): Boolean = videoEffectsSupported
 
     override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource =
         Proxy.newProxyInstance(
@@ -333,6 +739,38 @@ private class FakeEngine : PlayerEngine {
         ) as MediaSource
 
     override fun createMediaSession(player: ExoPlayer, id: String): MediaSession? = null
+}
+
+private fun enhancementFormatOf(viewModel: PlayerViewModel): Format? =
+    PlayerViewModel::class.java.getDeclaredField("enhancementFormat").apply {
+        isAccessible = true
+    }.get(viewModel) as Format?
+
+private fun enhancementEnabledOf(viewModel: PlayerViewModel): Boolean? =
+    (PlayerViewModel::class.java.getDeclaredField("enhancementGate").apply {
+        isAccessible = true
+    }.get(viewModel) as java.util.concurrent.atomic.AtomicBoolean?)?.get()
+
+private fun unusedEventTime(): AnalyticsListener.EventTime {
+    val unsafeClass = Class.forName("sun.misc.Unsafe")
+    val field = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+    val unsafe = field.get(null)
+    return unsafeClass.getMethod("allocateInstance", Class::class.java)
+        .invoke(unsafe, AnalyticsListener.EventTime::class.java) as AnalyticsListener.EventTime
+}
+
+private fun sdrFormat(): Format {
+    val colorInfo = ColorInfo.Builder()
+        .setColorTransfer(C.COLOR_TRANSFER_SDR)
+        .build()
+    return Format.Builder().setWidth(1920).setHeight(1080).setColorInfo(colorInfo).build()
+}
+
+private fun hdrFormat(): Format {
+    val colorInfo = ColorInfo.Builder()
+        .setColorTransfer(C.COLOR_TRANSFER_HLG)
+        .build()
+    return Format.Builder().setWidth(3840).setHeight(2160).setColorInfo(colorInfo).build()
 }
 
 /** Minimal in-memory [SharedPreferences] for [PlayerPreferences]. */

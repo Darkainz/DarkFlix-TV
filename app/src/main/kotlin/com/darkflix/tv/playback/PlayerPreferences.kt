@@ -2,6 +2,7 @@ package com.darkflix.tv.playback
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +20,13 @@ val SEEK_STEPS_SECONDS = listOf(5, 10, 30)
 /** Extra gain offered by the native player, in decibels. */
 val VOLUME_BOOSTS_DB = listOf(0, 6, 10)
 
+/** GPU video processing choices; STANDARD is mild experimental sharpening, not super-resolution. */
+enum class VideoEnhancement(val label: String) {
+    OFF("Désactivée"),
+    STANDARD("Standard · expérimental"),
+    AUTO("Automatique"),
+}
+
 /** Playback choices remembered between sessions. */
 data class PlayerSettings(
     /** ISO 639-1 code ("fr", "ja", "en"), or null for the stream default. */
@@ -34,6 +42,7 @@ data class PlayerSettings(
     val videoFit: VideoFit = VideoFit.FIT,
     val seekStepSeconds: Int = 10,
     val volumeBoostDb: Int = 0,
+    val videoEnhancement: VideoEnhancement = VideoEnhancement.OFF,
 )
 
 class PlayerPreferences internal constructor(private val prefs: SharedPreferences) {
@@ -43,10 +52,12 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
 
     private val state = MutableStateFlow(read())
     val settings: StateFlow<PlayerSettings> = state.asStateFlow()
+    val automaticEnhancementSuppressed: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
 
     fun update(transform: (PlayerSettings) -> PlayerSettings) {
         val next = transform(state.value)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_AUDIO, next.preferredAudioLanguage)
             .putString(KEY_SUBTITLE, next.preferredSubtitleLanguage)
             .putBoolean(KEY_SUBTITLES_ENABLED, next.subtitlesEnabled)
@@ -56,8 +67,21 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             .putString(KEY_FIT, next.videoFit.name)
             .putInt(KEY_SEEK_STEP, next.seekStepSeconds)
             .putInt(KEY_BOOST, next.volumeBoostDb)
-            .apply()
+            .putString(KEY_VIDEO_ENHANCEMENT, next.videoEnhancement.name)
+        if (next.videoEnhancement != state.value.videoEnhancement) {
+            editor.putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
+        }
+        editor.apply()
         state.value = next
+    }
+
+    /** Prevents AUTO from retrying a failed effect until the user explicitly changes modes. */
+    fun suppressAutomaticEnhancement() {
+        if (state.value.videoEnhancement == VideoEnhancement.AUTO) {
+            prefs.edit {
+                putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, true)
+            }
+        }
     }
 
     private fun read(): PlayerSettings {
@@ -73,6 +97,9 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             seekStepSeconds = prefs.getInt(KEY_SEEK_STEP, defaults.seekStepSeconds)
                 .takeIf { it in SEEK_STEPS_SECONDS } ?: defaults.seekStepSeconds,
             volumeBoostDb = prefs.getInt(KEY_BOOST, 0).takeIf { it in VOLUME_BOOSTS_DB } ?: 0,
+            videoEnhancement = VideoEnhancement.entries.firstOrNull {
+                it.name == prefs.getString(KEY_VIDEO_ENHANCEMENT, null)
+            } ?: defaults.videoEnhancement,
         )
     }
 
@@ -86,5 +113,7 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
         const val KEY_FIT = "video_fit"
         const val KEY_SEEK_STEP = "seek_step_seconds"
         const val KEY_BOOST = "volume_boost_db"
+        const val KEY_VIDEO_ENHANCEMENT = "video_enhancement"
+        const val KEY_AUTO_ENHANCEMENT_SUPPRESSED = "video_enhancement_auto_suppressed"
     }
 }

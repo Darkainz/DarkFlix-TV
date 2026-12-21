@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.playback.PlayerSettings
+import com.darkflix.tv.playback.VideoEnhancement
 import com.darkflix.tv.provider.ProviderConfigField
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.ProviderStatus
@@ -163,6 +164,12 @@ class SettingsViewModel(
             Choice("1080p", 1080),
             Choice("720p", 720),
             Choice("480p", 480),
+        )
+
+        val VIDEO_ENHANCEMENT_CHOICES = listOf(
+            Choice(VideoEnhancement.OFF.label, VideoEnhancement.OFF),
+            Choice(VideoEnhancement.STANDARD.label, VideoEnhancement.STANDARD),
+            Choice(VideoEnhancement.AUTO.label, VideoEnhancement.AUTO),
         )
 
         /** Next value of a cycling setting (OK on the row moves to the next choice). */

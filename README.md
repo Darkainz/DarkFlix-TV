@@ -73,6 +73,8 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. The rel
 
 Some features need a personal key, which you enter in the app (first launch, or Settings). It is stored encrypted on the device and is never part of the APK, the build configuration or the repository, so nothing is needed to build.
 
+In **Settings › Lecture** and the in-player track settings, video enhancement is off by default and offers OFF, STANDARD and AUTO. STANDARD applies a mild OpenGL unsharp mask to positively identified SDR video; AUTO enables it only on a compatible device and suspends it after repeated dropped frames. It is not AI upscaling and does not create new detail. HDR and unknown formats are left untouched, and processing failures retry normal playback. AUTO stays suppressed after an enhancement failure until the user changes modes. The compatibility gate checks reported OpenGL ES 2+; actual shader support is exercised only when playback starts.
+
 ## Project layout
 
 - `app/src/main/kotlin/.../ui/`: Compose screens and the Android TV interface.

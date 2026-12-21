@@ -1,6 +1,7 @@
 package com.darkflix.tv.ui.settings
 
 import android.view.KeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.horizontalScroll
@@ -51,6 +52,7 @@ import com.darkflix.tv.ui.components.SettingsRow
 import com.darkflix.tv.ui.components.TextInputDialog
 import com.darkflix.tv.ui.components.requestFocusSafely
 import com.darkflix.tv.ui.setup.TmdbToken
+import com.darkflix.tv.playback.VideoEnhancementCapability
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.BoneSoft
 import com.darkflix.tv.ui.theme.Corona
@@ -438,6 +440,8 @@ private fun PlaybackSettings(
     onRowFocused: () -> Unit,
 ) {
     val player = state.player
+    val context = LocalContext.current
+    val videoEnhancementSupported = remember(context) { VideoEnhancementCapability.isSupported(context) }
     val firstRowModifier = Modifier.focusRequester(firstFocus).onFocusChanged {
         if (it.isFocused) onRowFocused()
     }
@@ -477,6 +481,26 @@ private fun PlaybackSettings(
             onClick = {
                 viewModel.updatePlayerSettings {
                     it.copy(maxVideoHeight = SettingsViewModel.next(SettingsViewModel.QUALITY_CHOICES, it.maxVideoHeight))
+                }
+            },
+        )
+        SettingsRow(
+            title = "Accentuation vidéo (expérimentale)",
+            description = if (videoEnhancementSupported) {
+                "Standard applique un filtre léger; Auto vérifie la compatibilité et la fluidité. Vidéos natives SDR uniquement."
+            } else {
+                "OpenGL ES 2+ n’est pas signalé. L’accentuation restera inactive; votre choix sera mémorisé."
+            },
+            value = SettingsViewModel.labelOf(SettingsViewModel.VIDEO_ENHANCEMENT_CHOICES, player.videoEnhancement),
+            modifier = rowModifier,
+            onClick = {
+                viewModel.updatePlayerSettings {
+                    it.copy(
+                        videoEnhancement = SettingsViewModel.next(
+                            SettingsViewModel.VIDEO_ENHANCEMENT_CHOICES,
+                            it.videoEnhancement,
+                        ),
+                    )
                 }
             },
         )
