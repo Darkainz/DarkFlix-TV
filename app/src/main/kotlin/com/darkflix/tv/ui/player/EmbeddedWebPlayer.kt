@@ -54,7 +54,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.media.AudioManager
-import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.MaterialTheme
@@ -340,23 +339,8 @@ private class RemoteWebView(
         ) {
             remote.viewerActed = true
         }
-        if (!touchMode && startsVodix(event.keyCode)) {
-            return super.dispatchKeyEvent(
-                KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_SPACE, event.repeatCount),
-            )
-        }
         return (!touchMode && remote.handleKey(event.keyCode, event)) || super.dispatchKeyEvent(event)
     }
-
-    /**
-     * Vodix's player waits to be started and its play button is out of the remote's reach: it takes the
-     * space bar, which OK stands in for until a video is running.
-     */
-    private fun startsVodix(keyCode: Int): Boolean =
-        (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER ||
-            keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) &&
-            remote.playback == null &&
-            url?.let { Uri.parse(it).host }?.contains("vodix", ignoreCase = true) == true
 }
 
 /** What a reload of the same video (another subtitle language) must not lose. */

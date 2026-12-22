@@ -156,6 +156,7 @@ object EmbedHardening {
      * run in the top page). Every second, for about a minute: a paused video with data is played; when the
      * browser still refuses, the player's own big "play" button is clicked, once. Stops as soon as a video
      * plays. Ad layers are removed by [FRAME_OVERLAY_SCRIPT]; only well-known player play buttons are clicked.
+     * A Vidstack player creates its video only once asked to play: it is asked through its own API.
      */
     val FRAME_AUTOPLAY_SCRIPT: String = """
         (() => {
@@ -165,9 +166,45 @@ object EmbedHardening {
           const PLAY_BUTTONS = ['.jw-icon-display', '.vjs-big-play-button', '.plyr__control--overlaid', '.ytp-large-play-button',
             '.fp-play', '.play-button', 'button[aria-label="Play" i]', '[aria-label="Play video" i]'];
           let tries = 0, steady = 0, clicked = false;
+          const vidstack = () => {
+            const player = document.querySelector('media-player');
+            return player && typeof player.play === 'function' && player.state ? player : null;
+          };
+          const startVidstack = player => {
+            if (!player || player.paused === false || !player.state.source) return false;
+            const p = player.play();
+            if (p && p.catch) p.catch(() => {});
+            return true;
+          };
+          // Its play button is out of the remote's reach: OK (Enter) starts a Vidstack player that waits.
+          document.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            // A control of the page that has focus keeps its own OK.
+            const focus = event.target;
+            if (focus && focus.closest && focus.closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]')
+              && !focus.closest('media-play-button')) return;
+            if ([...document.querySelectorAll('video')].some(v => !v.paused)) return;
+            if (startVidstack(vidstack())) event.preventDefault();
+          }, true);
           const tick = () => {
             const videos = [...document.querySelectorAll('video')];
-            if (videos.some(v => !v.paused && v.currentTime > 0)) {
+            // Vodix's player sometimes fails to start on a slow device and only says so: a reload, twice at
+            // most, gets it going.
+            if (!videos.length && document.querySelector('.vx-message[role="alert"]')) {
+              // Without storage the count could not be kept, so no reload at all rather than endless ones.
+              let reloads = 2;
+              try {
+                reloads = Number(sessionStorage.getItem('__dfxReloads')) || 0;
+                sessionStorage.setItem('__dfxReloads', String(reloads + 1));
+              } catch (e) { reloads = 2; }
+              if (reloads < 2) {
+                clearInterval(timer);
+                location.reload();
+                return;
+              }
+            }
+            const player = vidstack();
+            if (videos.some(v => !v.paused && v.currentTime > 0) || (player && player.paused === false && player.currentTime > 0)) {
               if (++steady >= 5) clearInterval(timer);
               return;
             }
@@ -175,6 +212,8 @@ object EmbedHardening {
             videos.forEach(v => {
               if (v.paused && v.readyState >= 1) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
             });
+            // Asked again every second like a paused video above: too early, before its source is ready, it refuses.
+            startVidstack(player);
             if (!clicked && tries >= 2) {
               for (const sel of PLAY_BUTTONS) {
                 const btn = document.querySelector(sel);

@@ -47,6 +47,8 @@ enum class MovixCatalog(val displayName: String) {
     FRENCH_STREAM("FrenchStream"),
     KISSKH("KissKH"),
     VODIX("Vodix"),
+    MULTI("Multi"),
+    SWIFTFLOW("SwiftFlow"),
 }
 
 data class MovixCatalogRoute(
@@ -270,6 +272,8 @@ class MovixApi internal constructor(
                 MovixCatalog.LINKS,
                 MovixCatalog.KISSKH,
                 MovixCatalog.VODIX,
+                MovixCatalog.MULTI,
+                MovixCatalog.SWIFTFLOW,
             ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
         } else if (season != null && episode != null) {
             listOf(
@@ -281,6 +285,8 @@ class MovixApi internal constructor(
                 MovixCatalog.LINKS,
                 MovixCatalog.KISSKH,
                 MovixCatalog.VODIX,
+                MovixCatalog.MULTI,
+                MovixCatalog.SWIFTFLOW,
             ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
         } else {
             emptyList()
@@ -357,6 +363,8 @@ class MovixApi internal constructor(
                         else frenchStream(base, imdbId, isMovie, season, episode, stats)
                     MovixCatalog.KISSKH -> kisskh(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.VODIX -> vodix(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.MULTI -> multi(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.SWIFTFLOW -> swiftFlow(base, tmdbId, isMovie, season, episode, stats)
                 }
                 MovixCatalogRoute(
                     catalog = catalog,
@@ -792,6 +800,52 @@ class MovixApi internal constructor(
             val quality = obj.string("quality")
             toSource("Vodix", "$player/e/$code", quality, obj.string("language") ?: "?", quality)
         }
+    }
+
+    /** The hoster pages Movix groups as "Multi", listed with the title's TMDB sheet. */
+    private suspend fun multi(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) "/api/tmdb/movie/$tmdbId" else "/api/tmdb/tv/$tmdbId?season=$season&episode=$episode"
+        val payload = getJson(base, path, stats) ?: return emptyList()
+        val holder = if (isMovie) payload else payload.jsonObjectValue("current_episode") ?: return emptyList()
+        return holder.array("player_links").mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val url = obj.string("decoded_url")?.trim() ?: return@mapNotNull null
+            val host = runCatching { URI(url).host }.getOrNull()?.removePrefix("www.") ?: return@mapNotNull null
+            // The quality field is a sentence ("Vidéo HD / PAS DE PUBLICITE"): only the HD mark is kept.
+            val quality = if (obj.string("quality")?.contains("HD") == true) "HD" else "Auto"
+            toSource("Multi", url, quality, obj.string("language") ?: "?", host)
+        }
+    }
+
+    /**
+     * SwiftFlow's own player page. The API also announces direct files, but their address is only given
+     * after the site's ad and captcha gate: they are left alone.
+     */
+    private suspend fun swiftFlow(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) "/api/swiftflow/movie/$tmdbId"
+        else "/api/swiftflow/tv/$tmdbId/season/$season?episode=$episode"
+        val payload = getJson(base, path, stats) ?: return emptyList()
+        val languages = if (isMovie) payload.jsonObjectValue("players")
+        else payload.jsonObjectValue("episodes")?.jsonObjectValue(episode.toString())
+        return languages?.entries?.flatMap { (language, players) ->
+            (players as? JsonArray)?.mapNotNull { node ->
+                toSource("SwiftFlow", (node as? JsonObject)?.string("url"), "Auto", language)
+            }.orEmpty()
+        }.orEmpty()
     }
 
     private suspend fun links(

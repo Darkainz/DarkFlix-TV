@@ -23,6 +23,9 @@ object AdBlocker {
      */
     val BLOCKED_ROOTS: List<String> = listOf(
         // Google ads and analytics (original list).
+        // Explicit pop-up ads injected by a Movix player page.
+        "pgo99.com",
+        "autorepairworcester.com",
         "adservice.google.com",
         "adservice.google.de",
         "analytics.google.com",

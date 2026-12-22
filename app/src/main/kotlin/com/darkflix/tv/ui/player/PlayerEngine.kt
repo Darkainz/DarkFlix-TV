@@ -3,9 +3,15 @@ package com.darkflix.tv.ui.player
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.darkflix.tv.playback.ImageFramingRemover
+import com.darkflix.tv.provider.StreamKind
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -42,8 +48,14 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
     override fun supportsVideoEffects(): Boolean = VideoEnhancementCapability.isSupported(appContext)
 
     override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource {
-        val dataSourceFactory = OkHttpDataSource.Factory(client)
+        val httpFactory = OkHttpDataSource.Factory(client)
             .setDefaultRequestProperties(source.headers)
+        // HLS segments stored inside image files carry marker blocks Media3 cannot parse: they are left out.
+        val dataSourceFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
+            DataSource.Factory { ImageUnframingDataSource(httpFactory.createDataSource()) }
+        } else {
+            httpFactory
+        }
         val subtitles = StreamMedia.playableSubtitles(source).mapIndexed { index, track ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
                 .setId("${Media3Tracks.EXTERNAL_SUBTITLE_ID_PREFIX}$index")
@@ -62,4 +74,84 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
 
     override fun createMediaSession(player: ExoPlayer, id: String): MediaSession? =
         runCatching { MediaSession.Builder(appContext, player).setId(id).build() }.getOrNull()
+}
+
+/**
+ * [upstream] with image marker blocks left out (see [ImageFramingRemover]). The first block is read on
+ * open, so the length reported is the one handed out: Media3 plans its byte ranges from it.
+ */
+@OptIn(UnstableApi::class)
+private class ImageUnframingDataSource(private val upstream: DataSource) : DataSource {
+    private var remover: ImageFramingRemover? = null
+
+    override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
+
+    override fun open(dataSpec: DataSpec): Long {
+        val uri = dataSpec.uri.toString()
+        // Media3 resumes a segment cut short from where it got to, counted in the bytes handed out: that
+        // place is moved back into the framed response, at the start of its block.
+        resumeOf(uri, dataSpec.position)?.let { range -> return openResumed(dataSpec, range) }
+        val length = upstream.open(dataSpec)
+        val opened = ImageFramingRemover(upstream::read)
+        remover = opened
+        if (!opened.isFramed()) return length
+        remember(FramedRange(uri, dataSpec.position, length))
+        return if (length == C.LENGTH_UNSET.toLong()) length else ImageFramingRemover.unframedLength(length)
+    }
+
+    private fun openResumed(dataSpec: DataSpec, range: FramedRange): Long {
+        val done = dataSpec.position - range.start
+        val blockStart = ImageFramingRemover.framedOffset(done - done % ImageFramingRemover.CHUNK)
+        val unset = C.LENGTH_UNSET.toLong()
+        val rawLength = if (range.rawLength == unset) unset else range.rawLength - blockStart
+        upstream.open(dataSpec.buildUpon().setPosition(range.start + blockStart).setLength(rawLength).build())
+        val opened = ImageFramingRemover(upstream::read, knownFramed = true)
+        remover = opened
+        var skip = (done % ImageFramingRemover.CHUNK).toInt()
+        val scratch = ByteArray(minOf(skip, 16_384).coerceAtLeast(1))
+        while (skip > 0) {
+            val read = opened.read(scratch, 0, minOf(skip, scratch.size))
+            if (read == ImageFramingRemover.END) break
+            skip -= read
+        }
+        return if (range.rawLength == unset) unset else ImageFramingRemover.unframedLength(range.rawLength) - done
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val read = checkNotNull(remover) { "Not opened" }.read(buffer, offset, length)
+        return if (read == ImageFramingRemover.END) C.RESULT_END_OF_INPUT else read
+    }
+
+    override fun getUri(): Uri? = upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    override fun close() {
+        remover = null
+        upstream.close()
+    }
+
+    /** A framed response already opened: [start] and [rawLength] as asked of the server. */
+    private data class FramedRange(val uri: String, val start: Long, val rawLength: Long)
+
+    private companion object {
+        /** The last framed responses opened; a resume always follows its own segment closely. */
+        private val ranges = ArrayDeque<FramedRange>()
+        private const val KEPT_RANGES = 64
+
+        fun remember(range: FramedRange) = synchronized(ranges) {
+            ranges.remove(range)
+            ranges.addLast(range)
+            while (ranges.size > KEPT_RANGES) ranges.removeFirst()
+        }
+
+        /** The framed response [position] is a resume inside, counted in bytes handed out. */
+        fun resumeOf(uri: String, position: Long): FramedRange? = synchronized(ranges) {
+            ranges.lastOrNull { range ->
+                range.uri == uri && position > range.start &&
+                    (range.rawLength == C.LENGTH_UNSET.toLong() ||
+                        position < range.start + ImageFramingRemover.unframedLength(range.rawLength))
+            }
+        }
+    }
 }
