@@ -21,6 +21,7 @@ import com.darkflix.tv.playback.FakeStreamProvider
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
+import com.darkflix.tv.playback.SourceMemory
 import com.darkflix.tv.playback.VideoEnhancement
 import com.darkflix.tv.playback.VideoPictureMode
 import com.darkflix.tv.playback.episode
@@ -107,7 +108,166 @@ class PlayerViewModelHandoverTest {
         httpClient = OkHttpClient(),
         applicationScope = CoroutineScope(dispatcher),
         onEpisodeChanged = onEpisodeChanged,
+        sourceMemory = memory,
+        isOnline = { online },
     ).also { store.put("player", it) }
+
+    private val memory = object : SourceMemory {
+        val failures = mutableListOf<String>()
+        override fun score(source: StreamSource): Int = 0
+        override fun recordSuccess(source: StreamSource) = Unit
+        override fun recordFailure(source: StreamSource) {
+            failures += source.id
+        }
+    }
+    private var online = true
+
+    /** A session on "vf-1" with one alternative, "alt". */
+    private fun autoSession(auto: Boolean = true, kind: StreamKind = StreamKind.HLS) = sessions.put(
+        PlaybackRequest(
+            media,
+            season(1, episodes),
+            episode(1),
+            source("a", "vf-1", language = "VF", kind = kind),
+            alternatives = listOf(source("a", "alt", language = "VF")),
+            auto = auto,
+        ),
+    )
+
+    private fun playing(vm: PlayerViewModel) = vm.state.value.request?.source?.id
+
+    @Test
+    fun `lecture auto moves on when the source shows nothing in time`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        vm.attach()
+        advanceTimeBy(PlayerViewModel.AUTO_START_TIMEOUT_MS + 600)
+        runCurrent()
+
+        assertEquals("alt", playing(vm))
+        assertEquals(listOf("vf-1"), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `a source the viewer picked, a paused one or an answering one is not skipped`() = runTest(dispatcher) {
+        val picked = newViewModel(entryStore(), key = autoSession(auto = false), onEpisodeChanged = null)
+        picked.attach()
+        advanceTimeBy(PlayerViewModel.AUTO_START_TIMEOUT_MS * 2)
+        runCurrent()
+        assertEquals("vf-1", playing(picked))
+
+        val paused = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        paused.attach()
+        runCurrent()
+        engine.players.last().playWhenReady = false
+        advanceTimeBy(PlayerViewModel.AUTO_START_TIMEOUT_MS * 2)
+        runCurrent()
+        assertEquals("vf-1", playing(paused))
+
+        val ready = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        ready.attach()
+        runCurrent()
+        engine.players.last().listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        advanceTimeBy(PlayerViewModel.AUTO_START_TIMEOUT_MS * 2)
+        runCurrent()
+        assertEquals("vf-1", playing(ready))
+        assertEquals(emptyList<String>(), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `without a network nothing is skipped or held against a source`() = runTest(dispatcher) {
+        online = false
+        val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        engine.players.last().listener!!.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        advanceTimeBy(PlayerViewModel.AUTO_START_TIMEOUT_MS * 2)
+        runCurrent()
+
+        assertEquals("vf-1", playing(vm))
+        assertEquals(emptyList<String>(), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `a network error before the first picture skips in lecture auto`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        engine.players.last().listener!!.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        runCurrent()
+
+        assertEquals("alt", playing(vm))
+        assertEquals(listOf("vf-1"), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `a source that already played is not held against on retry`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        engine.players.last().listener!!.onPlaybackStateChanged(Player.STATE_READY)
+        vm.retry()
+        advanceTimeBy(PlayerViewModel.AUTO_START_TIMEOUT_MS * 2)
+        runCurrent()
+        engine.players.last().listener!!.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        runCurrent()
+
+        assertEquals("vf-1", playing(vm))
+        assertEquals(emptyList<String>(), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `an error while the next source is being prepared does not skip a second time`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        val first = engine.players.last().listener!!
+        first.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        first.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        runCurrent()
+
+        assertEquals("alt", playing(vm))
+        assertEquals(listOf("vf-1"), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `a source found while the app is in the background does not start`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        val first = engine.players.last().listener!!
+        vm.onStop()
+        first.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        runCurrent()
+
+        assertEquals("alt", playing(vm))
+        assertFalse(engine.players.last().playWhenReady)
+        clearAll()
+    }
+
+    @Test
+    fun `a silent embed is skipped only in lecture auto`() = runTest(dispatcher) {
+        val picked = newViewModel(entryStore(), key = autoSession(auto = false, kind = StreamKind.WEB_EMBED), onEpisodeChanged = null)
+        picked.attach()
+        runCurrent()
+        picked.skipSilentEmbed()
+        runCurrent()
+        assertEquals("vf-1", playing(picked))
+
+        val vm = newViewModel(entryStore(), key = autoSession(kind = StreamKind.WEB_EMBED), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        vm.skipSilentEmbed()
+        runCurrent()
+        assertEquals("alt", playing(vm))
+        assertEquals(listOf("vf-1"), memory.failures)
+        clearAll()
+    }
 
     @Test
     fun `when the host replaces the screen the old view model releases its player and never loads the new episode`() = runTest(dispatcher) {

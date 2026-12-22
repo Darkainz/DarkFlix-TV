@@ -47,6 +47,8 @@ import com.darkflix.tv.playback.VideoEnhancementPerformanceMonitor
 import com.darkflix.tv.playback.VideoEnhancementPolicy
 import com.darkflix.tv.playback.VideoPictureAdjustment
 import com.darkflix.tv.playback.VideoPictureMode
+import com.darkflix.tv.playback.SourceMemory
+import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.VideoPictureProfiles
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.ProviderManager
@@ -135,6 +137,12 @@ class PlayerViewModel internal constructor(
     private val applicationScope: CoroutineScope,
     private val onEpisodeChanged: ((String, String?) -> Unit)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Learns which sources play and which do not start; it orders "Lecture auto" the next time. */
+    private val sourceMemory: SourceMemory = SourceMemory.None,
+    /** Without a network every source fails: nothing is then skipped or remembered against a source. */
+    private val isOnline: () -> Boolean = { true },
+    /** A failure is only remembered against a source on a network known to reach the Internet. */
+    private val isValidated: () -> Boolean = isOnline,
 ) : ViewModel() {
 
     /**
@@ -151,6 +159,9 @@ class PlayerViewModel internal constructor(
         providerManager = providerManager,
         resumePositionMs = { media, season, episode ->
             library.progress(media.id, season.number, episode.number)?.resumePositionMs ?: 0L
+        },
+        rankForAuto = {
+            SourceRanking.rank(it, preferences.settings.value.preferredAudioLanguage, sourceMemory::score)
         },
     )
     private val savePolicy = ProgressSavePolicy()
@@ -187,6 +198,23 @@ class PlayerViewModel internal constructor(
     private var episodeJob: Job? = null
     private var noticeJob: Job? = null
     private var adjacencyJob: Job? = null
+    private var startWatchdogJob: Job? = null
+
+    /** Sources that have shown a picture, per episode: a reload of one of them is not a failed start. */
+    private val startedSources = mutableSetOf<String>()
+
+    /** Source the viewer asked to reload: it is theirs, nothing moves away from it by itself. */
+    private var retriedSource: String? = null
+
+    /** The move to another source in progress; only one runs at a time. */
+    private var fallbackJob: Job? = null
+
+    /** The app is in the background: nothing may start playing. */
+    private var stopped = false
+
+    /** Time the current source has been playing, and whether that already counted as a success. */
+    private var playedMs = 0L
+    private var successRecorded = false
 
     /** The web embed whose stream is playing natively; kept so a native failure can fall back to the page. */
     private var capturedFrom: PlaybackRequest? = null
@@ -254,6 +282,7 @@ class PlayerViewModel internal constructor(
     private fun stopPlayback() {
         countdownJob?.cancel()
         tickerJob?.cancel()
+        startWatchdogJob?.cancel()
         releasePlayer()
     }
 
@@ -267,8 +296,14 @@ class PlayerViewModel internal constructor(
         _state.update { it.copy(isPlaying = false, isBuffering = false, episodeBusy = true) }
     }
 
+    /** The app is back in front of the viewer. */
+    fun onStart() {
+        stopped = false
+    }
+
     /** The app goes to the background: pause and save. */
     fun onStop() {
+        stopped = true
         _player.value?.pause()
         saveProgress(forced = true)
     }
@@ -340,27 +375,41 @@ class PlayerViewModel internal constructor(
     /** Reloads the same source at the last position reached before the error. */
     fun retry() {
         val request = _state.value.request ?: return
+        retriedSource = startedKey(request)
         load(request, lastPositionMs, resetTries = false)
     }
 
     /** Resolves the next untried alternative and continues from the same position. */
-    fun nextSource() {
+    fun nextSource() = fallBack(keepPage = false)
+
+    /**
+     * [keepPage] looks for the next source without touching what is on screen, and leaves it there when
+     * none can be prepared.
+     */
+    private fun fallBack(keepPage: Boolean, onFound: () -> Boolean = { true }) {
         val request = _state.value.request ?: return
-        if (handedOver || _state.value.error?.busy == true) return
-        _state.update { it.copy(error = (it.error ?: PlayerErrorUi("", true)).copy(busy = true)) }
-        viewModelScope.launch {
+        if (handedOver || fallbackJob?.isActive == true) return
+        if (!keepPage) _state.update { it.copy(error = (it.error ?: PlayerErrorUi("", true)).copy(busy = true)) }
+        fallbackJob = viewModelScope.launch {
             when (val result = SourceFallback.next(request, triedSources, providerManager::resolve)) {
                 is FallbackResult.Found -> {
                     // The session now belongs to the next screen: never overwrite it.
                     if (handedOver) return@launch
+                    if (!onFound()) return@launch
                     triedSources = result.tried
                     capturedFrom = null
                     val next = SourceFallback.switchTo(request, result.source, lastPositionMs)
                     sessions.replace(sessionKey, next)
+                    // This job ends here: load() must not cancel it.
+                    fallbackJob = null
                     load(next, lastPositionMs, resetTries = false)
                 }
                 is FallbackResult.Exhausted -> {
                     triedSources = result.tried
+                    if (keepPage) {
+                        showNotice("Aucune autre source n’a pu être préparée.")
+                        return@launch
+                    }
                     val message = "Aucune autre source n’a pu être préparée." +
                         (result.lastError?.let { " ($it)" } ?: "")
                     _state.update { it.copy(error = PlayerErrorUi(message, canTryNextSource = false)) }
@@ -372,14 +421,49 @@ class PlayerViewModel internal constructor(
     /** For web embeds: report that the embedded page failed (timeout, crash). */
     fun reportEmbedFailure(message: String) {
         val request = _state.value.request ?: return
+        val online = isOnline()
+        if (isValidated() && !hasStarted(request)) sourceMemory.recordFailure(request.source)
         val hasNext = SourceFallback.hasNext(request, triedSources + request.source.key)
         _state.update { it.copy(error = PlayerErrorUi(message, hasNext)) }
         // A dead embed is skipped on its own: the viewer should not have to press "Source suivante" ten times.
-        if (hasNext) {
+        if (hasNext && online) {
             showNotice("Source indisponible, essai de la suivante…")
             nextSource()
         }
     }
+
+    /**
+     * "Lecture auto": the embedded page loaded but no video ever showed in it. Unlike [reportEmbedFailure]
+     * this never replaces the page by an error: with nothing else to try, the page stays usable.
+     */
+    fun skipSilentEmbed(stillSilent: () -> Boolean = { true }) {
+        val request = _state.value.request ?: return
+        if (!request.auto || handedOver || _state.value.error != null || !isOnline()) return
+        if (!SourceFallback.hasNext(request, triedSources + request.source.key)) return
+        if (hasStarted(request) || retriedSource == startedKey(request)) return
+        // The page may only be waiting for a click: it is dropped once there is something to replace it.
+        fallBack(keepPage = true) {
+            // Preparing the next source takes a moment: the viewer may have started this page meanwhile.
+            stillSilent().also { silent ->
+                if (silent) {
+                    if (isValidated()) sourceMemory.recordFailure(request.source)
+                    showNotice("Cette source ne démarre pas, essai de la suivante…")
+                }
+            }
+        }
+    }
+
+    /** The embedded page played its video long enough to count as working. */
+    fun recordEmbedSuccess() {
+        val request = _state.value.request ?: return
+        if (request.source.kind != StreamKind.WEB_EMBED) return
+        startedSources += startedKey(request)
+        sourceMemory.recordSuccess(request.source)
+    }
+
+    private fun startedKey(request: PlaybackRequest) = "${request.episode?.id}/${request.source.key}"
+
+    private fun hasStarted(request: PlaybackRequest) = startedKey(request) in startedSources
 
     // ------------------------------------------------------------ tracks
 
@@ -475,6 +559,10 @@ class PlayerViewModel internal constructor(
         cancelCountdown()
         lastPositionMs = startPositionMs.coerceAtLeast(0L)
         lastDurationMs = 0L
+        fallbackJob?.cancel()
+        playedMs = 0L
+        successRecorded = false
+        startWatchdogJob?.cancel()
         _state.update {
             it.copy(
                 request = request,
@@ -538,8 +626,40 @@ class PlayerViewModel internal constructor(
         player.playbackParameters = PlaybackParameters(_state.value.speed)
         player.setMediaSource(engine.createMediaSource(request.source, streamClient), lastPositionMs)
         player.prepare()
-        player.playWhenReady = true
+        // A source found while the app is in the background waits for the viewer.
+        player.playWhenReady = !stopped
         startTicker()
+        startWatchdog(request)
+    }
+
+    /**
+     * "Lecture auto" only: a source that shows no picture within [AUTO_START_TIMEOUT_MS] (its playlist answers
+     * but its segments never come) is remembered as failed and the next one is tried. A captured embed is
+     * left to the fallback to its page, and a source the viewer picked is never skipped behind their back.
+     */
+    private fun startWatchdog(request: PlaybackRequest) {
+        if (!request.auto || capturedFrom != null) return
+        if (hasStarted(request) || retriedSource == startedKey(request)) return
+        startWatchdogJob = viewModelScope.launch {
+            // Time only counts while the player is meant to play: a pause (or the app in the background,
+            // which pauses) is not a source that does not start.
+            var waitedMs = 0L
+            while (waitedMs < AUTO_START_TIMEOUT_MS) {
+                delay(TICK_MS)
+                if (hasStarted(request)) return@launch
+                waitedMs = if (_player.value?.playWhenReady == true) waitedMs + TICK_MS else 0L
+            }
+            val state = _state.value
+            if (handedOver || state.error != null || !isOnline()) return@launch
+            if (state.request?.source?.key != request.source.key) return@launch
+            if (!SourceFallback.hasNext(request, triedSources + request.source.key)) return@launch
+            if (isValidated()) sourceMemory.recordFailure(request.source)
+            showNotice("Cette source ne démarre pas, essai de la suivante…")
+            // Given up: it must neither start late over the next one nor raise errors of its own.
+            tickerJob?.cancel()
+            releasePlayer()
+            nextSource()
+        }
     }
 
     private fun ensurePlayer(): ExoPlayer {
@@ -593,6 +713,13 @@ class PlayerViewModel internal constructor(
                 val position = player.currentPosition.coerceAtLeast(0L)
                 val duration = player.duration
                 val healthy = _state.value.error == null && player.playbackState != Player.STATE_IDLE
+                if (healthy && player.isPlaying) {
+                    playedMs += TICK_MS
+                    if (!successRecorded && playedMs >= SUCCESS_AFTER_MS) {
+                        successRecorded = true
+                        _state.value.request?.source?.let(sourceMemory::recordSuccess)
+                    }
+                }
                 if (healthy) {
                     lastPositionMs = position
                     if (PlaybackFormatting.isKnownDuration(duration)) lastDurationMs = duration
@@ -616,11 +743,14 @@ class PlayerViewModel internal constructor(
                     durationMs = owner.duration.coerceAtLeast(0L),
                 )
             }
+            // Ready means the stream answered, even if the viewer paused before its first picture.
+            if (playbackState == Player.STATE_READY) _state.value.request?.let { startedSources += startedKey(it) }
             if (playbackState == Player.STATE_ENDED) onEnded(owner)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (_player.value !== owner) return
+            if (isPlaying) _state.value.request?.let { startedSources += startedKey(it) }
             _state.update { it.copy(isPlaying = isPlaying) }
             // A user pause: the player is ready but no longer wants to play.
             if (!isPlaying && owner.playbackState == Player.STATE_READY && !owner.playWhenReady) {
@@ -679,6 +809,8 @@ class PlayerViewModel internal constructor(
                 restartNativePlayer(withEnhancement = false)
                 return
             }
+            // This source is already being replaced: its late errors change nothing.
+            if (fallbackJob?.isActive == true) return
             saveProgress(forced = true)
             val embed = capturedFrom
             val current = _state.value.request
@@ -691,7 +823,13 @@ class PlayerViewModel internal constructor(
                 return
             }
             showError(PlaybackErrors.messageFor(error.errorCode))
-            if (PlaybackErrors.shouldAutoTryNext(error.errorCode)) {
+            // A source that failed before its first picture is remembered; one that played for a while and
+            // then dropped is not a dead source.
+            val online = isOnline()
+            val started = current != null && hasStarted(current)
+            if (isValidated() && !started && current != null) sourceMemory.recordFailure(current.source)
+            val autoSkip = current != null && current.auto && !started && retriedSource != startedKey(current)
+            if (online && (PlaybackErrors.shouldAutoTryNext(error.errorCode) || autoSkip)) {
                 val canTryNext = current != null &&
                     SourceFallback.hasNext(current, triedSources + current.source.key)
                 if (canTryNext) nextSource()
@@ -970,6 +1108,12 @@ class PlayerViewModel internal constructor(
         private const val TICK_MS = 500L
         private const val NOTICE_MS = 4_000L
         private const val STREAM_READ_TIMEOUT_SECONDS = 30L
+
+        /** "Lecture auto" gives a source this long to show a picture before moving on. */
+        internal const val AUTO_START_TIMEOUT_MS = 15_000L
+
+        /** Playing this long counts as "this source works". */
+        private const val SUCCESS_AFTER_MS = 10_000L
         private const val MAX_LOGGED_CAUSES = 4
         const val AUTOPLAY_COUNTDOWN_SECONDS = 10
 
@@ -991,6 +1135,9 @@ class PlayerViewModel internal constructor(
                         httpClient = container.httpClient,
                         applicationScope = container.applicationScope,
                         onEpisodeChanged = onEpisodeChanged,
+                        sourceMemory = container.sourceMemory,
+                        isOnline = container::isOnline,
+                        isValidated = container::isNetworkValidated,
                     )
                 }
             }

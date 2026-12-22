@@ -16,6 +16,11 @@ data class PlaybackRequest(
     /** Other sources found for the same title, used to fall back when [source] fails. */
     val alternatives: List<StreamSource> = emptyList(),
     val startPositionMs: Long = 0L,
+    /**
+     * Started by "Lecture auto": [alternatives] are in ranking order and the player moves on to the next one
+     * by itself when this source fails or does not start.
+     */
+    val auto: Boolean = false,
 )
 
 /**

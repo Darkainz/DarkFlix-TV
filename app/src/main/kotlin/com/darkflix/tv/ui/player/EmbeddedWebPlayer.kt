@@ -53,6 +53,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.media.AudioManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.playback.AdBlockCounter
@@ -122,7 +125,16 @@ fun EmbeddedWebPlayer(
      * key handling are off, and the page's full-screen requests are honoured.
      */
     touchMode: Boolean = false,
+    /**
+     * "Lecture auto": called when the page loaded but, [SILENT_EMBED_TIMEOUT_MS] later, no video was ever
+     * seen in any frame, nothing is audible and the viewer touched nothing. Null never gives up on a page.
+     */
+    onSilent: ((stillSilent: () -> Boolean) -> Unit)? = null,
+    /** Called once when the page's video has played long enough to count as working. */
+    onVideoPlayed: () -> Unit = {},
 ) {
+    val currentOnSilent by rememberUpdatedState(onSilent)
+    val currentOnVideoPlayed by rememberUpdatedState(onVideoPlayed)
     val currentOnStreamCaptured by rememberUpdatedState(onStreamCaptured)
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnFailure by rememberUpdatedState(onFailure)
@@ -188,6 +200,34 @@ fun EmbeddedWebPlayer(
         }
     }
 
+    val audioManager = LocalContext.current.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val watchSilence = onSilent != null
+    LaunchedEffect(url, pageLoaded, watchSilence) {
+        // Without the frame script no video is ever reported: silence would then prove nothing.
+        if (!watchSilence || !pageLoaded || !remote.canSeeVideo) return@LaunchedEffect
+        // Restarted on each return to the foreground: time spent in the background does not count.
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(SILENT_EMBED_TIMEOUT_MS)
+            // Audio is a second witness, for a player that draws its video where the script cannot look.
+            val silent = {
+                failed == null && !remote.sawVideo && !remote.viewerActed && audioManager?.isMusicActive != true
+            }
+            if (silent()) currentOnSilent?.invoke(silent)
+        }
+    }
+    LaunchedEffect(url) {
+        var longMs = 0L
+        var shortMs = 0L
+        // A short video may be an advert: it has to play much longer to count.
+        while (longMs < EMBED_SUCCESS_AFTER_MS && shortMs < SHORT_EMBED_SUCCESS_AFTER_MS) {
+            delay(1_000L)
+            val playback = remote.playback
+            if (playback == null || !playback.isPlaying) continue
+            if (playback.durationMs >= SHORT_VIDEO_MS) longMs += 1_000L else shortMs += 1_000L
+        }
+        currentOnVideoPlayed()
+    }
+
     Box(modifier.fillMaxSize().background(DfxBackground)) {
         // Once the renderer is gone (or the page refused), the WebView leaves the composition and is destroyed.
         if (allowed && failed != EmbedFailure.RENDERER_GONE) {
@@ -205,6 +245,11 @@ fun EmbeddedWebPlayer(
                         configure(cleanOverlays = currentAdBlockEnabled, touchMode = touchMode)
                         isFocusable = true
                         remote.attach(this)
+                        // A viewer working the page (its play button, a server list) is not to be skipped.
+                        setOnTouchListener { _, _ ->
+                            remote.viewerActed = true
+                            false
+                        }
                         setOnKeyListener { _, keyCode, event ->
                             if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                                 currentOnBack()
@@ -287,8 +332,15 @@ private class RemoteWebView(
     private val remote: WebRemote,
     private val touchMode: Boolean,
 ) : WebView(context) {
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        (!touchMode && remote.handleKey(event.keyCode, event)) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(event.keyCode) &&
+            event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN &&
+            event.keyCode != KeyEvent.KEYCODE_VOLUME_MUTE
+        ) {
+            remote.viewerActed = true
+        }
+        return (!touchMode && remote.handleKey(event.keyCode, event)) || super.dispatchKeyEvent(event)
+    }
 }
 
 /** What a reload of the same video (another subtitle language) must not lose. */
@@ -334,6 +386,17 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     var onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit = {}
     var onChooseSource: () -> Unit = {}
 
+    /** The frame script is installed, so a playing video would be reported. */
+    var canSeeVideo = false
+        private set
+
+    /** A video was reported at least once, even if it has stopped reporting since. */
+    var sawVideo = false
+        private set
+
+    /** The viewer pressed a key or touched the page. */
+    var viewerActed = false
+
     private var frame: JavaScriptReplyProxy? = null
     private var lastReportAt = 0L
     private var swallowBackUp = false
@@ -361,6 +424,8 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                 return@addWebMessageListener
             }
             val report = EmbedRemote.parse(message.data) ?: return@addWebMessageListener
+            // A video waiting at its start for a click is a video too: the page is not silent.
+            if (report.durationMs > 0) sawVideo = true
             val now = SystemClock.elapsedRealtime()
             // Several frames can hold a video: keep the longest one while it still reports.
             val current = playback
@@ -395,6 +460,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
             }
         }
         WebViewCompat.addDocumentStartJavaScript(view, EmbedRemote.SCRIPT, setOf("*"))
+        canSeeVideo = true
     }
 
     /** The frame stopped reporting: its state is no longer shown. */
@@ -737,6 +803,11 @@ private fun emptyResponse(): WebResourceResponse =
     WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
 private const val DEFAULT_TIMEOUT_MS = 15_000L
+
+/** Long on purpose: the page may check the browser, show an advert or wait to be clicked. */
+private const val SILENT_EMBED_TIMEOUT_MS = 45_000L
+private const val EMBED_SUCCESS_AFTER_MS = 10_000L
+private const val SHORT_EMBED_SUCCESS_AFTER_MS = 60_000L
 private const val HINT_VISIBLE_MS = 4_000L
 private const val REMOTE_BAR_VISIBLE_MS = 4_000L
 private const val STALE_REPORT_MS = 2_000L

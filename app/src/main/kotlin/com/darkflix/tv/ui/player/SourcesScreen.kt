@@ -49,6 +49,8 @@ import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.ui.components.DarkFlixBadge
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixButtonStyle
 import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
 import com.darkflix.tv.ui.theme.Bone
@@ -141,15 +143,16 @@ private fun SourcesContent(
     userNavigated: Boolean,
     onBack: () -> Unit,
 ) {
-    val bestFocus = remember { FocusRequester() }
-    // Not saveable on purpose: coming back from the player focuses the best source again.
+    // "Lecture auto" holds the initial focus: with dozens of sources a card focused far down the list
+    // would leave the button out of reach. One press down goes to the sources.
+    val autoFocus = remember { FocusRequester() }
+    // Not saveable on purpose: coming back from the player focuses it again.
     var initialFocusDone by remember { mutableStateOf(false) }
-    val bestKey = state.allSources.firstOrNull { it.isPlayable }?.key
+    val hasPlayable = state.allSources.any { it.isPlayable }
 
-    LaunchedEffect(bestKey, state.searching) {
-        // Focus the best source as soon as there is one, then once more when the search ends.
-        if (bestKey != null && (!initialFocusDone || (!state.searching && !userNavigated))) {
-            initialFocusDone = runCatching { bestFocus.requestFocus() }.isSuccess || initialFocusDone
+    LaunchedEffect(hasPlayable) {
+        if (hasPlayable && !initialFocusDone && !userNavigated) {
+            initialFocusDone = runCatching { autoFocus.requestFocus() }.isSuccess
         }
     }
 
@@ -158,6 +161,14 @@ private fun SourcesContent(
             resumeLabel = "Reprendre à ${PlaybackFormatting.formatTime(progress.resumePositionMs)}",
             resume = state.resume,
             onResume = viewModel::setResume,
+        )
+    }
+    if (hasPlayable) {
+        DarkFlixButton(
+            text = "Lecture auto",
+            onClick = viewModel::playAuto,
+            modifier = Modifier.focusRequester(autoFocus),
+            style = DarkFlixButtonStyle.Primary,
         )
     }
     StatusLine(state)
@@ -194,7 +205,7 @@ private fun SourcesContent(
                 SourceCard(
                     source = source,
                     resolving = state.resolvingKey == source.key,
-                    modifier = if (source.key == bestKey) Modifier.focusRequester(bestFocus) else Modifier,
+                    modifier = Modifier,
                     providerName = group.providerName,
                     onClick = { viewModel.select(source) },
                 )
