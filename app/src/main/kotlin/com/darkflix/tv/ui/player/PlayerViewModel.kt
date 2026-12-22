@@ -161,7 +161,7 @@ class PlayerViewModel internal constructor(
             library.progress(media.id, season.number, episode.number)?.resumePositionMs ?: 0L
         },
         rankForAuto = {
-            SourceRanking.rank(it, preferences.settings.value.preferredAudioLanguage, sourceMemory::score)
+            SourceRanking.rank(it, preferences.settings.value.preferredAudioLanguage, sourceMemory::score, sourceMemory::height)
         },
     )
     private val savePolicy = ProgressSavePolicy()
@@ -717,7 +717,14 @@ class PlayerViewModel internal constructor(
                     playedMs += TICK_MS
                     if (!successRecorded && playedMs >= SUCCESS_AFTER_MS) {
                         successRecorded = true
-                        _state.value.request?.source?.let(sourceMemory::recordSuccess)
+                        _state.value.request?.source?.let { source ->
+                            sourceMemory.recordSuccess(source)
+                            // The best picture on offer, not the one playing: an adaptive stream may still be
+                            // on its first, lower variant, or held down by the viewer's quality cap.
+                            val best = Media3Tracks.bestVideoHeight(player.currentTracks).takeIf { it > 0 }
+                                ?: player.videoFormat?.let { SourceRanking.pictureHeight(it.width, it.height) }
+                            best?.let { sourceMemory.recordHeight(source, it) }
+                        }
                     }
                 }
                 if (healthy) {

@@ -44,6 +44,30 @@ class SourceMemoryTest {
     }
 
     @Test
+    fun `the picture a source really gave is kept through later outcomes`() {
+        assertEquals(0, memory.height(vidsrc))
+        memory.recordSuccess(vidsrc)
+        memory.recordHeight(vidsrc, 360)
+        assertEquals(360, memory.height(vidsrc))
+        assertEquals(1, memory.score(vidsrc))
+
+        memory.recordSuccess(vidsrc)
+        memory.recordFailure(vidsrc)
+        assertEquals(360, memory.height(vidsrc))
+        assertEquals(-1, memory.score(vidsrc))
+
+        memory.recordHeight(vidsrc, 0)
+        assertEquals(360, memory.height(vidsrc))
+    }
+
+    @Test
+    fun `entries written before heights were kept still read`() {
+        prefs.edit().putString(SourceMemory.familyOf(vidsrc), "2:$now").apply()
+        assertEquals(2, memory.score(vidsrc))
+        assertEquals(0, memory.height(vidsrc))
+    }
+
+    @Test
     fun `sources of one provider and label share their memory`() {
         memory.recordSuccess(vidsrc)
 

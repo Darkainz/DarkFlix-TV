@@ -42,6 +42,51 @@ class SourceRankingTest {
     }
 
     @Test
+    fun `MULTI matches the french preference only`() {
+        assertTrue(SourceRanking.matchesLanguage(source("a", "1", language = "MULTI"), "fr"))
+        assertTrue(SourceRanking.matchesLanguage(source("a", "1", language = "multi"), "fra"))
+        assertFalse(SourceRanking.matchesLanguage(source("a", "1", language = "MULTI"), "en"))
+    }
+
+    @Test
+    fun `a wide film keeps its quality class`() {
+        assertEquals(2160, SourceRanking.pictureHeight(3840, 1604))
+        assertEquals(360, SourceRanking.pictureHeight(640, 360))
+        assertEquals(1080, SourceRanking.pictureHeight(1440, 1080))
+        assertEquals(0, SourceRanking.pictureHeight(-1, -1))
+    }
+
+    @Test
+    fun `the picture a source really gave beats its label, and HD beats a source that played in SD`() {
+        val uqload = source("m", "uqload", language = "VF", quality = "HD", kind = StreamKind.WEB_EMBED)
+        val voe = source("m", "voe", language = "VF", quality = "HD", kind = StreamKind.WEB_EMBED)
+        val vodix = source("m", "vodix", language = "MULTI", quality = "2160p", kind = StreamKind.WEB_EMBED)
+        val unknown = source("m", "auto", language = "VF", quality = "Auto", kind = StreamKind.WEB_EMBED)
+        val played = mapOf("uqload" to 3, "voe" to 0)
+
+        val ranked = SourceRanking.rank(
+            listOf(uqload, unknown, voe, vodix),
+            "fr",
+            memory = { played[it.id] ?: 0 },
+            playedHeight = { if (it.id == "uqload") 360 else 0 },
+        )
+
+        assertEquals(listOf("vodix", "voe", "auto", "uqload"), ranked.map { it.id })
+    }
+
+    @Test
+    fun `full HD comes before plain HD that played, and a played source leads its own class`() {
+        val playedHd = source("m", "played-hd", language = "VF", quality = "720p")
+        val fresh4k = source("m", "fresh-4k", language = "MULTI", quality = "2160p")
+        val played1080 = source("m", "played-1080", language = "VF", quality = "1080p")
+        val played = setOf("played-hd", "played-1080")
+
+        val ranked = SourceRanking.rank(listOf(playedHd, fresh4k, played1080), "fr", memory = { if (it.id in played) 1 else 0 })
+
+        assertEquals(listOf("played-1080", "fresh-4k", "played-hd"), ranked.map { it.id })
+    }
+
+    @Test
     fun `groups are ordered by their best source`() {
         val groups = SourceRanking.groupByProvider(
             listOf(source("a", "a1", quality = "480p"), source("b", "b1", quality = "1080p"), source("a", "a2", quality = "720p")),

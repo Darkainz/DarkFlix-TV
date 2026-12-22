@@ -80,6 +80,14 @@ object Media3Tracks {
         return builder.build()
     }
 
+    /** The quality class ("1080p") of the best video track this device can play in [tracks], or 0. */
+    fun bestVideoHeight(tracks: Tracks): Int =
+        tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.maxOfOrNull { group ->
+            (0 until group.length).filter(group::isTrackSupported).maxOfOrNull { index ->
+                group.getTrackFormat(index).let { SourceRanking.pictureHeight(it.width, it.height) }
+            } ?: 0
+        } ?: 0
+
     /** The first playable video track of height [height], forced; null when none has that height. */
     fun withVideoHeight(params: TrackSelectionParameters, tracks: Tracks, height: Int): TrackSelectionParameters? {
         val key = describe(tracks).firstOrNull { it.kind == TrackKind.VIDEO && it.supported && it.height == height }?.key
