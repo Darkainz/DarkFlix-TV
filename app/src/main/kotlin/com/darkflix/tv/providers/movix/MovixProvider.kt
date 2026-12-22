@@ -207,6 +207,10 @@ class MovixApi internal constructor(
         if (!isReachable(directUrl, referer = embedUrl, origin = embedOrigin)) {
             return ProviderResult.Failure(ProviderError.NotFound("Flux Vidzy refusé."))
         }
+        // The playlists can answer while the segment server is dead: the player would then sit on "loading".
+        if (!firstSegmentResponds(directUrl, referer = embedUrl, origin = embedOrigin)) {
+            return ProviderResult.Failure(ProviderError.NotFound("Flux Vidzy indisponible."))
+        }
         return ProviderResult.Success(
             source.copy(
                 url = directUrl,
@@ -528,6 +532,52 @@ class MovixApi internal constructor(
         return response?.first?.let { it in 200..299 } == true
     }
 
+    /**
+     * Follows [url] (master, then first variant) down to its first media segment and asks for its first bytes
+     * within [SEGMENT_TIMEOUT_MS]. True when a playlist has nothing to follow, so only a segment that never
+     * answers, or a playlist that fails, rules a stream out.
+     */
+    internal suspend fun firstSegmentResponds(url: String, referer: String, origin: String): Boolean {
+        val master = fetchPlaylist(url, referer, origin) ?: return false
+        val first = firstPlaylistEntry(master) ?: return true
+        var segment = resolveHttps(url, first) ?: return false
+        if (master.contains("#EXT-X-STREAM-INF")) {
+            val variant = fetchPlaylist(segment, referer, origin) ?: return false
+            val entry = firstPlaylistEntry(variant) ?: return true
+            segment = resolveHttps(segment, entry) ?: return false
+        }
+        val client = httpClient.newBuilder().callTimeout(SEGMENT_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        val response = executeResponse(
+            playlistRequest(segment, referer, origin).newBuilder().header("Range", "bytes=0-1023").build(),
+            readBody = false,
+            client = client,
+        )
+        return response?.first?.let { it in 200..299 } == true
+    }
+
+    private suspend fun fetchPlaylist(url: String, referer: String, origin: String): String? =
+        executeResponse(playlistRequest(url, referer, origin))
+            ?.takeIf { (code, _) -> code in 200..299 }?.second
+
+    private fun playlistRequest(url: String, referer: String, origin: String): Request =
+        Request.Builder()
+            .url(url)
+            .header("Accept", "*/*")
+            .header("Origin", origin)
+            .header("Referer", referer)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+            .build()
+
+    private fun firstPlaylistEntry(playlist: String): String? =
+        playlist.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+
+    private fun resolveHttps(base: String, reference: String): String? {
+        val resolved = runCatching { URI(base).resolve(reference) }.getOrNull() ?: return null
+        return resolved.toString().takeIf {
+            resolved.scheme.equals("https", ignoreCase = true) && !resolved.host.isNullOrBlank()
+        }
+    }
+
     private suspend fun fstream(
         base: String,
         tmdbId: Long,
@@ -708,9 +758,13 @@ class MovixApi internal constructor(
      * The status and body of [request]. A body larger than [MAX_RESPONSE_BYTES] is dropped (read as empty) rather
      * than buffered, and [readBody] = false skips the body when only the status matters.
      */
-    private suspend fun executeResponse(request: Request, readBody: Boolean = true): Pair<Int, String>? = withContext(Dispatchers.IO) {
+    private suspend fun executeResponse(
+        request: Request,
+        readBody: Boolean = true,
+        client: okhttp3.OkHttpClient = httpClient,
+    ): Pair<Int, String>? = withContext(Dispatchers.IO) {
         try {
-            httpClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val body = if (readBody) response.body?.let(::readCapped) else null
                 if (body.isNullOrBlank()) response.code to "" else response.code to body
             }
@@ -826,6 +880,7 @@ class MovixApi internal constructor(
     private companion object {
         const val TAG = "DarkFlixMovix"
         const val PROBE_TIMEOUT_MS = 8_000L
+        const val SEGMENT_TIMEOUT_MS = 5_000L
         const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
         val NAMED_QUALITIES = setOf("4K", "2K", "UHD", "FHD", "HD", "SD")
         const val MOVIX_ADDRESSES_URL = "https://movix.online/address.json"
