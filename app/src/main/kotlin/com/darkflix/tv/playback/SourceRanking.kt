@@ -27,6 +27,9 @@ object SourceRanking {
     }
 
     /** True when [source]'s language matches [preferredLanguage] (ISO code or version tag). */
+    private fun lacksFrench(source: StreamSource, preferredLanguage: String?): Boolean =
+        PlaybackFormatting.normalizeLanguage(preferredLanguage) == "fr" && source.language.equals("VO", ignoreCase = true)
+
     fun matchesLanguage(source: StreamSource, preferredLanguage: String?): Boolean {
         val wanted = preferredLanguage?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val actual = source.language?.trim()?.takeIf { it.isNotEmpty() } ?: return false
@@ -45,7 +48,8 @@ object SourceRanking {
     /**
      * [sources] best first. [memory] scores what played or failed before: a source that failed recently comes
      * after every other playable source, web embeds included (it is never dropped), and one that played comes
-     * first among sources of the same kind and language. Quality then breaks ties.
+     * first among sources of the same kind and language. Quality then breaks ties. For a French preference,
+     * an original version with no French at all ("VO") comes after the other sources, native or not.
      */
     fun rank(
         sources: List<StreamSource>,
@@ -56,6 +60,7 @@ object SourceRanking {
             .sortedWith(
                 compareBy<IndexedValue<StreamSource>> { if (it.value.isPlayable) 0 else 1 }
                     .thenBy { if (memory(it.value) < 0) 1 else 0 }
+                    .thenBy { if (lacksFrench(it.value, preferredLanguage)) 1 else 0 }
                     .thenBy { if (it.value.kind == StreamKind.WEB_EMBED) 1 else 0 }
                     .thenBy { if (matchesLanguage(it.value, preferredLanguage)) 0 else 1 }
                     .thenBy { if (memory(it.value) > 0) 0 else 1 }

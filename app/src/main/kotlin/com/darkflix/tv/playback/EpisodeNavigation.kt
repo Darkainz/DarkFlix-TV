@@ -62,7 +62,14 @@ object EpisodeNavigation {
         return if (sources.isEmpty()) ContinuationDecision.NoneAvailable else ContinuationDecision.Pick(fallback(sources, current))
     }
 
-    private fun fallback(sources: List<StreamSource>, current: StreamSource): StreamSource {
+    private fun fallback(found: List<StreamSource>, current: StreamSource): StreamSource {
+        // A viewer on a French version is not moved to an original one without French while there is a choice.
+        val french = current.language?.trim()?.uppercase() in setOf("VF", "VOSTFR")
+        val sources = if (french) {
+            found.filterNot { it.language.equals("VO", ignoreCase = true) }.ifEmpty { found }
+        } else {
+            found
+        }
         val sameLanguage = sources.filter { sameLanguage(it, current) }
         val sameProvider = sources.filter { it.providerId == current.providerId }
         return best(sameLanguage.ifEmpty { sameProvider }.ifEmpty { sources }, current)

@@ -4,6 +4,7 @@ import android.util.Log
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.provider.MediaProvider
 import com.darkflix.tv.provider.ProviderCapability
 import com.darkflix.tv.provider.ProviderConfigField
@@ -15,11 +16,13 @@ import com.darkflix.tv.provider.ResolvableStreams
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamRequest
 import com.darkflix.tv.provider.StreamSource
+import com.darkflix.tv.provider.SubtitleTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -42,6 +45,8 @@ enum class MovixCatalog(val displayName: String) {
     VOIRDRAMA("Voirdrama"),
     LINKS("Community"),
     FRENCH_STREAM("FrenchStream"),
+    KISSKH("KissKH"),
+    VODIX("Vodix"),
 }
 
 data class MovixCatalogRoute(
@@ -263,6 +268,8 @@ class MovixApi internal constructor(
                 MovixCatalog.WIFLIX,
                 MovixCatalog.CPASMAL,
                 MovixCatalog.LINKS,
+                MovixCatalog.KISSKH,
+                MovixCatalog.VODIX,
             ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
         } else if (season != null && episode != null) {
             listOf(
@@ -272,6 +279,8 @@ class MovixApi internal constructor(
                 MovixCatalog.CPASMAL,
                 MovixCatalog.VOIRDRAMA,
                 MovixCatalog.LINKS,
+                MovixCatalog.KISSKH,
+                MovixCatalog.VODIX,
             ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
         } else {
             emptyList()
@@ -346,6 +355,8 @@ class MovixApi internal constructor(
                     MovixCatalog.FRENCH_STREAM ->
                         if (imdbId == null) emptyList()
                         else frenchStream(base, imdbId, isMovie, season, episode, stats)
+                    MovixCatalog.KISSKH -> kisskh(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.VODIX -> vodix(base, tmdbId, isMovie, season, episode, stats)
                 }
                 MovixCatalogRoute(
                     catalog = catalog,
@@ -678,6 +689,111 @@ class MovixApi internal constructor(
             }
         }
 
+    /**
+     * KissKH (Asian films and series) answers with direct streams. A title it has not looked up yet is
+     * first reported as being retrieved: it is asked again a few times, so the other catalogs are not
+     * held for long.
+     */
+    private suspend fun kisskh(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) "/api/kisskh/movie/$tmdbId"
+        else "/api/kisskh/tv/$tmdbId?season=$season&episode=$episode"
+        // Its own timeouts and outcome: a slow or unfinished lookup must neither hold the other catalogs,
+        // switch the API mirror, nor count as several answers.
+        val client = httpClient.newBuilder()
+            .callTimeout(KISSKH_CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        val request = Request.Builder().url(base + path).header("Accept", "application/json").build()
+        var response: Pair<Int, String>? = null
+        var retrieving = false
+        withTimeoutOrNull(KISSKH_BUDGET_MS) {
+            for (attempt in 0 until KISSKH_ATTEMPTS) {
+                if (attempt > 0) delay(KISSKH_RETRY_MS)
+                response = executeResponse(request, client = client)
+                retrieving = response?.second?.contains("\"retrieval_in_progress\"") == true
+                if (!retrieving) break
+            }
+        }
+        val (code, body) = response ?: run {
+            stats.networkFailure()
+            return emptyList()
+        }
+        // Still being looked up counts as nothing found for now.
+        if (retrieving || code !in 200..299) {
+            stats.httpFailure(if (retrieving) 404 else code)
+            return emptyList()
+        }
+        val payload = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+        if (payload == null) {
+            stats.parsingFailure()
+            return emptyList()
+        }
+        stats.success()
+        return kisskhSources(payload)
+    }
+
+    private fun kisskhSources(payload: JsonObject): List<StreamSource> {
+        // Encrypted subtitle files are left out: only the plain ones are used.
+        val subtitles = payload.array("subtitles").mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val mode = obj.jsonObjectValue("cipher")?.string("mode")
+            if (mode != null && mode != "none") return@mapNotNull null
+            val url = (obj.string("proxyUrl") ?: obj.string("sourceUrl"))?.takeIf { it.startsWith("https://") }
+                ?: return@mapNotNull null
+            val language = obj.string("lang") ?: return@mapNotNull null
+            // The file address does not always end in an extension: the announced format says what it is.
+            val mimeType = when (obj.string("format")?.lowercase()) {
+                null, "vtt" -> StreamMedia.MIME_VTT
+                "srt" -> StreamMedia.MIME_SRT
+                else -> return@mapNotNull null
+            }
+            SubtitleTrack(url, language, obj.string("label") ?: language, mimeType)
+        }.sortedBy { if (it.language.startsWith("fr", ignoreCase = true)) 0 else 1 }
+        // The audio is the original one: French is only there as subtitles.
+        val language = if (subtitles.any { it.language.startsWith("fr", ignoreCase = true) }) "VOSTFR" else "VO"
+        return payload.array("sources").mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val format = when (obj.string("type")?.lowercase()) {
+                "hls" -> "M3U8"
+                "mp4" -> "MP4"
+                else -> return@mapNotNull null
+            }
+            // No server name in the label: every KissKH source then shares one playback memory.
+            // Its CDNs serve without a Referer, and one naming their own host is not what they expect.
+            toSource("KissKH", obj.string("url"), "Auto", language, format = format)
+                ?.copy(subtitles = subtitles, headers = emptyMap())
+        }
+    }
+
+    /**
+     * Vodix gives the code of a video on its own player page. The page is shown as it is: reaching the
+     * stream behind it takes an anti-robot proof of work, which is left to the page itself.
+     */
+    private suspend fun vodix(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) "/api/vodix/movie/$tmdbId" else "/api/vodix/tv/$tmdbId/$season/$episode"
+        val payload = getJson(base, path, stats) ?: return emptyList()
+        val player = payload.string("base")?.trimEnd('/')?.takeIf { it.startsWith("https://") } ?: return emptyList()
+        return payload.array("sources").take(MAX_VODIX_SOURCES).mapNotNull { node ->
+            val obj = node as? JsonObject ?: return@mapNotNull null
+            val code = obj.string("code")?.takeIf(VODIX_CODE::matches) ?: return@mapNotNull null
+            val quality = obj.string("quality")
+            toSource("Vodix", "$player/e/$code", quality, obj.string("language") ?: "?", quality)
+        }
+    }
+
     private suspend fun links(
         base: String,
         tmdbId: Long,
@@ -882,6 +998,12 @@ class MovixApi internal constructor(
         const val PROBE_TIMEOUT_MS = 8_000L
         const val SEGMENT_TIMEOUT_MS = 5_000L
         const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
+        const val KISSKH_ATTEMPTS = 4
+        const val KISSKH_RETRY_MS = 2_000L
+        const val KISSKH_CALL_TIMEOUT_MS = 5_000L
+        const val KISSKH_BUDGET_MS = 8_000L
+        const val MAX_VODIX_SOURCES = 4
+        val VODIX_CODE = Regex("[A-Za-z0-9_-]{4,64}")
         val NAMED_QUALITIES = setOf("4K", "2K", "UHD", "FHD", "HD", "SD")
         const val MOVIX_ADDRESSES_URL = "https://movix.online/address.json"
         val FALLBACK_API_BASES = listOf(

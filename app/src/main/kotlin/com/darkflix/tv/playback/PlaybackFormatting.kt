@@ -67,6 +67,8 @@ object PlaybackFormatting {
      */
     fun languageLabel(code: String?): String? {
         val raw = code?.trim()?.takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) } ?: return null
+        // "VO" means the original version here, not the language whose ISO code is "vo".
+        if (raw.equals("VO", ignoreCase = true)) return "VO"
         val iso = normalizeLanguage(raw) ?: return raw.uppercase(Locale.ROOT)
         val display = Locale.forLanguageTag(iso).getDisplayLanguage(Locale.FRENCH)
         if (display.isBlank() || display.equals(iso, ignoreCase = true)) return raw.uppercase(Locale.ROOT)
