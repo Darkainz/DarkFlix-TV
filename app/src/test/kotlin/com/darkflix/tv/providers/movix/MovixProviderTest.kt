@@ -561,7 +561,10 @@ class MovixProviderTest {
     }
 
     /** Streams of the movie when the API answers [answers] by path prefix and 404 elsewhere. */
-    private suspend fun movieSources(answers: (path: String) -> String?): List<StreamSource> {
+    private suspend fun movieSources(
+        request: StreamRequest = movieRequest(),
+        answers: (path: String) -> String?,
+    ): List<StreamSource> {
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
@@ -572,7 +575,7 @@ class MovixProviderTest {
         return try {
             val providerContext = providerContext(server)
             val api = MovixApi(providerContext, testApiBaseResolver = { server.url("/").toString().trimEnd('/') })
-            (MovixProvider(providerContext, api).streams(movieRequest()) as ProviderResult.Success).value
+            (MovixProvider(providerContext, api).streams(request) as ProviderResult.Success).value
         } finally {
             server.shutdown()
         }
@@ -616,6 +619,62 @@ class MovixProviderTest {
         assertEquals("MULTI", source.language)
         assertEquals("2160p", source.qualityLabel)
         assertEquals(setOf("vodix.example"), source.navigationAllowedHosts)
+    }
+
+    @Test
+    fun `Multi lists the hoster pages of a film`() = runTest {
+        val sources = movieSources { path ->
+            if (path != "/api/tmdb/movie/603") return@movieSources null
+            """{"player_links":[
+               {"decoded_url":"https://www.voe.example/e/1","quality":"Vidéo HD / PAS DE PUBLICITE","language":"French"},
+               {"decoded_url":"http://plain.example/e/2","quality":"x","language":"French"}]}"""
+        }
+
+        val source = sources.single()
+        assertEquals("Movix · Multi · voe.example", source.label)
+        assertEquals("HD", source.qualityLabel)
+        assertEquals("VF", source.language)
+        assertEquals(StreamKind.WEB_EMBED, source.kind)
+    }
+
+    @Test
+    fun `an episode takes the Multi and SwiftFlow players of that episode`() = runTest {
+        val episodeRequest = StreamRequest(
+            media = movieRequest().media.copy(type = MediaType.SERIES, isFilm = false),
+            ref = null,
+            season = com.darkflix.tv.domain.model.Season(id = "s1", number = 1, title = "Saison 1", episodes = emptyList()),
+            episode = com.darkflix.tv.domain.model.Episode(id = "e2", number = 2, title = "Deux", seasonNumber = 1),
+        )
+        val sources = movieSources(episodeRequest) { path ->
+            when (path) {
+                "/api/tmdb/tv/603?season=1&episode=2" ->
+                    """{"current_episode":{"player_links":[{"decoded_url":"https://voe.example/e/ep2","language":"French"}]}}"""
+                "/api/swiftflow/tv/603/season/1?episode=2" ->
+                    """{"episodes":{
+                       "1":{"vf":[{"name":"SwiftFlow","url":"https://flow.example/player?e=1"}]},
+                       "2":{"vf":[{"name":"SwiftFlow","url":"https://flow.example/player?e=2"}],"vostfr":[]}}}"""
+                else -> null
+            }
+        }
+
+        assertEquals(
+            listOf("Movix · Multi · voe.example", "Movix · SwiftFlow"),
+            sources.map { it.label }.sorted(),
+        )
+        assertEquals("https://flow.example/player?e=2", sources.single { it.label == "Movix · SwiftFlow" }.url)
+    }
+
+    @Test
+    fun `SwiftFlow gives one player page per language of a film`() = runTest {
+        val sources = movieSources { path ->
+            if (path != "/api/swiftflow/movie/603") return@movieSources null
+            """{"players":{
+               "vf":[{"name":"SwiftFlow","url":"https://flow.example/player?l=vf","type":"iframe"}],
+               "vostfr":[{"name":"SwiftFlow","url":"https://flow.example/player?l=vostfr","type":"iframe"}]}}"""
+        }
+
+        assertEquals(listOf("VF", "VOSTFR"), sources.mapNotNull { it.language }.sorted())
+        assertTrue(sources.all { it.label == "Movix · SwiftFlow" && it.kind == StreamKind.WEB_EMBED })
     }
 
     private fun providerContext(
