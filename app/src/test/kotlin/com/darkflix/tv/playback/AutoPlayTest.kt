@@ -58,7 +58,7 @@ class AutoPlayTest {
     fun `a source that failed before goes after the others, one that played goes first among equals`() {
         val failed = source("a", "failed", language = "fr", quality = "1080p")
         val unknown = source("a", "unknown", language = "fr", quality = "1080p")
-        val played = source("a", "played", language = "fr", quality = "720p")
+        val played = source("a", "played", language = "fr", quality = "1080p")
         val memory = RecordingMemory(mapOf("failed" to -2, "played" to 1))
 
         val ranked = SourceRanking.rank(listOf(failed, unknown, played), "fr", memory::score)
@@ -129,6 +129,63 @@ class AutoPlayTest {
         assertEquals(listOf("bad"), memory.failures)
         assertNull(viewModel.state.value.resolveError)
         assertNull(viewModel.state.value.resolvingKey)
+    }
+
+    @Test
+    fun `lecture auto drops web sources whose host says the file is gone, without blaming the host`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val manager = managerOf(
+            FakeStreamProvider(
+                "a",
+                streamsFor = {
+                    listOf("gone", "alive", "gone-too", "spare").map {
+                        // A page known before it is resolved, as Movix gives them.
+                        source("a", it, kind = StreamKind.WEB_EMBED).copy(resolverKey = null)
+                    }
+                },
+            ),
+        )
+        val sessions = PlaybackSessionStore()
+        val memory = RecordingMemory()
+        val viewModel = SourcesViewModel(
+            movie.id, null, null, manager, library, sessions,
+            preferredLanguage = { null },
+            memory = memory,
+            isDeadLink = { it.id.startsWith("gone") },
+        )
+        advanceUntilIdle()
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+
+        val request = sessions.get(viewModel.state.value.playSessionKey!!)!!
+        assertEquals("alive", request.source.id)
+        assertEquals(listOf("spare"), request.alternatives.map { it.id })
+        assertTrue(memory.failures.isEmpty())
+    }
+
+    @Test
+    fun `lecture auto does not ask the page of a source known only once resolved`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = { listOf(source("a", "catalogue", kind = StreamKind.WEB_EMBED)) }),
+        )
+        val sessions = PlaybackSessionStore()
+        val asked = mutableListOf<String>()
+        val viewModel = SourcesViewModel(
+            movie.id, null, null, manager, library, sessions,
+            preferredLanguage = { null },
+            isDeadLink = { asked += it.id; true },
+        )
+        advanceUntilIdle()
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+
+        assertTrue(asked.isEmpty())
+        assertEquals("catalogue", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
     }
 
     @Test

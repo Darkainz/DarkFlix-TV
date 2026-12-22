@@ -20,6 +20,12 @@ interface SourceMemory {
 
     fun recordFailure(source: StreamSource)
 
+    /** Height in pixels of the picture this kind of source really gave last time it played, or 0. */
+    fun height(source: StreamSource): Int = 0
+
+    /** Remembers the picture [source] really gave: labels often promise "HD" for a 360p file. */
+    fun recordHeight(source: StreamSource, height: Int) = Unit
+
     /** Remembers nothing: the default where no memory is wired. */
     object None : SourceMemory {
         override fun score(source: StreamSource): Int = 0
@@ -42,7 +48,7 @@ interface SourceMemory {
     }
 }
 
-/** [SourceMemory] kept in a private [SharedPreferences] file, one "score:time" entry per source kind. */
+/** [SourceMemory] kept in a private [SharedPreferences] file, one "score:time[:height]" entry per source kind. */
 class SharedPreferencesSourceMemory internal constructor(
     private val prefs: SharedPreferences,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -55,23 +61,30 @@ class SharedPreferencesSourceMemory internal constructor(
         val entry = prefs.getString(key(source), null) ?: return 0
         val score = entry.substringBefore(':').toIntOrNull() ?: return 0
         if (score >= 0) return score
-        val time = entry.substringAfter(':', "").toLongOrNull() ?: return 0
+        val time = entry.split(':').getOrNull(1)?.toLongOrNull() ?: return 0
         return if (clock() - time < SourceMemory.FAILURE_TTL_MS) score else 0
     }
 
+    override fun height(source: StreamSource): Int =
+        prefs.getString(key(source), null)?.split(':')?.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
     // One success clears past failures and one failure clears past successes: the latest news wins.
     override fun recordSuccess(source: StreamSource) =
-        store(source, min(max(score(source), 0) + 1, SourceMemory.MAX_SCORE))
+        store(source, min(max(score(source), 0) + 1, SourceMemory.MAX_SCORE), height(source))
 
     override fun recordFailure(source: StreamSource) =
-        store(source, max(min(score(source), 0) - 1, -SourceMemory.MAX_SCORE))
+        store(source, max(min(score(source), 0) - 1, -SourceMemory.MAX_SCORE), height(source))
 
-    private fun store(source: StreamSource, score: Int) {
+    override fun recordHeight(source: StreamSource, height: Int) {
+        if (height > 0) store(source, score(source), height)
+    }
+
+    private fun store(source: StreamSource, score: Int, height: Int) {
         val key = key(source)
         prefs.edit {
             // A label that changes every season would otherwise grow the file for ever.
             if (prefs.all.size >= MAX_ENTRIES && !prefs.contains(key)) clear()
-            putString(key, "$score:${clock()}")
+            putString(key, if (height > 0) "$score:${clock()}:$height" else "$score:${clock()}")
         }
     }
 

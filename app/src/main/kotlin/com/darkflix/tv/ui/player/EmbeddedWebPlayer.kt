@@ -804,8 +804,12 @@ private fun emptyResponse(): WebResourceResponse =
 
 private const val DEFAULT_TIMEOUT_MS = 15_000L
 
-/** Long on purpose: the page may check the browser, show an advert or wait to be clicked. */
-private const val SILENT_EMBED_TIMEOUT_MS = 45_000L
+/**
+ * Long enough for a page that checks the browser, shows an advert or waits to be clicked: pages that play
+ * show their video 2 to 7 seconds after loading. Only "Lecture auto" waits on it, and a viewer who acts
+ * on the page stops it.
+ */
+private const val SILENT_EMBED_TIMEOUT_MS = 25_000L
 private const val EMBED_SUCCESS_AFTER_MS = 10_000L
 private const val SHORT_EMBED_SUCCESS_AFTER_MS = 60_000L
 private const val HINT_VISIBLE_MS = 4_000L

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.library.WatchProgress
+import com.darkflix.tv.playback.HttpDeadLinkChecker
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlaybackTarget
@@ -19,9 +20,11 @@ import com.darkflix.tv.playback.key
 import com.darkflix.tv.playback.sameAs
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +82,8 @@ class SourcesViewModel(
     private val isOnline: () -> Boolean = { true },
     /** A failure is only remembered against a source on a network known to reach the Internet. */
     private val isValidated: () -> Boolean = isOnline,
+    /** True when the host of a web source says its file is gone: "Lecture auto" then skips it. */
+    private val isDeadLink: suspend (StreamSource) -> Boolean = { false },
 ) : ViewModel() {
     private val loader = PlaybackTargetLoader(library::media, providerManager)
     private val _state = MutableStateFlow(SourcesUiState())
@@ -141,13 +146,26 @@ class SourcesViewModel(
                 _state.value.allSources.filter { it.isPlayable },
                 preferredLanguage(),
                 memory::score,
+                memory::height,
             )
+            // Asked all at once and in the background: a dead page would otherwise cost up to 25 seconds
+            // each, and a native source at the top of the list never waits for them.
+            val dead = mutableSetOf<String>()
+            val checks = ranked.filter(::canCheckLink).take(MAX_LINK_CHECKS).associate { source ->
+                source.key to async { if (isDeadLink(source)) dead += source.key }
+            }
             var lastError: String? = null
             val failed = mutableSetOf<String>()
-            for (candidate in ranked.take(MAX_AUTO_ATTEMPTS)) {
+            var attempts = 0
+            for (candidate in ranked) {
+                if (attempts >= MAX_AUTO_ATTEMPTS) break
+                checks[candidate.key]?.await()
+                if (candidate.key in dead) continue
+                attempts++
                 when (val resolved = providerManager.resolve(candidate)) {
                     is ProviderResult.Success -> {
-                        val rest = ranked.filter { !it.sameAs(candidate) && it.key !in failed }
+                        checks.values.forEach { it.cancel() }
+                        val rest = ranked.filter { !it.sameAs(candidate) && it.key !in failed && it.key !in dead }
                         openSession(target, resolved.value, rest, auto = true)
                         return@launch
                     }
@@ -163,6 +181,7 @@ class SourcesViewModel(
                     ProviderResult.Unsupported -> failed += candidate.key
                 }
             }
+            checks.values.forEach { it.cancel() }
             _state.update {
                 it.copy(
                     resolvingKey = null,
@@ -171,6 +190,13 @@ class SourcesViewModel(
             }
         }
     }
+
+    /**
+     * A web source whose page is known before it is resolved. Others (Anime-Sama) carry a shared catalogue
+     * page until then: asking it proves nothing about the video and only loads that site.
+     */
+    private fun canCheckLink(source: StreamSource): Boolean =
+        source.kind == StreamKind.WEB_EMBED && (source.resolverKey == null || source.resolverKey == source.url)
 
     private suspend fun openSession(
         target: PlaybackTarget,
@@ -226,7 +252,7 @@ class SourcesViewModel(
     private suspend fun collectStreams(target: PlaybackTarget) {
         val language = preferredLanguage()
         providerManager.streams(target.media, target.season, target.episode).collect { progress ->
-            val groups = SourceRanking.groupByProvider(progress.sources, language, memory::score).map { (providerId, sources) ->
+            val groups = SourceRanking.groupByProvider(progress.sources, language, memory::score, memory::height).map { (providerId, sources) ->
                 SourceGroup(providerId, providerName(providerId), sources)
             }
             val failures = progress.failures.map { (providerId, error) -> ProviderFailureUi(providerName(providerId), error.message) }
@@ -262,6 +288,9 @@ class SourcesViewModel(
         private const val AUTO_WAIT_MS = 6_000L
         private const val MAX_AUTO_ATTEMPTS = 6
 
+        /** Web sources checked before "Lecture auto" starts: a few more than it may try, for the fallbacks. */
+        private const val MAX_LINK_CHECKS = 10
+
         fun factory(
             mediaId: String,
             seasonId: String?,
@@ -280,6 +309,7 @@ class SourcesViewModel(
                     memory = container.sourceMemory,
                     isOnline = container::isOnline,
                     isValidated = container::isNetworkValidated,
+                    isDeadLink = HttpDeadLinkChecker(container.httpClient)::isDead,
                 )
             }
         }
