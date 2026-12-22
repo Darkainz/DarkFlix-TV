@@ -204,9 +204,90 @@ class MovixProviderTest {
         assertEquals(hlsUrl, resolved.url)
         assertEquals(embedUrl, resolved.headers["Referer"])
         assertEquals(embedOrigin, resolved.headers["Origin"])
-        assertEquals(1, hlsRequests.size)
-        assertEquals(embedUrl, hlsRequests.single().header("Referer"))
-        assertEquals(embedOrigin, hlsRequests.single().header("Origin"))
+        assertTrue(hlsRequests.isNotEmpty())
+        hlsRequests.forEach {
+            assertEquals(embedUrl, it.header("Referer"))
+            assertEquals(embedOrigin, it.header("Origin"))
+        }
+    }
+
+    private fun vidzySource(embedUrl: String) = StreamSource(
+        providerId = MovixProvider.PROVIDER_ID,
+        id = "vidzy-test",
+        label = "Movix · FStream · Vidzy",
+        url = embedUrl,
+        kind = StreamKind.WEB_EMBED,
+        resolverKey = embedUrl,
+    )
+
+    /** An API whose Vidzy page points at a master playlist; [cdn] answers every request of the CDN host. */
+    private fun vidzyApi(cdn: (Request) -> Pair<Int, String>): MovixApi {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (code, body) = when (request.url.host) {
+                "vidzy.test" -> 200 to """{"file":"https://u14.vidzy.test/px/id/master.m3u8"}"""
+                "u14.vidzy.test" -> cdn(request)
+                else -> error("Unexpected request host: ${request.url.host}")
+            }
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message("test")
+                .body(body.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                .build()
+        }.build()
+        return MovixApi(
+            ProviderContext(
+                httpClient = client,
+                json = Json { ignoreUnknownKeys = true },
+                cache = TestProviderCache(),
+                settings = InMemoryProviderSettings(),
+            ),
+        )
+    }
+
+    private val vidzyPlaylists: (Request) -> Pair<Int, String> = { request ->
+        when {
+            request.url.encodedPath.endsWith("master.m3u8") ->
+                200 to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv_hd/index.m3u8\n"
+            request.url.encodedPath.endsWith("index.m3u8") -> 200 to "#EXTM3U\n#EXTINF:5,\nseg0000.ts\n"
+            else -> 200 to "segment"
+        }
+    }
+
+    @Test
+    fun `keeps a Vidzy source whose first segment answers`() = runTest {
+        val requested = CopyOnWriteArrayList<String>()
+        val api = vidzyApi { request ->
+            requested += request.url.encodedPath
+            vidzyPlaylists(request)
+        }
+
+        val result = api.resolve(vidzySource("https://vidzy.test/embed-ok.html"))
+
+        assertTrue(result is ProviderResult.Success)
+        assertTrue(requested.any { it == "/px/id/v_hd/seg0000.ts" })
+    }
+
+    @Test
+    fun `drops a Vidzy source whose segment server never answers`() = runTest {
+        val api = vidzyApi { request ->
+            if (request.url.encodedPath.endsWith(".ts")) throw IOException("timeout") else vidzyPlaylists(request)
+        }
+
+        val result = api.resolve(vidzySource("https://vidzy.test/embed-dead.html"))
+
+        assertTrue(result is ProviderResult.Failure)
+    }
+
+    @Test
+    fun `drops a Vidzy source whose segment is refused`() = runTest {
+        val api = vidzyApi { request ->
+            if (request.url.encodedPath.endsWith(".ts")) 404 to "" else vidzyPlaylists(request)
+        }
+
+        assertTrue(api.resolve(vidzySource("https://vidzy.test/embed-404.html")) is ProviderResult.Failure)
     }
 
     @Test
