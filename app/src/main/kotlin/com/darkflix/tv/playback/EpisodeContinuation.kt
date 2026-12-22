@@ -34,6 +34,8 @@ class EpisodeContinuation(
     /** Saved resume position of an episode (0 when none). */
     private val resumePositionMs: suspend (Media, Season, Episode) -> Long = { _, _, _ -> 0L },
     private val maxResolveAttempts: Int = DEFAULT_MAX_RESOLVE_ATTEMPTS,
+    /** Orders the other sources of a "Lecture auto" session, which the player walks on its own. */
+    private val rankForAuto: (List<StreamSource>) -> List<StreamSource> = { it },
 ) {
     /** The adjacent episode itself, or null; loads the season's episodes when they are missing. */
     suspend fun adjacentEpisode(current: PlaybackRequest, direction: EpisodeDirection): Pair<Season, Episode>? {
@@ -52,7 +54,8 @@ class EpisodeContinuation(
         val found = searchSources(providerManager.streams(media, season, target), current.source)
             ?: return ContinuationResult.Unavailable("Aucune source trouvée pour l’épisode ${target.number}.")
         val (chosen, others) = found
-        val candidates = listOf(chosen) + others.filterNot { it.sameAs(chosen) }
+        val rest = others.filterNot { it.sameAs(chosen) }
+        val candidates = listOf(chosen) + if (current.auto) rankForAuto(rest) else rest
         var lastError: ProviderError? = null
         for (candidate in candidates.take(maxResolveAttempts)) {
             when (val resolved = providerManager.resolve(candidate)) {
@@ -64,6 +67,7 @@ class EpisodeContinuation(
                         source = resolved.value,
                         alternatives = candidates.filterNot { it.sameAs(candidate) },
                         startPositionMs = resumePositionMs(media, season, target),
+                        auto = current.auto,
                     ),
                 )
                 is ProviderResult.Failure -> lastError = resolved.error

@@ -107,6 +107,25 @@ class AppContainer(context: Context) {
 
     val playerPreferences = PlayerPreferences(appContext)
 
+    /** Whether there is a network that offers Internet access; true when that cannot be told. */
+    fun isOnline(): Boolean = hasNetwork(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+
+    /**
+     * Whether Android has checked that this network reaches the Internet. Filtered networks may never pass
+     * that check while streams work, so this only decides whether a failure is held against a source.
+     */
+    fun isNetworkValidated(): Boolean = hasNetwork(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+    private fun hasNetwork(capability: Int): Boolean {
+        val connectivity = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val network = connectivity.activeNetwork ?: return false
+        return connectivity.getNetworkCapabilities(network)?.hasCapability(capability) == true
+    }
+
+    /** Which sources played or failed to start, for the order of the list and "Lecture auto". */
+    val sourceMemory: com.darkflix.tv.playback.SourceMemory =
+        com.darkflix.tv.playback.SharedPreferencesSourceMemory(appContext)
+
     internal val appUpdates = AppUpdateManager(
         context = appContext,
         httpClient = httpClient,

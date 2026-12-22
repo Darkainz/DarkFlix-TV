@@ -13,6 +13,7 @@ import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlaybackTarget
 import com.darkflix.tv.playback.PlaybackTargetLoader
 import com.darkflix.tv.playback.PlaybackTargetResult
+import com.darkflix.tv.playback.SourceMemory
 import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.playback.sameAs
@@ -24,8 +25,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Sources of one provider, best first. */
 data class SourceGroup(val providerId: String, val providerName: String, val sources: List<StreamSource>)
@@ -71,6 +74,11 @@ class SourcesViewModel(
     private val sessions: PlaybackSessionStore,
     /** Preferred audio language, used to rank sources ("fr", "ja"...). */
     private val preferredLanguage: () -> String?,
+    /** What played or failed before: it reorders the list and drives "Lecture auto". */
+    private val memory: SourceMemory = SourceMemory.None,
+    private val isOnline: () -> Boolean = { true },
+    /** A failure is only remembered against a source on a network known to reach the Internet. */
+    private val isValidated: () -> Boolean = isOnline,
 ) : ViewModel() {
     private val loader = PlaybackTargetLoader(library::media, providerManager)
     private val _state = MutableStateFlow(SourcesUiState())
@@ -116,6 +124,74 @@ class SourcesViewModel(
 
     fun setResume(resume: Boolean) = _state.update { it.copy(resume = resume) }
 
+    /**
+     * "Lecture auto": waits for the search (a short while once something is playable), ranks every source
+     * with what played or failed before, and opens a session on the first one that resolves. The other
+     * sources stay as alternatives in that order, so the player can move down the list on its own.
+     */
+    fun playAuto() {
+        val current = _state.value
+        val target = current.target ?: return
+        if (current.resolvingKey != null) return
+        _state.update { it.copy(resolvingKey = AUTO_KEY, resolveError = null) }
+        resolveJob = viewModelScope.launch {
+            _state.first { !it.searching || it.allSources.any(StreamSource::isPlayable) }
+            withTimeoutOrNull(AUTO_WAIT_MS) { _state.first { !it.searching } }
+            val ranked = SourceRanking.rank(
+                _state.value.allSources.filter { it.isPlayable },
+                preferredLanguage(),
+                memory::score,
+            )
+            var lastError: String? = null
+            val failed = mutableSetOf<String>()
+            for (candidate in ranked.take(MAX_AUTO_ATTEMPTS)) {
+                when (val resolved = providerManager.resolve(candidate)) {
+                    is ProviderResult.Success -> {
+                        val rest = ranked.filter { !it.sameAs(candidate) && it.key !in failed }
+                        openSession(target, resolved.value, rest, auto = true)
+                        return@launch
+                    }
+                    is ProviderResult.Failure -> {
+                        if (!isOnline()) {
+                            _state.update { it.copy(resolvingKey = null, resolveError = "Pas de connexion Internet.") }
+                            return@launch
+                        }
+                        if (isValidated()) memory.recordFailure(candidate)
+                        failed += candidate.key
+                        lastError = "${candidate.label} : ${resolved.error.message}"
+                    }
+                    ProviderResult.Unsupported -> failed += candidate.key
+                }
+            }
+            _state.update {
+                it.copy(
+                    resolvingKey = null,
+                    resolveError = lastError ?: "Aucune source n’a pu être préparée.",
+                )
+            }
+        }
+    }
+
+    private suspend fun openSession(
+        target: PlaybackTarget,
+        source: StreamSource,
+        alternatives: List<StreamSource>,
+        auto: Boolean,
+    ) {
+        val request = PlaybackRequest(
+            media = target.media,
+            season = target.season,
+            episode = target.episode,
+            source = source,
+            alternatives = alternatives,
+            startPositionMs = _state.value.startPositionMs,
+            auto = auto,
+        )
+        markViewed(target)
+        val key = sessions.put(request)
+        _state.update { it.copy(resolvingKey = null, playSessionKey = key) }
+    }
+
     /** Resolves [source] and opens a playback session with every other source as alternatives. */
     fun select(source: StreamSource) {
         val current = _state.value
@@ -124,20 +200,12 @@ class SourcesViewModel(
         _state.update { it.copy(resolvingKey = source.key, resolveError = null) }
         resolveJob = viewModelScope.launch {
             when (val resolved = providerManager.resolve(source)) {
-                is ProviderResult.Success -> {
-                    val latest = _state.value
-                    val request = PlaybackRequest(
-                        media = target.media,
-                        season = target.season,
-                        episode = target.episode,
-                        source = resolved.value,
-                        alternatives = latest.allSources.filter { it.isPlayable && !it.sameAs(source) },
-                        startPositionMs = latest.startPositionMs,
-                    )
-                    markViewed(target)
-                    val key = sessions.put(request)
-                    _state.update { it.copy(resolvingKey = null, playSessionKey = key) }
-                }
+                is ProviderResult.Success -> openSession(
+                    target,
+                    resolved.value,
+                    _state.value.allSources.filter { it.isPlayable && !it.sameAs(source) },
+                    auto = false,
+                )
                 is ProviderResult.Failure -> _state.update {
                     it.copy(resolvingKey = null, resolveError = "${source.label} : ${resolved.error.message}")
                 }
@@ -158,7 +226,7 @@ class SourcesViewModel(
     private suspend fun collectStreams(target: PlaybackTarget) {
         val language = preferredLanguage()
         providerManager.streams(target.media, target.season, target.episode).collect { progress ->
-            val groups = SourceRanking.groupByProvider(progress.sources, language).map { (providerId, sources) ->
+            val groups = SourceRanking.groupByProvider(progress.sources, language, memory::score).map { (providerId, sources) ->
                 SourceGroup(providerId, providerName(providerId), sources)
             }
             val failures = progress.failures.map { (providerId, error) -> ProviderFailureUi(providerName(providerId), error.message) }
@@ -187,6 +255,13 @@ class SourcesViewModel(
     private fun providerName(id: String): String = providerManager.provider(id)?.info?.displayName ?: id
 
     companion object {
+        /** [SourcesUiState.resolvingKey] while "Lecture auto" works: no source card carries this key. */
+        const val AUTO_KEY = "auto"
+
+        /** How long "Lecture auto" keeps waiting for slower providers once something is playable. */
+        private const val AUTO_WAIT_MS = 6_000L
+        private const val MAX_AUTO_ATTEMPTS = 6
+
         fun factory(
             mediaId: String,
             seasonId: String?,
@@ -202,6 +277,9 @@ class SourcesViewModel(
                     library = container.library,
                     sessions = container.playbackSessions,
                     preferredLanguage = { container.playerPreferences.settings.value.preferredAudioLanguage },
+                    memory = container.sourceMemory,
+                    isOnline = container::isOnline,
+                    isValidated = container::isNetworkValidated,
                 )
             }
         }

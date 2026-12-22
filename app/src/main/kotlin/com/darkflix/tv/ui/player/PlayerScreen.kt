@@ -125,6 +125,7 @@ private fun PauseOnStop(viewModel: PlayerViewModel) {
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) viewModel.onStop()
+            if (event == Lifecycle.Event.ON_START) viewModel.onStart()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -229,6 +230,9 @@ private fun EmbedContent(
                     // The page's stream is played natively when it can be captured (and did not fail before).
                     // On a phone the source's own player stays on screen.
                     onStreamCaptured = if (!touch && viewModel.canCapture(source)) viewModel::playCaptured else null,
+                    // Only "Lecture auto" moves on by itself, and not while a video that did play is reloading.
+                    onSilent = if (state.request?.auto == true && !resume.reloading) viewModel::skipSilentEmbed else null,
+                    onVideoPlayed = viewModel::recordEmbedSuccess,
                 )
             }
         }

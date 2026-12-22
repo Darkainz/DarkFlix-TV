@@ -42,13 +42,23 @@ object SourceRanking {
         else -> null
     }
 
-    /** [sources] best first. */
-    fun rank(sources: List<StreamSource>, preferredLanguage: String?): List<StreamSource> =
+    /**
+     * [sources] best first. [memory] scores what played or failed before: a source that failed recently comes
+     * after every other playable source, web embeds included (it is never dropped), and one that played comes
+     * first among sources of the same kind and language. Quality then breaks ties.
+     */
+    fun rank(
+        sources: List<StreamSource>,
+        preferredLanguage: String?,
+        memory: (StreamSource) -> Int = { 0 },
+    ): List<StreamSource> =
         sources.withIndex()
             .sortedWith(
                 compareBy<IndexedValue<StreamSource>> { if (it.value.isPlayable) 0 else 1 }
+                    .thenBy { if (memory(it.value) < 0) 1 else 0 }
                     .thenBy { if (it.value.kind == StreamKind.WEB_EMBED) 1 else 0 }
                     .thenBy { if (matchesLanguage(it.value, preferredLanguage)) 0 else 1 }
+                    .thenBy { if (memory(it.value) > 0) 0 else 1 }
                     .thenByDescending { qualityHeight(it.value.qualityLabel) }
                     .thenBy { it.index },
             )
@@ -58,8 +68,12 @@ object SourceRanking {
      * Sources grouped by provider for display. Groups are ordered by their best source, so the first
      * source of the first group is the overall best one.
      */
-    fun groupByProvider(sources: List<StreamSource>, preferredLanguage: String?): List<Pair<String, List<StreamSource>>> {
-        val ranked = rank(sources, preferredLanguage)
+    fun groupByProvider(
+        sources: List<StreamSource>,
+        preferredLanguage: String?,
+        memory: (StreamSource) -> Int = { 0 },
+    ): List<Pair<String, List<StreamSource>>> {
+        val ranked = rank(sources, preferredLanguage, memory)
         return ranked.groupBy { it.providerId }.toList()
     }
 }
