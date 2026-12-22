@@ -560,6 +560,64 @@ class MovixProviderTest {
         }
     }
 
+    /** Streams of the movie when the API answers [answers] by path prefix and 404 elsewhere. */
+    private suspend fun movieSources(answers: (path: String) -> String?): List<StreamSource> {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                answers(request.path.orEmpty())?.let { MockResponse().setBody(it) }
+                    ?: MockResponse().setResponseCode(404)
+        }
+        server.start()
+        return try {
+            val providerContext = providerContext(server)
+            val api = MovixApi(providerContext, testApiBaseResolver = { server.url("/").toString().trimEnd('/') })
+            (MovixProvider(providerContext, api).streams(movieRequest()) as ProviderResult.Success).value
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `KissKH gives direct streams with plain subtitles once the title is retrieved`() = runTest {
+        var calls = 0
+        val sources = movieSources { path ->
+            if (!path.startsWith("/api/kisskh/movie/603")) return@movieSources null
+            if (calls++ == 0) return@movieSources """{"code":"retrieval_in_progress"}"""
+            """{"sources":[{"type":"hls","url":"https://cdn.example/a.m3u8"},{"type":"dash","url":"https://cdn.example/a.mpd"}],
+               "subtitles":[
+                 {"lang":"en","label":"English","proxyUrl":"https://sub.example/en.srt","cipher":{"mode":"none"}},
+                 {"lang":"fr","label":"French","format":"srt","proxyUrl":"https://sub.example/proxy?f=1","cipher":{"mode":"none"}},
+                 {"lang":"km","label":"Khmer","proxyUrl":"https://sub.example/km.srt","cipher":{"mode":"aes"}}]}"""
+        }
+
+        val source = sources.single()
+        assertEquals("Movix · KissKH", source.label)
+        assertEquals(StreamKind.HLS, source.kind)
+        assertEquals("VOSTFR", source.language)
+        assertEquals(listOf("fr", "en"), source.subtitles.map { it.language })
+        assertEquals("application/x-subrip", source.subtitles.first().mimeType)
+        assertTrue(source.headers.isEmpty())
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `Vodix sources open its own player page`() = runTest {
+        val sources = movieSources { path ->
+            if (!path.startsWith("/api/vodix/movie/603")) return@movieSources null
+            """{"base":"https://vodix.example","sources":[
+               {"code":"abcd1234","quality":"2160p","language":"MULTi"},
+               {"code":"../x","quality":"720p","language":"VF"}]}"""
+        }
+
+        val source = sources.single()
+        assertEquals("https://vodix.example/e/abcd1234", source.url)
+        assertEquals(StreamKind.WEB_EMBED, source.kind)
+        assertEquals("MULTI", source.language)
+        assertEquals("2160p", source.qualityLabel)
+        assertEquals(setOf("vodix.example"), source.navigationAllowedHosts)
+    }
+
     private fun providerContext(
         server: MockWebServer,
         httpClient: OkHttpClient = OkHttpClient(),

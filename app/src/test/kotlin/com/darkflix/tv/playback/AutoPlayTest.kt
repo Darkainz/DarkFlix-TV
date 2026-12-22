@@ -81,6 +81,27 @@ class AutoPlayTest {
     }
 
     @Test
+    fun `an original version with no French comes after French web players for a French viewer`() {
+        val original = source("a", "original", language = "VO")
+        val dubbedEmbed = source("a", "dubbed", language = "VF", kind = StreamKind.WEB_EMBED)
+
+        assertEquals(listOf("dubbed", "original"), SourceRanking.rank(listOf(original, dubbedEmbed), "fr").map { it.id })
+        assertEquals(listOf("original", "dubbed"), SourceRanking.rank(listOf(original, dubbedEmbed), "en").map { it.id })
+        assertEquals("VO", PlaybackFormatting.languageLabel("VO"))
+    }
+
+    @Test
+    fun `the next episode does not drop a French viewer on an original version`() {
+        val current = source("a", "previous", language = "VOSTFR")
+        val original = source("a", "original", language = "VO")
+        val dubbedEmbed = source("a", "dubbed", language = "VF", kind = StreamKind.WEB_EMBED)
+
+        val decision = EpisodeNavigation.decide(listOf(original, dubbedEmbed), emptySet(), done = true, current = current)
+
+        assertEquals("dubbed", (decision as ContinuationDecision.Pick).source.id)
+    }
+
+    @Test
     fun `lecture auto skips a source that does not resolve and opens an auto session on the next one`() = runTest(dispatcher) {
         val library = LibraryRepository(FakeLibraryDao())
         library.remember(movie)
