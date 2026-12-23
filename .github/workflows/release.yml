@@ -88,7 +88,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="$(printf '%s\n\n%s\n\nSHA-256: `%s`\n' \
-            "Install \`${APK}\` (Android 6.0 or later). On first launch, enter your free TMDB read access token." \
+            "Install \`${APK}\` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries." \
             "DarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation." \
             "$(cut -d' ' -f1 "${APK}.sha256")")"
           gh release create "${GITHUB_REF_NAME}" "${APK}" "${APK}.sha256" latest.json \
