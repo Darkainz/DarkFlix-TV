@@ -29,6 +29,7 @@ import com.darkflix.tv.playback.FallbackResult
 import com.darkflix.tv.playback.Media3Tracks
 import com.darkflix.tv.playback.PlaybackErrors
 import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
@@ -239,6 +240,12 @@ class PlayerViewModel internal constructor(
     }
 
     /** Whether the page of [source] may hand its stream over to the native player. */
+    /**
+     * Where a web page opened now must start: the saved progress on the first open (the state only gets it
+     * once the player attaches), or where the previous source or the captured stream was.
+     */
+    fun embedStartPositionMs(): Long = lastPositionMs
+
     fun canCapture(source: com.darkflix.tv.provider.StreamSource): Boolean =
         source.kind == StreamKind.WEB_EMBED && source.key != captureDisabledKey
 
@@ -459,6 +466,23 @@ class PlayerViewModel internal constructor(
         if (request.source.kind != StreamKind.WEB_EMBED) return
         startedSources += startedKey(request)
         sourceMemory.recordSuccess(request.source)
+    }
+
+    /**
+     * Where the embedded page's own video is: kept like the native player's position, so the title resumes
+     * there (in the page, in the captured stream or in the next source) and is saved every few seconds.
+     */
+    fun reportEmbedPosition(from: PlaybackRequest?, playback: EmbedPlayback) {
+        val request = _state.value.request ?: return
+        if (handedOver || request.source.kind != StreamKind.WEB_EMBED) return
+        // The previous page can still report after a change of episode or source: not this request's.
+        if (from == null || from.source.key != request.source.key || from.episode?.id != request.episode?.id) return
+        if (!PlaybackFormatting.isKnownDuration(playback.durationMs)) return
+        lastPositionMs = playback.positionMs.coerceAtLeast(0L)
+        lastDurationMs = playback.durationMs
+        if (savePolicy.shouldSaveOnTick(clock(), playback.isPlaying, lastPositionMs, lastDurationMs)) {
+            saveProgress(forced = false)
+        }
     }
 
     private fun startedKey(request: PlaybackRequest) = "${request.episode?.id}/${request.source.key}"
@@ -1080,7 +1104,8 @@ class PlayerViewModel internal constructor(
     private fun saveProgress(forced: Boolean) {
         if (handedOver) return
         val request = _state.value.request ?: return
-        if (request.source.kind == StreamKind.WEB_EMBED) return
+        // A web page's position is only known once its video reported one (see [reportEmbedPosition]):
+        // until then the duration is unknown and nothing is saved.
         val position = lastPositionMs
         val duration = lastDurationMs
         if (forced && !savePolicy.shouldSaveForced(position, duration)) return
@@ -1097,7 +1122,7 @@ class PlayerViewModel internal constructor(
         }
     }
 
-    /** Web embeds expose no position: only record that the title was opened. */
+    /** Records that the title was opened: its position is saved only once the page's video reports one. */
     private fun markEmbedViewed(request: PlaybackRequest) {
         applicationScope.launch {
             try {

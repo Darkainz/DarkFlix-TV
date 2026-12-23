@@ -18,8 +18,13 @@ import com.darkflix.tv.provider.StreamRequest
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.provider.SubtitleTrack
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -38,7 +43,6 @@ import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 
 enum class MovixCatalog(val displayName: String) {
-    PURSTREAM("PurStream"),
     FSTREAM("FStream"),
     WIFLIX("Lynx"),
     CPASMAL("Cpasmal"),
@@ -265,7 +269,6 @@ class MovixApi internal constructor(
         val stats = CatalogStats()
         val routeCatalogs = if (isMovie) {
             listOf(
-                MovixCatalog.PURSTREAM,
                 MovixCatalog.FSTREAM,
                 MovixCatalog.WIFLIX,
                 MovixCatalog.CPASMAL,
@@ -277,7 +280,6 @@ class MovixApi internal constructor(
             ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
         } else if (season != null && episode != null) {
             listOf(
-                MovixCatalog.PURSTREAM,
                 MovixCatalog.FSTREAM,
                 MovixCatalog.WIFLIX,
                 MovixCatalog.CPASMAL,
@@ -345,8 +347,6 @@ class MovixApi internal constructor(
         catalogs.map { catalog ->
             async {
                 val sources = when (catalog) {
-                    MovixCatalog.PURSTREAM ->
-                        purstream(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.FSTREAM ->
                         fstream(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.WIFLIX ->
@@ -496,36 +496,6 @@ class MovixApi internal constructor(
         apiBase = next
         Log.i(TAG, "Retrying Movix API on host=${URI(next).host}")
         next
-    }
-
-    private suspend fun purstream(
-        base: String,
-        tmdbId: Long,
-        isMovie: Boolean,
-        season: Int?,
-        episode: Int?,
-        stats: CatalogStats,
-    ): List<StreamSource> {
-        val path = if (isMovie) "/api/purstream/movie/$tmdbId/stream"
-        else "/api/purstream/tv/$tmdbId/stream?season=$season&episode=$episode"
-        val payload = getJson(base, path, stats) ?: return emptyList()
-        // Probes run side by side and each is capped, so several dead links cannot eat the whole stream timeout.
-        return coroutineScope {
-            payload.array("sources").map { node ->
-                async {
-                    val obj = node as? JsonObject ?: return@async null
-                    val name = obj.string("name").orEmpty()
-                    val server = name.substringBefore("|").trim().ifBlank { null }
-                    val url = obj.string("url") ?: return@async null
-                    val format = obj.string("format")
-                    val kind = classifyKind(url, format)
-                    if (kind == StreamKind.HLS &&
-                        withTimeoutOrNull(PROBE_TIMEOUT_MS) { isReachable(url, "https://api.movix.ninja/") } != true
-                    ) return@async null
-                    toSource("Bravo", url, name, languageFromName(name), server, format)
-                }
-            }.awaitAll().filterNotNull()
-        }
     }
 
     internal suspend fun isReachable(url: String, referer: String, origin: String? = null): Boolean {
@@ -848,6 +818,11 @@ class MovixApi internal constructor(
         }.orEmpty()
     }
 
+    /**
+     * The players Movix's watch page lists first ("Lecteur Movix 1", "Lecteur Movix 2", SeekStreaming), plus any
+     * other link of the same list. The JSON gives only addresses: language and quality are read from the
+     * release name the hoster shows for the file, when it answers in time.
+     */
     private suspend fun links(
         base: String,
         tmdbId: Long,
@@ -857,26 +832,150 @@ class MovixApi internal constructor(
         stats: CatalogStats,
     ): List<StreamSource> {
         val payload = getJson(base, "/api/links/" + (if (isMovie) "movie" else "tv") + "/$tmdbId", stats) ?: return emptyList()
-        if (isMovie) {
-            val data = payload["data"] as? JsonObject ?: return emptyList()
-            return community(data["links"])
+        val urls = if (isMovie) {
+            linkUrls((payload["data"] as? JsonObject)?.get("links"))
+        } else {
+            payload.array("data").flatMap { node ->
+                val obj = node as? JsonObject ?: return@flatMap emptyList()
+                if (obj.string("season_number") == season.toString() &&
+                    obj.string("episode_number") == episode.toString()
+                ) linkUrls(obj["links"]) else emptyList()
+            }
         }
-        return payload.array("data").flatMap { node ->
-            val obj = node as? JsonObject ?: return@flatMap emptyList()
-            if (obj.string("season_number") == season.toString() &&
-                obj.string("episode_number") == episode.toString()
-            ) community(obj["links"]) else emptyList()
+        return coroutineScope {
+            urls.distinct().map { url -> async { movixPlayer(url) } }.awaitAll().filterNotNull()
         }
     }
 
-    private fun community(links: JsonElement?): List<StreamSource> {
-        val array = links as? JsonArray ?: return emptyList()
-        return array.mapNotNull { node ->
-            val url = if (node is JsonPrimitive) node.content
-            else (node as? JsonObject)?.string("url")
-            toSource("Community", url, "Auto", "?", null)
+    private fun linkUrls(links: JsonElement?): List<String> =
+        (links as? JsonArray)?.mapNotNull { node ->
+            if (node is JsonPrimitive) node.content else (node as? JsonObject)?.string("url")
+        }.orEmpty()
+
+    private suspend fun movixPlayer(url: String): StreamSource? {
+        val host = runCatching { URI(url.trim()).host }.getOrNull()?.lowercase()?.removePrefix("www.")
+        val player = host?.let(::movixPlayerOf)
+            ?: return toSource("Community", url, "Auto", "?", host)
+        val release = release(player, url)
+        val source = toSource(player.label, url, release?.let(::releaseQuality), release?.let(::releaseLanguage))
+            ?: return null
+        return source.copy(navigationAllowedHosts = source.navigationAllowedHosts + player.extraHosts)
+    }
+
+    internal enum class MovixPlayer(val label: String, val extraHosts: Set<String> = emptySet()) {
+        ORIGIN("Lecteur Movix 1"),
+        BYSE("Lecteur Movix 2"),
+
+        // The SeekStreaming page sends itself on to its video host.
+        SEEK("SeekStreaming", setOf("turboembed.com")),
+    }
+
+    internal fun movixPlayerOf(host: String): MovixPlayer? = when {
+        host == "embedorigin.cc" -> MovixPlayer.ORIGIN
+        host == "bysebuho.com" -> MovixPlayer.BYSE
+        host == "embedseek.com" || host.endsWith(".embedseek.com") -> MovixPlayer.SEEK
+        else -> null
+    }
+
+    /** Release names already read, by player address: a later visit labels the player at once. */
+    private val releaseNames = ConcurrentHashMap<String, String>()
+
+    /** Lookups still under way: they outlive a list that stopped waiting for them. */
+    private val pendingReleases = HashMap<String, Deferred<String?>>()
+    private val lookupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * The release name of [url], waited for [DETAILS_TIMEOUT_MS] at most so a slow hoster does not hold back
+     * the list. A hoster that answers later is still read, and its name kept for the next visit.
+     */
+    private suspend fun release(player: MovixPlayer, url: String): String? {
+        releaseNames[url]?.let { return it }
+        // Android 6 has no computeIfAbsent: the map is guarded by hand.
+        val lookup = synchronized(pendingReleases) { pendingReleases.getOrPut(url) { releaseLookup(player, url) } }
+        lookup.start()
+        return withTimeoutOrNull(DETAILS_TIMEOUT_MS) { lookup.await() }
+    }
+
+    /** Started by [release] once it is registered, so it cannot finish before and leave a stale entry. */
+    private fun releaseLookup(player: MovixPlayer, url: String): Deferred<String?> =
+        lookupScope.async(start = CoroutineStart.LAZY) {
+            try {
+                releaseName(player, url)?.also { name ->
+                    if (releaseNames.size < MAX_RELEASE_NAMES) releaseNames[url] = name
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                null
+            } finally {
+                synchronized(pendingReleases) { pendingReleases.remove(url) }
+            }
+        }
+
+    /** The file name the hoster shows for this video, such as "Dune.2021.MULTi.TRUEFRENCH.1080p.WEB-DL". */
+    private suspend fun releaseName(player: MovixPlayer, url: String): String? {
+        val code = Regex("""/e/([A-Za-z0-9]{4,64})(?:[/?#]|$)""").find(url)?.groupValues?.get(1) ?: return null
+        return when (player) {
+            MovixPlayer.ORIGIN -> lookup(browserRequest("https://embedorigin.cc/e/$code", "text/html"))
+                ?.let(::releaseFromPage)
+            MovixPlayer.BYSE -> lookup(browserRequest("https://bysebuho.com/api/videos/$code/embed/details", "application/json"))
+                ?.let { body ->
+                    runCatching { json.parseToJsonElement(body).jsonObject.string("title") }.getOrNull()
+                }?.takeIf(::looksLikeRelease)
+            MovixPlayer.SEEK -> null
         }
     }
+
+    /** The page carries several "title" values (the site's own title among them): the release is the tagged one. */
+    internal fun releaseFromPage(page: String): String? =
+        Regex(""""title"\s*:\s*"([^"]{3,300})"""").findAll(page.replace("\\\"", "\""))
+            .map { it.groupValues[1] }
+            .firstOrNull(::looksLikeRelease)
+
+    /**
+     * The blocking call itself is capped, longer than the list waits ([release] stops waiting first): a
+     * stalled hoster would otherwise hold a thread up to the shared client's own limit.
+     */
+    private suspend fun lookup(request: Request): String? =
+        executeResponse(request, client = lookupClient)
+            ?.takeIf { (code, body) -> code in 200..299 && body.isNotBlank() }?.second
+
+    private val lookupClient by lazy {
+        httpClient.newBuilder().callTimeout(LOOKUP_CALL_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+    }
+
+    private fun looksLikeRelease(name: String): Boolean = releaseQuality(name) != null || releaseLanguage(name) != "?"
+
+    /**
+     * Only real heights count, as whole tokens: a year followed by a word ("2010 Partie 1", "1999 PROPER")
+     * or a codec ("x264") is not a resolution.
+     */
+    internal fun releaseQuality(name: String): String? {
+        val tags = releaseTags(name).uppercase()
+        Regex("(?<![A-Z0-9])(4320|2160|1440|1080|720|576|540|480)[PI](?![A-Z0-9])").find(tags)?.let {
+            return "${it.groupValues[1]}p"
+        }
+        return if (Regex("(?<![A-Z0-9])(4K|UHD)(?![A-Z0-9])").containsMatchIn(tags)) "2160p" else null
+    }
+
+    /** Language tags read after the title, so a title word ("The French Dispatch") is not taken for one. */
+    internal fun releaseLanguage(name: String): String = languageFromName(releaseTags(name))
+
+    /** The part after the year or the SxxEyy mark, where release tags live; the whole name when neither is there. */
+    private fun releaseTags(name: String): String {
+        val mark = Regex("""(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])|(?<![A-Za-z0-9])S[0-9]{1,2}E[0-9]{1,3}""", RegexOption.IGNORE_CASE)
+            .find(name) ?: return name
+        return name.substring(mark.range.last + 1)
+    }
+
+    private fun browserRequest(url: String, accept: String): Request =
+        Request.Builder()
+            .url(url)
+            .header("Accept", accept)
+            .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
+            .header("Referer", "https://movix.ninja/")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+            .build()
 
     private fun players(source: String, languages: JsonElement?, episode: Int? = null): List<StreamSource> {
         val languageObject = languages as? JsonObject ?: return emptyList()
@@ -1032,9 +1131,22 @@ class MovixApi internal constructor(
         }
 
     internal fun languageFromName(name: String): String =
-        listOf("MULTI", "VOSTFR", "VF", "VO").firstOrNull { tag ->
+        listOf(
+            "MULTI" to "MULTI",
+            "VOSTFR" to "VOSTFR",
+            "SUBFRENCH" to "VOSTFR",
+            "VF" to "VF",
+            "VF2" to "VF",
+            "VFF" to "VF",
+            "VFF2" to "VF",
+            "VFI" to "VF",
+            "VFQ" to "VF",
+            "TRUEFRENCH" to "VF",
+            "FRENCH" to "VF",
+            "VO" to "VO",
+        ).firstOrNull { (tag, _) ->
             Regex("(?<![A-Z0-9])$tag(?![A-Z0-9])").containsMatchIn(name.uppercase())
-        } ?: "?"
+        }?.second ?: "?"
 
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.let { it.content.takeIf { content -> content.isNotBlank() } }
@@ -1049,7 +1161,9 @@ class MovixApi internal constructor(
 
     private companion object {
         const val TAG = "DarkFlixMovix"
-        const val PROBE_TIMEOUT_MS = 8_000L
+        const val DETAILS_TIMEOUT_MS = 4_000L
+        const val LOOKUP_CALL_TIMEOUT_MS = 15_000L
+        const val MAX_RELEASE_NAMES = 500
         const val SEGMENT_TIMEOUT_MS = 5_000L
         const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
         const val KISSKH_ATTEMPTS = 4

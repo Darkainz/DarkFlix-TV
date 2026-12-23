@@ -19,9 +19,12 @@ import androidx.compose.runtime.SideEffect
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.playback.EmbedPlayback
+import com.darkflix.tv.playback.EmbedResume
 import androidx.webkit.JavaScriptReplyProxy
 import android.os.SystemClock
 import android.view.View
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.CookieManager
@@ -134,6 +137,11 @@ fun EmbeddedWebPlayer(
     onSilent: ((stillSilent: () -> Boolean) -> Unit)? = null,
     /** Called once when the page's video has played long enough to count as working. */
     onVideoPlayed: () -> Unit = {},
+    /**
+     * Where the title's own video is, about twice a second, once it is where it should start: never an
+     * advert, nor the start of the page before the resume seek lands.
+     */
+    onPosition: (EmbedPlayback) -> Unit = {},
     /** Shortest video that can be the title itself (see [EmbedPlayback.contentMinDurationMs]). */
     contentMinDurationMs: Long = EmbedPlayback.FULL_LENGTH_MS,
 ) {
@@ -167,6 +175,7 @@ fun EmbeddedWebPlayer(
     SideEffect {
         remote.onSettings = onSettings
         remote.onChooseSource = onChooseSource
+        remote.onPosition = onPosition
         remote.apply(playerSettings)
     }
     val panelOpen = remote.menu != WebMenu()
@@ -369,7 +378,51 @@ private class RemoteWebView(
         ) {
             remote.viewerActed = true
         }
-        return (!touchMode && remote.handleKey(event.keyCode, event)) || super.dispatchKeyEvent(event)
+        if (!touchMode && remote.handleKey(event.keyCode, event)) return true
+        val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        if (!touchMode && ok && !remote.controlsVideo()) return pressOk(event)
+        return super.dispatchKeyEvent(event)
+    }
+
+    private var okDown = false
+
+    /**
+     * The viewer's OK while no video is under the remote: a control of the page that has the focus gets it as
+     * usual; otherwise the middle of the page is tapped, as a finger would, since a D-pad cannot reach a play
+     * button or a "click to verify you are human" check that is not focusable. Only ever on the viewer's press.
+     */
+    private fun pressOk(event: KeyEvent): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> okDown = true
+            KeyEvent.ACTION_UP -> if (okDown) {
+                okDown = false
+                val keyCode = event.keyCode
+                evaluateJavascript(EmbedHardening.FOCUSED_CONTROL_SCRIPT) { focused ->
+                    if (focused == "true") {
+                        super@RemoteWebView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                        super@RemoteWebView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                    } else {
+                        tapMiddle()
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private fun tapMiddle() {
+        if (width == 0 || height == 0) return
+        val x = width / 2f
+        val y = height / 2f
+        val downAt = SystemClock.uptimeMillis()
+        val touch = { action: Int ->
+            val motion = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x, y, 0)
+            motion.source = InputDevice.SOURCE_TOUCHSCREEN
+            dispatchTouchEvent(motion)
+            motion.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        postDelayed({ touch(MotionEvent.ACTION_UP) }, TAP_MS)
     }
 }
 
@@ -394,8 +447,9 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     var audios by mutableStateOf(EmbedTracks())
         private set
 
-    /** Where to go back to after a reload; 0 once dealt with. */
-    private var pendingResumeMs = resume.positionMs
+    /** Takes the video back to [WebResume.positionMs]: the saved progress, or where a reload left it. */
+    private val resumer = EmbedResume(resume.positionMs)
+    var onPosition: (EmbedPlayback) -> Unit = {}
     var menu by mutableStateOf(WebMenu())
         private set
     var speed by mutableStateOf(resume.speed)
@@ -476,15 +530,6 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                 if (selects) {
                     tracks = EmbedTracks()
                     audios = EmbedTracks()
-                    // Once, and only forward: the page may already resume on its own.
-                    // Settled by the first video that can hold the position (an advert cannot).
-                    val target = pendingResumeMs
-                    if (target < report.durationMs || report.durationMs >= SHORT_VIDEO_MS) {
-                        if (target < report.durationMs && target - report.positionMs > RESUME_TOLERANCE_MS) {
-                            reply.postMessage(EmbedRemote.seek(target - report.positionMs))
-                        }
-                        pendingResumeMs = 0L
-                    }
                     resume.reloading = false
                     reply.postMessage(if (muted) EmbedRemote.MUTE else EmbedRemote.UNMUTE)
                     reply.postMessage(EmbedRemote.fit(settings.videoFit.css))
@@ -493,13 +538,23 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                 frame = reply
                 lastReportAt = now
                 playback = report
-                if (pendingResumeMs == 0L) resume.positionMs = report.positionMs
+                // Asked on every report, not only when the frame is chosen: an advert may play first in the
+                // very frame that then plays the title.
+                resumer.seekFor(report, now, contentMinDurationMs)?.let { reply.postMessage(EmbedRemote.seek(it)) }
+                resumer.keep(report, now)?.let { position ->
+                    resume.positionMs = position
+                    // An advert's position is not the title's.
+                    if (report.isContent(contentMinDurationMs)) onPosition(report.copy(positionMs = position))
+                }
                 reports++
             }
         }
         WebViewCompat.addDocumentStartJavaScript(view, EmbedRemote.SCRIPT, setOf("*"))
         canSeeVideo = true
     }
+
+    /** A frame's video is reporting: the remote drives it rather than the page. */
+    fun controlsVideo(): Boolean = frame != null && SystemClock.elapsedRealtime() - lastReportAt <= STALE_REPORT_MS
 
     /** The frame stopped reporting: its state is no longer shown. */
     fun expire() {
@@ -856,8 +911,10 @@ private const val HINT_VISIBLE_MS = 4_000L
 private const val REMOTE_BAR_VISIBLE_MS = 4_000L
 private const val STALE_REPORT_MS = 2_000L
 private const val MENU_VISIBLE_MS = 8_000L
-private const val RESUME_TOLERANCE_MS = 5_000L
 private const val SHORT_VIDEO_MS = EmbedPlayback.FULL_LENGTH_MS
+
+/** How long the finger stays down when the remote's OK taps the page. */
+private const val TAP_MS = 60L
 
 private val AUTOPLAY_SCRIPT = """
     (() => {
