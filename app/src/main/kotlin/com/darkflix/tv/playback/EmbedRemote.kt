@@ -1,7 +1,41 @@
 package com.darkflix.tv.playback
 
 /** State of the video found inside an embedded page. */
-data class EmbedPlayback(val positionMs: Long, val durationMs: Long, val isPlaying: Boolean)
+data class EmbedPlayback(val positionMs: Long, val durationMs: Long, val isPlaying: Boolean) {
+    /** Long enough to be the film or the episode itself ([contentMinDurationMs]): shorter is likely an advert. */
+    fun isContent(minDurationMs: Long): Boolean = durationMs >= minDurationMs
+
+    companion object {
+        /** A video this long is a film or an episode, whatever the title's runtime. */
+        const val FULL_LENGTH_MS = 10 * 60_000L
+
+        /** Shorter than this is taken for an advert even when the title is short. */
+        const val MIN_CONTENT_MS = 2 * 60_000L
+
+        /**
+         * The shortest video that can be the title itself: half its runtime when known, so a five-minute
+         * episode counts. Unknown, a film needs [FULL_LENGTH_MS] and an episode, which may be a short one,
+         * [MIN_CONTENT_MS].
+         */
+        fun contentMinDurationMs(runtimeMinutes: Int?, isEpisode: Boolean = false): Long =
+            runtimeMinutes?.takeIf { it > 0 }?.let { (it * 60_000L / 2).coerceIn(MIN_CONTENT_MS, FULL_LENGTH_MS) }
+                ?: if (isEpisode) MIN_CONTENT_MS else FULL_LENGTH_MS
+
+        /**
+         * "Lecture auto" gives up on a page when, after a while, the title's video never played and the
+         * viewer did nothing. An advert or a player held behind a check ("go to the site for the CAPTCHA")
+         * shows a video too, so a video alone does not count; sound only counts when no video was seen, for a
+         * player drawn where the page script cannot look.
+         */
+        fun isStuck(
+            failed: Boolean,
+            viewerActed: Boolean,
+            fullLengthPlayed: Boolean,
+            sawVideo: Boolean,
+            soundPlaying: Boolean,
+        ): Boolean = !failed && !viewerActed && !fullLengthPlayed && (sawVideo || !soundPlaying)
+    }
+}
 
 /** Subtitle or audio tracks of the page's video; [active] is -1 when none is shown. */
 data class EmbedTracks(val labels: List<String> = emptyList(), val active: Int = -1)
