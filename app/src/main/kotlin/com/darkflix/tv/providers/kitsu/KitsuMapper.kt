@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.kitsu
 
+import com.darkflix.tv.R
+import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.ExternalIds
 import com.darkflix.tv.domain.model.Media
@@ -14,14 +16,26 @@ internal object KitsuMapper {
 
     fun isFilm(attributes: KitsuAttributes) = attributes.subtype.equals("movie", ignoreCase = true)
 
-    /** French title when Kitsu has one, otherwise the canonical title. */
-    fun title(a: KitsuAttributes): String? =
-        listOf(a.titles["fr_fr"], a.canonicalTitle, a.titles["en"], a.titles["en_jp"], a.titles["en_us"], a.titles["ja_jp"])
-            .firstOrNull { !it.isNullOrBlank() }
+    /**
+     * Title in the app [language] ("fr", "en") when Kitsu has one, otherwise the canonical title. In
+     * English the English title comes first; in French the French one, then the canonical (romaji) one.
+     */
+    fun title(a: KitsuAttributes, language: String = FRENCH): String? = when (language) {
+        ENGLISH -> listOf(a.titles["en"], a.titles["en_us"], a.canonicalTitle, a.titles["en_jp"], a.titles["ja_jp"])
+        else -> listOf(a.titles["fr_fr"], a.canonicalTitle, a.titles["en"], a.titles["en_jp"], a.titles["en_us"], a.titles["ja_jp"])
+    }.firstOrNull { !it.isNullOrBlank() }
 
-    fun toMedia(resource: KitsuResource, categories: List<String> = emptyList(), withSeason: Boolean = false): Media? {
+    private const val FRENCH = "fr"
+    private const val ENGLISH = "en"
+
+    fun toMedia(
+        resource: KitsuResource,
+        categories: List<String> = emptyList(),
+        withSeason: Boolean = false,
+        language: String = FRENCH,
+    ): Media? {
         val a = resource.attributes
-        val title = title(a) ?: return null
+        val title = title(a, language) ?: return null
         val film = isFilm(a)
         val ids = ExternalIds(kitsuId = resource.id)
         val id = ids.canonicalKey(isFilm = false) ?: "$PROVIDER_ID:${resource.id}"
@@ -51,7 +65,7 @@ internal object KitsuMapper {
         return Season(
             id = "$mediaId:s1",
             number = 1,
-            title = if (film) "Film" else "Saison 1",
+            title = if (film) AppStrings.get(R.string.film) else AppStrings.get(R.string.season_number, 1),
             episodes = emptyList(),
             providerId = PROVIDER_ID,
             contentType = if (film) "Film" else "Série",
@@ -62,14 +76,16 @@ internal object KitsuMapper {
         )
     }
 
-    fun toEpisode(resource: KitsuResource, season: Season): Episode? {
+    fun toEpisode(resource: KitsuResource, season: Season, language: String = FRENCH): Episode? {
         val a = resource.attributes
         val number = a.number ?: return null
         return Episode(
             id = "${season.id}:e$number",
             number = number,
-            title = listOf(a.titles["fr_fr"], a.canonicalTitle, a.titles["en_us"], a.titles["en"], a.titles["en_jp"])
-                .firstOrNull { !it.isNullOrBlank() } ?: "Épisode $number",
+            title = when (language) {
+                ENGLISH -> listOf(a.titles["en_us"], a.titles["en"], a.canonicalTitle, a.titles["en_jp"])
+                else -> listOf(a.titles["fr_fr"], a.canonicalTitle, a.titles["en_us"], a.titles["en"], a.titles["en_jp"])
+            }.firstOrNull { !it.isNullOrBlank() } ?: AppStrings.get(R.string.episode_number, number),
             durationMinutes = (a.length ?: a.episodeLength)?.takeIf { it > 0 },
             summary = (a.synopsis ?: a.description).orEmpty(),
             posterUrl = secure(a.thumbnail?.let { it.original ?: it.large ?: it.medium }),

@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.jellyfin
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -42,9 +44,13 @@ class JellyfinProvider(
         supportedTypes = MediaType.entries.toSet(),
         metadataPriority = 50,
         description = "Votre serveur multimédia personnel Jellyfin : vos propres films et séries.",
+        descriptionRes = R.string.provider_jellyfin_description,
         configFields = listOf(
-            ProviderConfigField("serverUrl", "Adresse du serveur", hint = "http://192.168.1.10:8096"),
-            ProviderConfigField("apiKey", "Clé d’API", secret = true, hint = "Tableau de bord › Clés d’API"),
+            ProviderConfigField("serverUrl", "Adresse du serveur", hint = "http://192.168.1.10:8096", labelRes = R.string.provider_jellyfin_server),
+            ProviderConfigField(
+                "apiKey", "Clé d’API", secret = true, hint = "Tableau de bord › Clés d’API",
+                labelRes = R.string.provider_jellyfin_api_key, hintRes = R.string.provider_jellyfin_api_key_hint,
+            ),
         ),
     )
 
@@ -95,7 +101,7 @@ class JellyfinProvider(
         }
         val seasons = if (item["Type"].text() == "Series") loadSeasons(server, ref.itemId).getOrEmpty() else emptyList()
         mediaFrom(server, item, seasons)?.let { ProviderResult.Success(it) }
-            ?: ProviderResult.Failure(ProviderError.NotFound("Ce contenu n’existe pas sur le serveur Jellyfin."))
+            ?: ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.jellyfin_not_found)))
     }
 
     override suspend fun episodes(ref: ProviderRef, season: Season): ProviderResult<List<Episode>> = withServer { server ->
@@ -279,7 +285,7 @@ class JellyfinProvider(
         val apiKey = context.config(JELLYFIN_PROVIDER_ID, "apiKey")?.trim().orEmpty()
         if (rawUrl.isEmpty() || apiKey.isEmpty()) return ProviderResult.Unsupported
         val base = JellyfinServer.normalize(rawUrl)
-            ?: return ProviderResult.Failure(ProviderError.NotConfigured("Adresse du serveur Jellyfin invalide (http:// ou https://)."))
+            ?: return ProviderResult.Failure(ProviderError.NotConfigured(AppStrings.get(R.string.jellyfin_bad_url)))
         return block(JellyfinServer(base, apiKey))
     }
 

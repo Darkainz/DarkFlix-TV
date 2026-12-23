@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,7 +100,7 @@ fun InlineError(
             color = BoneSoft,
             modifier = Modifier.widthIn(max = 520.dp),
         )
-        DarkFlixButton(text = "Réessayer", onClick = onRetry, icon = Icons.Filled.Refresh)
+        DarkFlixButton(text = stringResource(R.string.retry), onClick = onRetry, icon = Icons.Filled.Refresh)
     }
 }
 
@@ -157,7 +159,7 @@ fun FullScreenMessage(
 
 /** Full-screen loading state. */
 @Composable
-fun LoadingScreen(label: String = "Chargement…", modifier: Modifier = Modifier) {
+fun LoadingScreen(label: String = stringResource(R.string.loading), modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         DarkFlixLoadingIndicator(label = label)
     }

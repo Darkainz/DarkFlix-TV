@@ -39,6 +39,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    androidResources {
+        // Writes res/xml/locales_config (fr, en) from the translated resources and links it from the
+        // manifest: Android 13+ lists the app in "App languages". The default language is in resources.properties.
+        generateLocaleConfig = true
+    }
+    // The language is chosen inside the app: every translation must stay in the APK/bundle.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

@@ -1,5 +1,8 @@
 package com.darkflix.tv.providers.cinemeta
 
+import com.darkflix.tv.providers.wikidata.NoFrenchTitles
+import com.darkflix.tv.core.ContentLanguage
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -25,11 +28,12 @@ import kotlinx.serialization.json.Json
  * It stands in for TMDB: while TMDB is enabled with a token, the ProviderManager does not ask it for rows,
  * searches or title matching, so the experience with a token is unchanged. It only describes titles and
  * never lists playable sources; its titles carry IMDb and, from lists and details, TMDB ids, which the
- * player sources use. Cinemeta writes in English: titles are replaced by their French name from
- * Wikidata when one is known; synopses and episode titles stay in English.
+ * player sources use. Cinemeta writes in English: in French, titles are replaced by their French name
+ * from Wikidata when one is known and genres are translated; synopses and episode titles stay in English.
+ * In English nothing is looked up on Wikidata.
  */
 class CinemetaProvider internal constructor(
-    context: ProviderContext,
+    private val context: ProviderContext,
     baseUrl: String,
     private val frenchTitles: FrenchTitleSource,
 ) : MediaProvider {
@@ -44,6 +48,7 @@ class CinemetaProvider internal constructor(
         metadataPriority = 60,
         description = "Catalogue de films et séries utilisé sans jeton TMDB. Aucune clé requise. Titres en " +
             "français quand Wikidata les connaît ; résumés et titres d’épisodes en anglais.",
+        descriptionRes = R.string.provider_cinemeta_description,
         standsInFor = TmdbMapper.PROVIDER_ID,
     )
 
@@ -95,8 +100,9 @@ class CinemetaProvider internal constructor(
             ProviderResult.Unsupported -> return ProviderResult.Unsupported
         }
         val meta = document.meta ?: return ProviderResult.Failure(ProviderError.NotFound())
-        val french = frenchTitles.frenchTitles(listOf(imdbId), DETAILS_TITLE_WAIT_MILLIS)[imdbId]
-        return CinemetaMapper.toMedia(meta, french, withSeasons = true)
+        val language = context.language().code
+        val french = titlesFor(language).frenchTitles(listOf(imdbId), DETAILS_TITLE_WAIT_MILLIS)[imdbId]
+        return CinemetaMapper.toMedia(meta, french, withSeasons = true, language = language)
             ?.let { ProviderResult.Success(it) }
             ?: ProviderResult.Failure(ProviderError.NotFound())
     }
@@ -129,12 +135,19 @@ class CinemetaProvider internal constructor(
             val longest = pages.maxOf { it.size }
             for (index in 0 until longest) pages.forEach { page -> page.getOrNull(index)?.let(::add) }
         }
-        val titles = frenchTitles.frenchTitles(metas.mapNotNull(CinemetaMapper::imdbId), titleWaitMillis)
+        val language = context.language().code
+        val titles = titlesFor(language).frenchTitles(metas.mapNotNull(CinemetaMapper::imdbId), titleWaitMillis)
         val items = metas
-            .mapNotNull { meta -> CinemetaMapper.toMedia(meta, CinemetaMapper.imdbId(meta)?.let(titles::get)) }
+            .mapNotNull { meta ->
+                CinemetaMapper.toMedia(meta, CinemetaMapper.imdbId(meta)?.let(titles::get), language = language)
+            }
             .distinctBy { it.id }
         return ProviderResult.Success(items)
     }
+
+    /** French titles are only worth looking up when the app is in French. */
+    private fun titlesFor(language: String): FrenchTitleSource =
+        if (language == ContentLanguage.FRENCH.code) frenchTitles else NoFrenchTitles
 
     private fun parseRef(ref: ProviderRef): Pair<String, String>? {
         if (ref.providerId != CinemetaMapper.PROVIDER_ID) return null

@@ -1,5 +1,9 @@
 package com.darkflix.tv.ui.player
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
+import com.darkflix.tv.core.AppStrings
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import android.annotation.SuppressLint
 import android.os.Build
@@ -74,12 +78,15 @@ import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
 
 /** Why an embedded page could not be shown. */
-enum class EmbedFailure(val message: String) {
-    TIMEOUT("Le lecteur web ne répond pas. Essayez une autre source."),
-    RENDERER_GONE("Le lecteur web s’est arrêté de façon inattendue."),
-    REFUSED("Adresse du lecteur web refusée (hôte, protocole ou port non autorisé)."),
-    LOAD_ERROR("Le lecteur web est injoignable. Essayez une autre source."),
-    REDIRECTED("Le lecteur web renvoie vers un autre site. Essayez une autre source."),
+enum class EmbedFailure(@param:StringRes private val messageRes: Int) {
+    TIMEOUT(R.string.embed_timeout),
+    RENDERER_GONE(R.string.embed_renderer_gone),
+    REFUSED(R.string.embed_refused),
+    LOAD_ERROR(R.string.embed_load_error),
+    REDIRECTED(R.string.embed_redirected),
+    ;
+
+    val message: String get() = AppStrings.get(messageRes)
 }
 
 /**
@@ -345,7 +352,7 @@ fun EmbeddedWebPlayer(
         }
         if (allowed && !pageLoaded && failed == null) {
             Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-                DarkFlixLoadingIndicator(label = "Chargement du lecteur web…", tint = Ember)
+                DarkFlixLoadingIndicator(label = stringResource(R.string.embed_loading), tint = Ember)
             }
         }
         customView?.let { video ->
@@ -700,17 +707,17 @@ private fun WebRemoteBar(
                     WebRow.SUBTITLES -> if (remote.tracks.labels.isEmpty()) {
                         null
                     } else {
-                        remote.tracks.labels.getOrNull(remote.tracks.active) ?: "Désactivés"
+                        remote.tracks.labels.getOrNull(remote.tracks.active) ?: AppStrings.get(R.string.player_subtitles_off)
                     }
                     WebRow.LANGUAGE -> when {
                         !remote.languageSupported -> null
-                        !remote.settings.subtitlesEnabled -> "Désactivés"
-                        else -> PlaybackFormatting.languageLabel(remote.settings.preferredSubtitleLanguage) ?: "Par défaut"
+                        !remote.settings.subtitlesEnabled -> AppStrings.get(R.string.player_subtitles_off)
+                        else -> PlaybackFormatting.languageLabel(remote.settings.preferredSubtitleLanguage) ?: AppStrings.get(R.string.choice_default)
                     }
                     WebRow.AUDIO -> remote.audios.labels.takeIf { it.size > 1 }?.getOrNull(remote.audios.active)
                     WebRow.SPEED -> speedLabel(remote.speed)
                     WebRow.FIT -> remote.settings.videoFit.label
-                    WebRow.STEP -> "${remote.settings.seekStepSeconds} s"
+                    WebRow.STEP -> AppStrings.get(R.string.seconds_short, remote.settings.seekStepSeconds)
                     WebRow.SOURCE -> ""
                 }
             },

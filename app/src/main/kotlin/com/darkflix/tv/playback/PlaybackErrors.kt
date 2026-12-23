@@ -1,5 +1,8 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+
 /**
  * French messages for Media3 playback errors, keyed by `PlaybackException.errorCode`.
  *
@@ -17,18 +20,18 @@ object PlaybackErrors {
     const val ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED = 3003
 
     fun messageFor(errorCode: Int): String = when {
-        errorCode == ERROR_CODE_BEHIND_LIVE_WINDOW -> "Le direct a pris trop d’avance. Réessayez."
-        errorCode == ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "Connexion au flux impossible. Vérifiez le réseau."
-        errorCode == ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Le serveur du flux ne répond pas."
-        errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS -> "Le serveur a refusé la lecture (lien expiré ou accès refusé)."
-        errorCode == ERROR_CODE_IO_FILE_NOT_FOUND -> "La vidéo est introuvable sur le serveur."
-        errorCode == ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> "Ce flux non sécurisé (http) n’est pas autorisé."
-        errorCode in 2000..2999 -> "Erreur réseau pendant la lecture."
-        errorCode in 3000..3999 -> "Le flux vidéo est illisible."
-        errorCode in 4000..4999 -> "Ce format vidéo n’est pas pris en charge par cet appareil."
-        errorCode in 5000..5999 -> "La piste audio ne peut pas être lue sur cet appareil."
-        errorCode in 6000..6999 -> "Ce contenu est protégé et ne peut pas être lu ici."
-        else -> "Impossible de lire ce flux vidéo."
+        errorCode == ERROR_CODE_BEHIND_LIVE_WINDOW -> AppStrings.get(R.string.playback_error_behind_live)
+        errorCode == ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> AppStrings.get(R.string.playback_error_connection)
+        errorCode == ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> AppStrings.get(R.string.playback_error_timeout)
+        errorCode == ERROR_CODE_IO_BAD_HTTP_STATUS -> AppStrings.get(R.string.playback_error_http)
+        errorCode == ERROR_CODE_IO_FILE_NOT_FOUND -> AppStrings.get(R.string.playback_error_not_found)
+        errorCode == ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> AppStrings.get(R.string.playback_error_cleartext)
+        errorCode in 2000..2999 -> AppStrings.get(R.string.playback_error_network)
+        errorCode in 3000..3999 -> AppStrings.get(R.string.playback_error_parsing)
+        errorCode in 4000..4999 -> AppStrings.get(R.string.playback_error_decoding)
+        errorCode in 5000..5999 -> AppStrings.get(R.string.playback_error_audio)
+        errorCode in 6000..6999 -> AppStrings.get(R.string.playback_error_drm)
+        else -> AppStrings.get(R.string.playback_error_unknown)
     }
 
     /** Whether trying the same source again may help (transient network problems). */

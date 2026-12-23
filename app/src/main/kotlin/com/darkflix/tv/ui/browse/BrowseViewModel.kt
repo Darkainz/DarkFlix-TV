@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.browse
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
@@ -43,7 +45,7 @@ class BrowseViewModel(
 
     private fun load(forceRefresh: Boolean) {
         val target = section ?: run {
-            state.value = UiState.Error("Section inconnue.")
+            state.value = UiState.Error(AppStrings.get(R.string.browse_unknown_section))
             return
         }
         job?.cancel()

@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.details
 
+import com.darkflix.tv.core.AppStrings
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,19 +112,19 @@ fun DetailsScreen(
     var synopsisOpen by rememberSaveable { mutableStateOf(false) }
 
     when (val media = state.media) {
-        UiState.Loading -> LoadingScreen("Chargement de la fiche…")
+        UiState.Loading -> LoadingScreen(stringResource(R.string.details_loading))
         is UiState.Error -> FocusedMessage(
-            title = "Fiche indisponible",
+            title = stringResource(R.string.details_unavailable),
             message = media.message,
-            actionLabel = "Réessayer",
+            actionLabel = stringResource(R.string.retry),
             onAction = viewModel::reload,
-            secondaryLabel = "Retour",
+            secondaryLabel = stringResource(R.string.back),
             onSecondary = onBack,
         )
         UiState.Empty -> FocusedMessage(
-            title = "Fiche indisponible",
-            message = "Aucune information pour ce titre.",
-            actionLabel = "Retour",
+            title = stringResource(R.string.details_unavailable),
+            message = stringResource(R.string.details_no_info),
+            actionLabel = stringResource(R.string.back),
             onAction = onBack,
         )
         is UiState.Content -> DetailsContent(
@@ -271,7 +274,7 @@ private fun DetailsHeader(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Retour",
+                        contentDescription = stringResource(R.string.back),
                         tint = if (backFocused) OnEmber else Bone,
                         modifier = Modifier.size(18.dp),
                     )
@@ -381,14 +384,14 @@ private fun ActionsRow(
             modifier = Modifier.focusMemory(focus, "play", isDefault = true),
         )
         DarkFlixButton(
-            text = if (state.isFavorite) "Dans ma liste" else "Ma liste",
+            text = stringResource(if (state.isFavorite) R.string.in_my_list else R.string.my_list),
             onClick = onToggleFavorite,
             icon = if (state.isFavorite) Icons.Filled.Check else Icons.Filled.Add,
             modifier = Modifier.focusMemory(focus, "favorite"),
         )
         if (!media.isPlayableDirectly) {
             DarkFlixButton(
-                text = if (compact) "" else "Épisodes",
+                text = if (compact) "" else stringResource(R.string.episodes),
                 onClick = { onOpenEpisodes(null) },
                 icon = Icons.AutoMirrored.Filled.List,
                 modifier = Modifier.focusMemory(focus, "episodes"),
@@ -396,7 +399,7 @@ private fun ActionsRow(
         }
         if (media.isPlayableDirectly && state.sourceNames.isNotEmpty()) {
             DarkFlixButton(
-                text = if (compact) "" else "Sources",
+                text = if (compact) "" else stringResource(R.string.sources),
                 onClick = { onPlay(PlayTarget.Sources(media.id)) },
                 icon = Icons.Filled.Info,
                 modifier = Modifier.focusMemory(focus, "sources"),
@@ -410,7 +413,7 @@ private fun StatusLine(state: DetailsUiState) {
     when {
         state.refreshing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DarkFlixLoadingIndicator(modifier = Modifier.size(20.dp))
-            Text("Mise à jour des informations…", style = MaterialTheme.typography.labelMedium, color = Mist)
+            Text(stringResource(R.string.details_updating), style = MaterialTheme.typography.labelMedium, color = Mist)
         }
         state.metadataNote != null ->
             Text(state.metadataNote, style = MaterialTheme.typography.labelMedium, color = Mist)
@@ -435,7 +438,7 @@ private fun EpisodesRow(
         }
         ?: EpisodesViewModel.defaultSeason(media.seasons)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Épisodes")
+        SectionHeader(stringResource(R.string.episodes))
         LazyRow(
             modifier = Modifier.focusRestorer(),
             contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
@@ -457,7 +460,7 @@ private fun EpisodesRow(
                     baseRingWidth = 0.dp,
                 ) {
                     Text(
-                        text = season.title.ifBlank { "Saison ${season.number}" },
+                        text = season.title.ifBlank { stringResource(R.string.season_number, season.number) },
                         style = MaterialTheme.typography.labelMedium,
                         color = when {
                             focused -> OnEmber
@@ -488,7 +491,7 @@ private fun EpisodesRow(
             }
         } else {
             DarkFlixButton(
-                text = "Voir les épisodes",
+                text = stringResource(R.string.details_see_episodes),
                 onClick = { onOpenEpisodes(selected.id) },
                 modifier = Modifier
                     .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
@@ -520,14 +523,15 @@ private fun DetailEpisodeCard(
             FallbackImage(
                 urls = episodeThumbnailUrls(episode, season, media),
                 contentDescription = null,
-                fallbackLabel = "Épisode ${episode.number}",
+                fallbackLabel = stringResource(R.string.episode_number, episode.number),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(124.dp)
                     .clip(DarkFlixShapes.Card),
             )
             Text(
-                text = "É${episode.number} · ${episode.title.ifBlank { "Épisode ${episode.number}" }}",
+                text = stringResource(R.string.episode_short, episode.number) + " · " +
+                    episode.title.ifBlank { stringResource(R.string.episode_number, episode.number) },
                 style = MaterialTheme.typography.titleMedium,
                 color = Bone,
                 maxLines = 1,
@@ -540,7 +544,7 @@ private fun DetailEpisodeCard(
 @Composable
 private fun CastRow(cast: List<CastMember>, focus: FocusMemory) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeader("Distribution")
+        SectionHeader(stringResource(R.string.details_cast))
         LazyRow(
             modifier = Modifier.focusRestorer(),
             contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),
@@ -600,7 +604,7 @@ private fun SourcesLine(names: List<String>) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Sources :", style = MaterialTheme.typography.labelLarge, color = BoneSoft)
+        Text(stringResource(R.string.details_sources_label), style = MaterialTheme.typography.labelLarge, color = BoneSoft)
         names.forEach { DarkFlixBadge(it) }
     }
 }
@@ -608,9 +612,9 @@ private fun SourcesLine(names: List<String>) {
 private fun mediaEyebrow(media: Media): String {
     return when {
         media.type == MediaType.ANIME ->
-            if (media.isPlayableDirectly) "— FILM · ANIME" else "— SÉRIE · ANIME"
-        media.isPlayableDirectly -> "— FILM"
-        else -> "— ${media.type.label.uppercase()}"
+            AppStrings.get(if (media.isPlayableDirectly) R.string.eyebrow_film_anime else R.string.eyebrow_series_anime)
+        media.isPlayableDirectly -> AppStrings.get(R.string.eyebrow_film)
+        else -> AppStrings.get(R.string.eyebrow_type, media.type.label.uppercase())
     }
 }
 

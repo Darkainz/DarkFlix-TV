@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.animesama
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.data.catalog.AnimeSamaEpisode
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
 import com.darkflix.tv.data.catalog.isAnimeSamaCatalogUrl
@@ -103,7 +105,7 @@ internal suspend fun buildEpisodeArtwork(
         Episode(
             id = "$seasonId:e${episode.number}",
             number = episode.number,
-            title = "Épisode ${episode.number}",
+            title = AppStrings.get(R.string.episode_number, episode.number),
             sourceReference = episode.reference,
             posterUrl = primaryThumbnail,
             fallbackPosterUrls = fallbackThumbnails,

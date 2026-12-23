@@ -1,5 +1,9 @@
 package com.darkflix.tv.ui.episodes
 
+import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.core.AppStrings
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,19 +100,19 @@ private fun EpisodesBody(
     onPlayEpisode: (seasonId: String, episodeId: String) -> Unit,
 ) {
     when (val media = state.media) {
-        UiState.Loading -> LoadingScreen("Chargement des épisodes…")
+        UiState.Loading -> LoadingScreen(stringResource(R.string.episodes_loading))
         is UiState.Error -> FocusedMessage(
-            title = "Épisodes indisponibles",
+            title = stringResource(R.string.episodes_unavailable),
             message = media.message,
-            actionLabel = "Réessayer",
+            actionLabel = stringResource(R.string.retry),
             onAction = viewModel::reload,
-            secondaryLabel = "Retour",
+            secondaryLabel = stringResource(R.string.back),
             onSecondary = onBack,
         )
         UiState.Empty -> FocusedMessage(
-            title = "Aucune saison",
-            message = "Les sources activées ne proposent aucune saison pour ce titre.",
-            actionLabel = "Retour",
+            title = stringResource(R.string.episodes_no_season),
+            message = stringResource(R.string.episodes_no_season_message),
+            actionLabel = stringResource(R.string.back),
             onAction = onBack,
         )
         is UiState.Content -> EpisodesContent(
@@ -159,12 +163,12 @@ private fun EpisodesContent(
         }
         Box(modifier = Modifier.weight(1f)) {
             when (val episodes = state.selectedEpisodes) {
-                UiState.Loading -> LoadingScreen("Chargement de la saison…")
+                UiState.Loading -> LoadingScreen(stringResource(R.string.season_loading))
                 is UiState.Error -> Column(modifier = Modifier.padding(top = 12.dp)) {
                     InlineError(message = episodes.message, onRetry = onRetry)
                 }
                 UiState.Empty -> Text(
-                    text = "Aucun épisode disponible pour cette saison.",
+                    text = stringResource(R.string.season_no_episodes),
                     style = MaterialTheme.typography.bodyLarge,
                     color = BoneSoft,
                     modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
@@ -254,12 +258,12 @@ private fun EpisodeCard(
             FallbackImage(
                 urls = thumbnails,
                 contentDescription = null,
-                fallbackLabel = "Épisode ${episode.number}",
+                fallbackLabel = stringResource(R.string.episode_number, episode.number),
                 modifier = Modifier.fillMaxSize(),
             )
             if (progress?.completed == true) {
                 DarkFlixBadge(
-                    text = "Vu",
+                    text = stringResource(R.string.episode_watched),
                     containerColor = Success,
                     contentColor = androidx.compose.ui.graphics.Color.Black,
                     modifier = Modifier
@@ -277,7 +281,7 @@ private fun EpisodeCard(
             }
             if (isCurrent) {
                 DarkFlixBadge(
-                    text = "EN COURS",
+                    text = stringResource(R.string.episode_in_progress),
                     containerColor = Ember,
                     contentColor = OnEmber,
                     modifier = Modifier
@@ -290,7 +294,7 @@ private fun EpisodeCard(
     val texts: @Composable (Modifier) -> Unit = { textModifier ->
         Column(modifier = textModifier, verticalArrangement = Arrangement.spacedBy(if (phone) 4.dp else 8.dp)) {
             Text(
-                text = "É${episode.number}",
+                text = stringResource(R.string.episode_short, episode.number),
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                 color = Ember,
                 maxLines = 1,
@@ -378,12 +382,16 @@ private fun SeasonChip(
 
 /** "Saison 2", or the provider's own title when it names the season ("Film", "OAV"...). */
 internal fun seasonLabel(season: Season): String =
-    season.title.takeIf { it.isNotBlank() } ?: if (season.number == 0) "Épisodes spéciaux" else "Saison ${season.number}"
+    season.title.takeIf { it.isNotBlank() }
+        ?: if (season.number == 0) AppStrings.get(R.string.season_specials) else AppStrings.get(R.string.season_number, season.number)
 
 /** "5. Le retour" or "Épisode 5" when the episode has no real title. */
 internal fun episodeTitle(episode: Episode): String {
     val title = episode.title.trim()
-    val generic = title.isEmpty() || title.equals("Épisode ${episode.number}", ignoreCase = true) ||
-        title.equals("Episode ${episode.number}", ignoreCase = true)
-    return if (generic) "Épisode ${episode.number}" else "${episode.number}. $title"
+    val generic = title.isEmpty() || PlaybackFormatting.isGenericEpisodeTitle(title, episode.number)
+    return if (generic) {
+        AppStrings.get(R.string.episode_number, episode.number)
+    } else {
+        AppStrings.get(R.string.episode_numbered_title, episode.number, title)
+    }
 }

@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.tmdb
 
+import com.darkflix.tv.core.ContentLanguage
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
@@ -44,7 +45,11 @@ class TmdbProviderTest {
     @After
     fun tearDown() = server.shutdown()
 
-    private fun provider(token: String? = "tok", buildToken: String? = null): TmdbProvider {
+    private fun provider(
+        token: String? = "tok",
+        buildToken: String? = null,
+        language: ContentLanguage = ContentLanguage.FRENCH,
+    ): TmdbProvider {
         // buildToken simulates a secret in ProviderContext.buildSecrets: it must never be used.
         val settings = InMemoryProviderSettings()
         if (token != null) settings.setConfigValue("tmdb", "readAccessToken", token)
@@ -54,6 +59,7 @@ class TmdbProviderTest {
             cache = TwoLevelProviderCache(null),
             settings = settings,
             buildSecrets = if (buildToken != null) mapOf("tmdb.readAccessToken" to buildToken) else emptyMap(),
+            language = { language },
         )
         return TmdbProvider(context, server.url("/3").toString().trimEnd('/'))
     }
@@ -240,6 +246,44 @@ class TmdbProviderTest {
         "credits":{"cast":[{"name":"A","character":"X"}]}}"""
 
     private fun languageOf(request: RecordedRequest) = request.requestUrl!!.queryParameter("language")
+
+    @Test
+    fun `in English lists and details are asked in en-US for the US region`() = runTest {
+        handler = { json(searchBody) }
+        val english = provider(language = ContentLanguage.ENGLISH)
+        english.search("x")
+        english.catalog(CatalogSection.MOVIES)
+        assertEquals(listOf("en-US", "en-US"), requests.map(::languageOf))
+        assertEquals("US", requests[1].requestUrl!!.queryParameter("region"))
+    }
+
+    @Test
+    fun `the same list is fetched again in another language`() = runTest {
+        handler = { json(searchBody) }
+        var language = ContentLanguage.FRENCH
+        val settings = InMemoryProviderSettings().apply { setConfigValue("tmdb", "readAccessToken", "tok") }
+        val context = ProviderContext(
+            httpClient = OkHttpClient(),
+            json = Json,
+            cache = TwoLevelProviderCache(null),
+            settings = settings,
+            language = { language },
+        )
+        val p = TmdbProvider(context, server.url("/3").toString().trimEnd('/'))
+        p.catalog(CatalogSection.MOVIES)
+        p.catalog(CatalogSection.MOVIES)
+        language = ContentLanguage.ENGLISH
+        p.catalog(CatalogSection.MOVIES)
+        assertEquals(listOf("fr-FR", "en-US"), requests.map(::languageOf))
+    }
+
+    @Test
+    fun `a blank English overview has no other language to fall back to`() = runTest {
+        handler = { json("""{"id":9,"title":"English title","overview":" ","genres":[]}""") }
+        val media = (provider(language = ContentLanguage.ENGLISH).details(ProviderRef("tmdb", "movie:9")) as ProviderResult.Success).value
+        assertEquals(listOf("en-US"), requests.map(::languageOf))
+        assertEquals("English title", media.title)
+    }
 
     @Test
     fun `blank French overview is retried once in English and keeps the French metadata`() = runTest {

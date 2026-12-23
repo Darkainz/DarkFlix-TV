@@ -8,6 +8,7 @@ import com.darkflix.tv.providers.kitsu.KitsuProvider
 import com.darkflix.tv.providers.movix.MovixProvider
 import com.darkflix.tv.providers.streambert.StreamBertProvider
 import com.darkflix.tv.providers.tmdb.TmdbProvider
+import com.darkflix.tv.core.ContentLanguage
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
@@ -23,6 +24,11 @@ class ProviderContext(
     private val settings: ProviderSettingsStore,
     /** Build-time secrets (TMDB read token...). Empty strings when absent. */
     val buildSecrets: Map<String, String> = emptyMap(),
+    /**
+     * Language to ask metadata in (titles, synopses, episode names), read on every request so a change
+     * in Settings applies at once. Anything cached from such a request must have it in its key.
+     */
+    val language: () -> ContentLanguage = { ContentLanguage.FRENCH },
 ) {
     fun config(providerId: String, key: String): String? = settings.configValue(providerId, key)
 }

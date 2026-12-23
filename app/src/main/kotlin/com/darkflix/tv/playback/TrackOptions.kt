@@ -1,5 +1,8 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+
 /** Kind of track the player lets the user choose. */
 enum class TrackKind { VIDEO, AUDIO, TEXT }
 
@@ -53,11 +56,11 @@ object TrackOptions {
 
     /** Audio choices; identical labels are numbered so the user can tell them apart. */
     fun audioOptions(tracks: List<TrackInfo>): List<TrackOption> =
-        options(tracks.filter { it.kind == TrackKind.AUDIO && it.supported }, fallback = "Piste audio")
+        options(tracks.filter { it.kind == TrackKind.AUDIO && it.supported }, fallback = AppStrings.get(R.string.player_audio_track))
 
     /** Subtitle choices (embedded and external). "Désactivés" is added by the UI. */
     fun subtitleOptions(tracks: List<TrackInfo>): List<TrackOption> =
-        options(tracks.filter { it.kind == TrackKind.TEXT && it.supported }, fallback = "Sous-titres")
+        options(tracks.filter { it.kind == TrackKind.TEXT && it.supported }, fallback = AppStrings.get(R.string.settings_subtitles))
 
     private fun options(tracks: List<TrackInfo>, fallback: String): List<TrackOption> {
         val base = tracks.mapIndexed { index, track ->

@@ -1,5 +1,9 @@
 package com.darkflix.tv.ui.search
 
+import com.darkflix.tv.core.AppStrings
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Arrangement
@@ -105,7 +109,7 @@ fun SearchScreen(
                 DarkFlixTextField(
                     value = query,
                     onValueChange = viewModel::onQueryChange,
-                    placeholder = "Rechercher un film, une série, un anime…",
+                    placeholder = stringResource(R.string.search_placeholder),
                     leadingIcon = Icons.Filled.Search,
                     imeAction = ImeAction.Search,
                     onImeAction = viewModel::submit,
@@ -115,7 +119,7 @@ fun SearchScreen(
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 28.sp,
                     ),
-                    trailingLabel = if (LocalFormFactor.current.isTv) "Tapez avec la télécommande" else null,
+                    trailingLabel = if (LocalFormFactor.current.isTv) stringResource(R.string.search_type_with_remote) else null,
                     fieldHeight = 54.dp,
                     verticalPadding = 13.dp,
                     modifier = Modifier
@@ -219,7 +223,7 @@ private fun SearchStatus(state: SearchUiState) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when (val phase = state.phase) {
             SearchPhase.Idle -> Text(
-                text = "Saisissez au moins 2 caractères.",
+                text = stringResource(R.string.search_min_chars),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Mist,
             )
@@ -236,22 +240,22 @@ private fun SearchStatus(state: SearchUiState) {
             }
             SearchPhase.Done -> if (state.isEmpty) {
                 Text(
-                    text = "Aucun résultat pour « ${state.query.trim()} ».",
+                    text = stringResource(R.string.search_no_results_for, state.query.trim()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Bone,
                 )
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = "Résultats", style = MaterialTheme.typography.headlineSmall, color = Bone)
+                    Text(text = stringResource(R.string.search_results), style = MaterialTheme.typography.headlineSmall, color = Bone)
                     Text(
-                        text = "· ${state.results.size} titre${if (state.results.size > 1) "s" else ""}",
+                        text = "· " + pluralStringResource(R.plurals.title_count, state.results.size, state.results.size),
                         style = MaterialTheme.typography.bodyMedium,
                         color = Mist,
                     )
                 }
             }
             SearchPhase.NoProviders -> Text(
-                text = "Aucune source de recherche n’est activée pour ce filtre. Activez-en une dans Réglages.",
+                text = stringResource(R.string.search_no_sources),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Bone,
             )
@@ -279,7 +283,7 @@ private fun RecentSearches(recent: List<String>, onUse: (String) -> Unit, onClea
             .padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(text = "Recherches récentes", style = MaterialTheme.typography.headlineSmall, color = Bone)
+        Text(text = stringResource(R.string.search_recent), style = MaterialTheme.typography.headlineSmall, color = Bone)
         LazyRow(
             modifier = Modifier.bleedHorizontally(CHIP_GLOW_ROOM).focusRestorer(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -288,24 +292,25 @@ private fun RecentSearches(recent: List<String>, onUse: (String) -> Unit, onClea
             items(recent, key = { it }) { query ->
                 DarkFlixChip(text = query, selected = false, onClick = { onUse(query) })
             }
-            item(key = "clear") { DarkFlixButton(text = "Effacer", onClick = onClear) }
+            item(key = "clear") { DarkFlixButton(text = stringResource(R.string.clear), onClick = onClear) }
         }
     }
 }
 
 /** "Recherche sur 3 sources… (12 résultats)". */
 internal fun searchingLabel(phase: SearchPhase.Searching, resultCount: Int): String {
-    val sources = if (phase.total > 1) "${phase.total} sources" else "1 source"
+    val sources = AppStrings.plural(R.plurals.search_source_count, phase.total, phase.total)
     val answered = phase.total - phase.pending
-    val progress = if (answered > 0) " ($answered/${phase.total} ont répondu, ${resultCount(resultCount).lowercase()})" else ""
-    return "Recherche sur $sources…$progress"
+    val progress = if (answered > 0) {
+        AppStrings.get(R.string.search_progress, answered, phase.total, resultCount(resultCount).lowercase())
+    } else {
+        ""
+    }
+    return AppStrings.get(R.string.search_searching, sources, progress)
 }
 
-internal fun resultCount(count: Int): String = when (count) {
-    0 -> "Aucun résultat"
-    1 -> "1 résultat"
-    else -> "$count résultats"
-}
+internal fun resultCount(count: Int): String =
+    if (count == 0) AppStrings.get(R.string.result_none) else AppStrings.plural(R.plurals.result_count, count, count)
 
 private const val FIELD_KEY = "search-field"
 

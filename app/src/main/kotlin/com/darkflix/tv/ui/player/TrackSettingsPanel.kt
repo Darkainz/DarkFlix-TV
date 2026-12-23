@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.core.AppStrings
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import com.darkflix.tv.playback.AudioEnhancerSettings
 import com.darkflix.tv.playback.VideoFit
 import com.darkflix.tv.playback.VOLUME_BOOSTS_DB
@@ -84,9 +87,9 @@ internal fun TrackSettingsPanel(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("RÉGLAGES", style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = DfxPrimary)
+            Text(stringResource(R.string.player_settings_heading), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.5.sp), color = DfxPrimary)
             Text(
-                sourceTitle(state.request?.source) ?: "Lecture",
+                sourceTitle(state.request?.source) ?: stringResource(R.string.play_start),
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                 color = DfxOnSurface,
                 maxLines = 1,
@@ -142,7 +145,7 @@ internal fun TrackSettingsPanel(
         }
 
         Text(
-            "◀ ▶ onglets · ▲ ▼ choisir · OK valider · Retour fermer",
+            stringResource(R.string.player_panel_hint),
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
             color = DfxMuted,
             modifier = Modifier.fillMaxWidth(),
@@ -152,8 +155,8 @@ internal fun TrackSettingsPanel(
 
 @Composable
 private fun SourceTab(actions: TrackSettingsActions) {
-    DfxSettingsSection("Source") {
-        DfxSettingsOption("Changer de source", onClick = actions.onChooseSource)
+    DfxSettingsSection(stringResource(R.string.player_tab_source)) {
+        DfxSettingsOption(stringResource(R.string.change_source), onClick = actions.onChooseSource)
     }
 }
 
@@ -164,9 +167,9 @@ private fun ImageTab(
     settings: PlayerSettings,
     capabilities: PlayerCapabilities,
 ) {
-    DfxSettingsSection("Qualité vidéo") {
-        val current = state.videoHeight?.let(TrackOptions::qualityLabel) ?: "détection…"
-        DfxSettingsOption("Auto · $current", selected = state.selectedQuality == null, onClick = { actions.onQuality(null) })
+    DfxSettingsSection(stringResource(R.string.player_video_quality)) {
+        val current = state.videoHeight?.let(TrackOptions::qualityLabel) ?: stringResource(R.string.player_detecting)
+        DfxSettingsOption(stringResource(R.string.quality_auto) + " · $current", selected = state.selectedQuality == null, onClick = { actions.onQuality(null) })
         state.qualities.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { height ->
@@ -181,59 +184,60 @@ private fun ImageTab(
             }
         }
         if (!capabilities.qualityChoice && state.qualities.size == 1) {
-            Text("Ce flux ne propose qu’une résolution.", color = DfxMuted, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.player_single_resolution), color = DfxMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
 
-    ChoiceSection("Format de l’image", VideoFit.entries, settings.videoFit, { it.label }) { fit ->
+    ChoiceSection(stringResource(R.string.player_image_format), VideoFit.entries, settings.videoFit, { it.label }) { fit ->
         actions.onSettings { it.copy(videoFit = fit) }
     }
-    ChoiceGridSection("Profil d’image SDR", VideoPictureMode.entries, settings.videoPictureMode, { it.label }) { mode ->
+    ChoiceGridSection(stringResource(R.string.player_sdr_profile), VideoPictureMode.entries, settings.videoPictureMode, { it.label }) { mode ->
         actions.onSettings { it.copy(videoPictureMode = mode) }
     }
     if (settings.videoPictureMode == VideoPictureMode.CUSTOM) {
         AdjustmentControl(
-            "Contraste",
+            stringResource(R.string.player_contrast),
             settings.customVideoPicture.contrast.formatAdjustment(),
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(contrast = (it.customVideoPicture.contrast - 0.05f).coerceIn(0.5f, 1.5f))) } },
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(contrast = (it.customVideoPicture.contrast + 0.05f).coerceIn(0.5f, 1.5f))) } },
         )
         AdjustmentControl(
-            "Saturation",
+            stringResource(R.string.player_saturation),
             settings.customVideoPicture.saturation.formatAdjustment(),
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(saturation = (it.customVideoPicture.saturation - 0.1f).coerceIn(0f, 2f))) } },
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(saturation = (it.customVideoPicture.saturation + 0.1f).coerceIn(0f, 2f))) } },
         )
         AdjustmentControl(
-            "Luminosité",
+            stringResource(R.string.player_brightness),
             settings.customVideoPicture.brightness.formatAdjustment(),
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(brightness = (it.customVideoPicture.brightness - 0.05f).coerceIn(0.7f, 1.3f))) } },
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(brightness = (it.customVideoPicture.brightness + 0.05f).coerceIn(0.7f, 1.3f))) } },
         )
         AdjustmentControl(
-            "Sépia",
+            stringResource(R.string.player_sepia),
             settings.customVideoPicture.sepia.formatAdjustment(),
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(sepia = (it.customVideoPicture.sepia - 0.05f).coerceIn(0f, 0.5f))) } },
             { actions.onSettings { it.copy(customVideoPicture = it.customVideoPicture.copy(sepia = (it.customVideoPicture.sepia + 0.05f).coerceIn(0f, 0.5f))) } },
         )
     }
     ChoiceSection(
-        "Accentuation vidéo",
+        stringResource(R.string.player_enhancement),
         VideoEnhancement.entries,
         settings.videoEnhancement,
         {
-            when (it) {
-                VideoEnhancement.OFF -> "Désactivée"
-                VideoEnhancement.STANDARD -> "Standard"
-                VideoEnhancement.AUTO -> "Auto"
-            }
+            AppStrings.get(
+                when (it) {
+                    VideoEnhancement.OFF -> R.string.video_enhancement_off
+                    VideoEnhancement.STANDARD -> R.string.player_standard
+                    VideoEnhancement.AUTO -> R.string.quality_auto
+                },
+            )
         },
     ) { mode ->
         actions.onSettings { it.copy(videoEnhancement = mode) }
     }
     Text(
-        "Accentuation : ${state.activeVideoEnhancement.label}. Image : ${state.activeVideoPicture.label}. " +
-            "Le traitement vidéo s’applique uniquement aux flux SDR compatibles.",
+        stringResource(R.string.player_enhancement_status, state.activeVideoEnhancement.label, state.activeVideoPicture.label),
         color = DfxMuted,
         style = MaterialTheme.typography.bodySmall,
     )
@@ -247,51 +251,51 @@ private fun AudioTab(
     capabilities: PlayerCapabilities,
 ) {
     if (capabilities.audioTrackChoice) {
-        DfxSettingsSection("Piste audio") {
+        DfxSettingsSection(stringResource(R.string.player_audio_track)) {
             state.audioOptions.forEach { option ->
                 DfxSettingsOption(option.label, selected = option.selected, onClick = { actions.onAudio(option.key) })
             }
         }
     }
     ChoiceSection(
-        "Amplification du volume",
+        stringResource(R.string.player_volume_boost),
         VOLUME_BOOSTS_DB,
         settings.volumeBoostDb,
-        { if (it == 0) "Non" else "+$it dB" },
+        { if (it == 0) AppStrings.get(R.string.no) else "+$it dB" },
     ) { boost ->
         actions.onSettings { it.copy(volumeBoostDb = boost) }
     }
-    ChoiceGridSection("Amélioration audio", AudioEnhancerMode.entries, settings.audioEnhancerMode, { it.label }) { mode ->
+    ChoiceGridSection(stringResource(R.string.player_audio_enhancement), AudioEnhancerMode.entries, settings.audioEnhancerMode, { it.label }) { mode ->
         actions.onSettings { it.copy(audioEnhancerMode = mode) }
     }
     if (settings.audioEnhancerMode == AudioEnhancerMode.CUSTOM) {
         AdjustmentControl(
-            "Graves",
+            stringResource(R.string.player_bass),
             "${settings.customAudioEnhancer.bassDb.formatAdjustment()} dB",
             { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb - 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
             { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(bassDb = (it.customAudioEnhancer.bassDb + 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
         )
         AdjustmentControl(
-            "Médiums",
+            stringResource(R.string.player_mid),
             "${settings.customAudioEnhancer.midDb.formatAdjustment()} dB",
             { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb - 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
             { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(midDb = (it.customAudioEnhancer.midDb + 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
         )
         AdjustmentControl(
-            "Aigus",
+            stringResource(R.string.player_treble),
             "${settings.customAudioEnhancer.trebleDb.formatAdjustment()} dB",
             { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb - 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
             { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(trebleDb = (it.customAudioEnhancer.trebleDb + 1f).coerceIn(AudioEnhancerSettings.MIN_BAND_DB, AudioEnhancerSettings.MAX_BAND_DB))) } },
         )
         if (capabilities.compressor) {
             AdjustmentControl(
-                "Seuil du compresseur",
+                stringResource(R.string.player_compressor_threshold),
                 "${settings.customAudioEnhancer.compressorThresholdDb.formatAdjustment()} dB",
                 { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb - 2f).coerceIn(-40f, 0f))) } },
                 { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorThresholdDb = (it.customAudioEnhancer.compressorThresholdDb + 2f).coerceIn(-40f, 0f))) } },
             )
             AdjustmentControl(
-                "Ratio du compresseur",
+                stringResource(R.string.player_compressor_ratio),
                 settings.customAudioEnhancer.compressorRatio.formatAdjustment(),
                 { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio - 0.5f).coerceIn(1f, 8f))) } },
                 { actions.onSettings { it.copy(customAudioEnhancer = it.customAudioEnhancer.copy(compressorRatio = (it.customAudioEnhancer.compressorRatio + 0.5f).coerceIn(1f, 8f))) } },
@@ -302,9 +306,9 @@ private fun AudioTab(
 
 @Composable
 private fun SubtitlesTab(state: PlayerUiState, actions: TrackSettingsActions, firstFocus: FocusRequester?) {
-    DfxSettingsSection("Sous-titres") {
+    DfxSettingsSection(stringResource(R.string.settings_subtitles)) {
         DfxSettingsOption(
-            "Désactivés",
+            stringResource(R.string.player_subtitles_off),
             selected = state.subtitlesOff,
             modifier = if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier,
             onClick = { actions.onSubtitle(null) },
@@ -313,14 +317,14 @@ private fun SubtitlesTab(state: PlayerUiState, actions: TrackSettingsActions, fi
             DfxSettingsOption(option.label, selected = option.selected, onClick = { actions.onSubtitle(option.key) })
         }
         if (state.subtitleOptions.isEmpty()) {
-            Text("Aucun sous-titre pour cette source.", color = DfxMuted, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.player_no_subtitles), color = DfxMuted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
 private fun PlaybackTab(state: PlayerUiState, actions: TrackSettingsActions, settings: PlayerSettings) {
-    DfxSettingsSection("Vitesse de lecture") {
+    DfxSettingsSection(stringResource(R.string.player_playback_speed)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PLAYBACK_SPEEDS.forEach { speed ->
                 DfxSettingsOption(
@@ -332,7 +336,7 @@ private fun PlaybackTab(state: PlayerUiState, actions: TrackSettingsActions, set
             }
         }
     }
-    ChoiceSection("Saut", SEEK_STEPS_SECONDS, settings.seekStepSeconds, { "$it s" }) { step ->
+    ChoiceSection(stringResource(R.string.player_step), SEEK_STEPS_SECONDS, settings.seekStepSeconds, { AppStrings.get(R.string.seconds_short, it) }) { step ->
         actions.onSettings { it.copy(seekStepSeconds = step) }
     }
 }

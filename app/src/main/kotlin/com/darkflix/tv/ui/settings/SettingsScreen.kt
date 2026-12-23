@@ -1,5 +1,13 @@
 package com.darkflix.tv.ui.settings
 
+import android.content.ContextWrapper
+import android.content.Context
+import android.app.Activity
+import com.darkflix.tv.core.AppLanguageStore
+import com.darkflix.tv.core.AppLanguage
+import com.darkflix.tv.R
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,36 +81,24 @@ import kotlinx.coroutines.launch
 private data class EditingField(val providerId: String, val field: ConfigFieldUi, val providerName: String)
 
 /** Data action waiting for confirmation. */
-private enum class DataAction(val title: String, val message: String, val confirm: String) {
-    CACHE(
-        "Vider le cache ?",
-        "Les données mises en cache seront supprimées et récupérées lors de leur prochaine consultation.",
-        "Vider",
-    ),
-    HISTORY(
-        "Effacer l’historique ?",
-        "Les positions de lecture, « Continuer à regarder » et les titres vus récemment seront supprimés. " +
-            "Cette action est définitive.",
-        "Effacer",
-    ),
-    SEARCHES("Effacer les recherches récentes ?", "La liste des recherches récentes sera vidée.", "Effacer"),
-    TMDB_TOKEN(
-        "Supprimer le jeton TMDB ?",
-        "Le jeton sera effacé de cet appareil. Le catalogue TMDB ne sera plus disponible tant qu’un nouveau jeton n’aura pas été saisi.",
-        "Supprimer",
-    ),
+private enum class DataAction(@param:StringRes val title: Int, @param:StringRes val message: Int, @param:StringRes val confirm: Int) {
+    CACHE(R.string.confirm_clear_cache_title, R.string.confirm_clear_cache_message, R.string.confirm_clear),
+    HISTORY(R.string.confirm_clear_history_title, R.string.confirm_clear_history_message, R.string.confirm_erase),
+    SEARCHES(R.string.confirm_clear_searches_title, R.string.confirm_clear_searches_message, R.string.confirm_erase),
+    TMDB_TOKEN(R.string.confirm_remove_token_title, R.string.confirm_remove_token_message, R.string.confirm_remove),
 }
 
-private enum class SettingsCategory(val label: String) {
-    SOURCES("Sources"),
-    PLAYBACK("Lecture"),
-    DATA("Données"),
-    ABOUT("À propos"),
+private enum class SettingsCategory(@param:StringRes val label: Int) {
+    SOURCES(R.string.settings_tab_sources),
+    PLAYBACK(R.string.settings_tab_playback),
+    LANGUAGE(R.string.settings_tab_language),
+    DATA(R.string.settings_tab_data),
+    ABOUT(R.string.settings_tab_about),
 }
 
 private enum class SettingsFocusPane { HEADER, CATEGORIES, SETTINGS }
 
-/** Réglages: Sources, Lecture, Données, À propos. */
+/** Réglages: Sources, Lecture, Langue, Données, À propos. */
 @Composable
 internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateManager, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -115,6 +111,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
     val firstSettingFocus = remember { FocusRequester() }
 
     val settingsListState = rememberLazyListState()
+    val activity = LocalContext.current.findActivity()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { categoryFocus.getValue(selectedCategory).requestFocusSafely() }
@@ -159,14 +156,14 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
             horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap),
         ) {
             DarkFlixButton(
-                text = "Retour",
+                text = stringResource(R.string.back),
                 onClick = onBack,
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 modifier = Modifier.onFocusChanged {
                     if (it.isFocused) focusedPane = SettingsFocusPane.HEADER
                 },
             )
-            Text("Réglages", style = MaterialTheme.typography.headlineLarge, color = Bone)
+            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineLarge, color = Bone)
         }
 
         val phone = LocalFormFactor.current == FormFactor.PHONE
@@ -181,7 +178,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
             ) {
                 SettingsCategory.entries.forEach { category ->
                     DarkFlixChip(
-                        text = category.label,
+                        text = stringResource(category.label),
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category },
                     )
@@ -199,7 +196,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
             ) {
                 SettingsCategory.entries.forEach { category ->
                     SettingsCategoryButton(
-                        text = category.label,
+                        text = stringResource(category.label),
                         selected = selectedCategory == category,
                         modifier = Modifier.focusRequester(categoryFocus.getValue(category)),
                         onFocus = {
@@ -220,13 +217,14 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
                 item(key = "category-heading") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            selectedCategory.label.uppercase(),
+                            stringResource(selectedCategory.label).uppercase(),
                             style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp),
                             color = Bone,
                         )
                         val subtitle = when (selectedCategory) {
                             SettingsCategory.SOURCES -> state.sourcesMessage
-                                ?: "Activez les sources de contenu et renseignez leurs paramètres."
+                                ?: stringResource(R.string.settings_sources_subtitle)
+                            SettingsCategory.LANGUAGE -> stringResource(R.string.settings_language_subtitle)
                             SettingsCategory.DATA -> state.message
                             else -> null
                         }
@@ -256,26 +254,31 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
                             focusedPane = SettingsFocusPane.SETTINGS
                         }
                     }
+                    SettingsCategory.LANGUAGE -> item(key = "language") {
+                        LanguageSettings(state.language, firstSettingFocus, { focusedPane = SettingsFocusPane.SETTINGS }) { choice ->
+                            if (viewModel.setLanguage(choice)) activity?.let(AppLanguageStore::restart)
+                        }
+                    }
                     SettingsCategory.DATA -> item(key = "data") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SettingsRow(
-                                title = "Vider le cache",
-                                description = "Rangées d’accueil, recherches et métadonnées mises en cache.",
+                                title = stringResource(R.string.settings_clear_cache),
+                                description = stringResource(R.string.settings_clear_cache_hint),
                                 modifier = Modifier.focusRequester(firstSettingFocus).onFocusChanged {
                                     if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
                                 },
                                 onClick = { pendingAction = DataAction.CACHE },
                             )
                             SettingsRow(
-                                title = "Effacer l’historique",
-                                description = "Positions de lecture et titres vus récemment.",
+                                title = stringResource(R.string.settings_clear_history),
+                                description = stringResource(R.string.settings_clear_history_hint),
                                 modifier = Modifier.onFocusChanged {
                                     if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
                                 },
                                 onClick = { pendingAction = DataAction.HISTORY },
                             )
                             SettingsRow(
-                                title = "Effacer les recherches récentes",
+                                title = stringResource(R.string.settings_clear_searches),
                                 modifier = Modifier.onFocusChanged {
                                     if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
                                 },
@@ -286,7 +289,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
                     SettingsCategory.ABOUT -> item(key = "about") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SettingsRow(
-                                title = "Version",
+                                title = stringResource(R.string.settings_version),
                                 value = state.versionName,
                                 modifier = Modifier.focusRequester(firstSettingFocus).onFocusChanged {
                                     if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
@@ -294,8 +297,8 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
                                 onClick = {},
                             )
                             SettingsRow(
-                                title = "Mises à jour",
-                                description = "Appuie pour vérifier si une nouvelle version est publiée.",
+                                title = stringResource(R.string.settings_updates),
+                                description = stringResource(R.string.settings_updates_hint),
                                 value = updateState.label(),
                                 modifier = Modifier.onFocusChanged {
                                     if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
@@ -303,8 +306,8 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
                                 onClick = { appUpdates.checkForUpdates(forcePrompt = true) },
                             )
                             SettingsRow(
-                                title = "Données de films et séries",
-                                description = TMDB_ATTRIBUTION,
+                                title = stringResource(R.string.settings_movie_data),
+                                description = stringResource(R.string.tmdb_attribution),
                                 modifier = Modifier.onFocusChanged {
                                     if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
                                 },
@@ -330,9 +333,9 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
     }
     pendingAction?.let { action ->
         ConfirmDialog(
-            title = action.title,
-            message = action.message,
-            confirmLabel = action.confirm,
+            title = stringResource(action.title),
+            message = stringResource(action.message),
+            confirmLabel = stringResource(action.confirm),
             onConfirm = {
                 when (action) {
                     DataAction.CACHE -> viewModel.clearCache()
@@ -346,15 +349,51 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
     }
 }
 
+@Composable
 private fun AppUpdateState.label(): String = when (this) {
-    AppUpdateState.Checking -> "Vérification…"
-    AppUpdateState.UpToDate -> "À jour"
-    AppUpdateState.CheckFailed -> "Indisponible"
-    is AppUpdateState.Available -> "v${release.versionName} disponible"
-    is AppUpdateState.Deferred -> "Mise à jour reportée"
-    is AppUpdateState.Downloading -> "Téléchargement…"
-    is AppUpdateState.ReadyToInstall -> "Prête à installer"
-    is AppUpdateState.DownloadFailed -> "Échec du téléchargement"
+    AppUpdateState.Checking -> stringResource(R.string.update_checking)
+    AppUpdateState.UpToDate -> stringResource(R.string.update_up_to_date)
+    AppUpdateState.CheckFailed -> stringResource(R.string.update_unavailable)
+    is AppUpdateState.Available -> stringResource(R.string.update_available, release.versionName)
+    is AppUpdateState.Deferred -> stringResource(R.string.update_deferred)
+    is AppUpdateState.Downloading -> stringResource(R.string.update_downloading)
+    is AppUpdateState.ReadyToInstall -> stringResource(R.string.update_ready)
+    is AppUpdateState.DownloadFailed -> stringResource(R.string.update_download_failed)
+}
+
+/**
+ * The "Langue" tab: one row per language, the current one checked. Each language is named in itself
+ * (Français, English), so it can be found whatever the language on screen.
+ */
+@Composable
+private fun LanguageSettings(
+    current: AppLanguage,
+    firstFocus: FocusRequester,
+    onRowFocused: () -> Unit,
+    onChoose: (AppLanguage) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SettingsViewModel.APP_LANGUAGES.forEachIndexed { index, language ->
+            val focus = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
+            SettingsRow(
+                title = stringResource(
+                    when (language) {
+                        AppLanguage.FRENCH -> R.string.settings_language_french
+                        AppLanguage.ENGLISH -> R.string.settings_language_english
+                        AppLanguage.SYSTEM -> R.string.settings_language_system
+                    },
+                ),
+                description = when (language) {
+                    AppLanguage.SYSTEM -> stringResource(R.string.settings_language_system_hint)
+                    AppLanguage.FRENCH -> stringResource(R.string.settings_language_metadata_hint)
+                    AppLanguage.ENGLISH -> null
+                },
+                checked = language == current,
+                modifier = focus.onFocusChanged { if (it.isFocused) onRowFocused() },
+                onClick = { onChoose(language) },
+            )
+        }
+    }
 }
 
 @Composable
@@ -444,8 +483,8 @@ private fun ProviderBlock(
         }
         if (provider.id == TmdbToken.PROVIDER_ID && provider.fields.any { it.field.key == TmdbToken.KEY && it.isSet }) {
             SettingsRow(
-                title = "Supprimer le jeton",
-                description = "Efface le jeton enregistré sur cet appareil.",
+                title = stringResource(R.string.settings_remove_token),
+                description = stringResource(R.string.settings_remove_token_hint),
                 onClick = onRemoveToken,
                 modifier = Modifier
                     .padding(start = 20.dp)
@@ -472,7 +511,7 @@ private fun PlaybackSettings(
     val rowModifier = Modifier.onFocusChanged { if (it.isFocused) onRowFocused() }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SettingsRow(
-            title = "Langue audio préférée",
+            title = stringResource(R.string.settings_audio_language),
             value = SettingsViewModel.labelOf(SettingsViewModel.LANGUAGE_CHOICES, player.preferredAudioLanguage),
             modifier = firstRowModifier,
             onClick = {
@@ -482,14 +521,14 @@ private fun PlaybackSettings(
             },
         )
         SettingsRow(
-            title = "Sous-titres",
-            description = "Afficher les sous-titres quand la source en propose.",
+            title = stringResource(R.string.settings_subtitles),
+            description = stringResource(R.string.settings_subtitles_hint),
             checked = player.subtitlesEnabled,
             modifier = rowModifier,
             onClick = { viewModel.updatePlayerSettings { it.copy(subtitlesEnabled = !it.subtitlesEnabled) } },
         )
         SettingsRow(
-            title = "Langue des sous-titres",
+            title = stringResource(R.string.settings_subtitle_language),
             value = SettingsViewModel.labelOf(SettingsViewModel.LANGUAGE_CHOICES, player.preferredSubtitleLanguage),
             modifier = rowModifier,
             onClick = {
@@ -499,7 +538,7 @@ private fun PlaybackSettings(
             },
         )
         SettingsRow(
-            title = "Qualité maximale",
+            title = stringResource(R.string.settings_max_quality),
             value = SettingsViewModel.labelOf(SettingsViewModel.QUALITY_CHOICES, player.maxVideoHeight),
             modifier = rowModifier,
             onClick = {
@@ -509,11 +548,11 @@ private fun PlaybackSettings(
             },
         )
         SettingsRow(
-            title = "Accentuation vidéo (expérimentale)",
+            title = stringResource(R.string.settings_video_enhancement),
             description = if (videoEnhancementSupported) {
-                "Standard applique un filtre léger; Auto vérifie la compatibilité et la fluidité. Vidéos natives SDR uniquement."
+                stringResource(R.string.settings_video_enhancement_hint)
             } else {
-                "OpenGL ES 2+ n’est pas signalé. L’accentuation restera inactive; votre choix sera mémorisé."
+                stringResource(R.string.settings_video_enhancement_unsupported)
             },
             value = SettingsViewModel.labelOf(SettingsViewModel.VIDEO_ENHANCEMENT_CHOICES, player.videoEnhancement),
             modifier = rowModifier,
@@ -529,7 +568,7 @@ private fun PlaybackSettings(
             },
         )
         SettingsRow(
-            title = "Lecture automatique de l’épisode suivant",
+            title = stringResource(R.string.settings_autoplay_next),
             checked = player.autoplayNextEpisode,
             modifier = rowModifier,
             onClick = { viewModel.updatePlayerSettings { it.copy(autoplayNextEpisode = !it.autoplayNextEpisode) } },
@@ -544,7 +583,12 @@ private fun PlaybackSettings(
     }
 }
 
-/** TMDB attribution required by its terms of use. */
-const val TMDB_ATTRIBUTION = "Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB."
 
 private val SETTINGS_CATEGORY_WIDTH = 210.dp
+
+/** The activity behind a composable's context (it may be wrapped, e.g. for the language). */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

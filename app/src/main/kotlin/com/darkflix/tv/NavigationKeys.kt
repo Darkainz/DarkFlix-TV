@@ -1,5 +1,8 @@
 package com.darkflix.tv
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+import androidx.annotation.StringRes
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
@@ -56,9 +59,12 @@ data class LibraryRoute(val tab: String = LibraryTab.FAVORITES.name) : NavKey
 @Serializable
 data object SettingsRoute : NavKey
 
-enum class LibraryTab(val label: String) {
-    FAVORITES("Favoris"),
-    CONTINUE("Continuer"),
-    HISTORY("Historique"),
-    RECENT("Vus récemment"),
+enum class LibraryTab(@param:StringRes private val labelRes: Int) {
+    FAVORITES(R.string.library_tab_favorites),
+    CONTINUE(R.string.library_tab_continue),
+    HISTORY(R.string.library_tab_history),
+    RECENT(R.string.library_tab_recent),
+    ;
+
+    val label: String get() = AppStrings.get(labelRes)
 }

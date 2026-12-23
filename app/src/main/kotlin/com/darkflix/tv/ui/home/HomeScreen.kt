@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.home
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,7 +119,7 @@ fun HomeScreen(
             topBarContent?.invoke()
         }
         state.hero == null && state.isLoading -> Box(Modifier.fillMaxSize()) {
-            LoadingScreen("Chargement de l’accueil…")
+            LoadingScreen(stringResource(R.string.home_loading))
             topBarContent?.invoke()
         }
         else -> HomeContent(
@@ -136,15 +139,9 @@ fun HomeScreen(
 private fun EmptyHome(hasCatalogSources: Boolean, onOpenSettings: () -> Unit) {
     val settingsFocus = remember { FocusRequester() }
     FullScreenMessage(
-        title = "Rien à afficher pour l’instant",
-        message = if (hasCatalogSources) {
-            "Aucune source n’a renvoyé de contenu. Vérifiez votre connexion, puis activez ou configurez " +
-                "des sources dans Réglages › Sources."
-        } else {
-            "Aucune source de catalogue n’est activée. Ouvrez Réglages › Sources pour activer et configurer " +
-                "vos sources (TMDB, Internet Archive, votre serveur Jellyfin…)."
-        },
-        primaryLabel = "Ouvrir les réglages",
+        title = stringResource(R.string.home_empty_title),
+        message = stringResource(if (hasCatalogSources) R.string.home_empty_no_content else R.string.home_empty_no_sources),
+        primaryLabel = stringResource(R.string.open_settings),
         onPrimary = onOpenSettings,
         primaryFocus = settingsFocus,
     )
@@ -178,6 +175,7 @@ private fun HomeContent(
         val topBarHeight = DarkFlixSpacing.TopBarTop + DarkFlixSpacing.TopBarHeight
         val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
 
+        val favoritesTitle = stringResource(R.string.favorites)
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -242,7 +240,7 @@ private fun HomeContent(
             }
             mediaRow(
                 key = "favorites",
-                title = "Favoris",
+                title = favoritesTitle,
                 state = state.favorites,
                 focus = focus,
                 viewModel = viewModel,
@@ -339,7 +337,7 @@ private fun HeroBanner(
     ).joinToString(" · ")
     val rating = MediaFormat.rating(media.rating)
     val duration = when {
-        media.seasons.isNotEmpty() -> "${media.seasons.size} saison${if (media.seasons.size == 1) "" else "s"}"
+        media.seasons.isNotEmpty() -> pluralStringResource(R.plurals.season_count, media.seasons.size, media.seasons.size)
         else -> MediaFormat.runtime(media.runtimeMinutes)
     }
     val metadata = listOfNotNull(media.releaseYear?.toString(), duration).joinToString(" · ")
@@ -359,7 +357,7 @@ private fun HeroBanner(
             verticalArrangement = Arrangement.spacedBy(HERO_CONTENT_GAP),
         ) {
             Text(
-                text = "— À LA UNE",
+                text = stringResource(R.string.home_featured),
                 style = DarkFlixEyebrowStyle,
                 color = Ember,
                 maxLines = 1,
@@ -409,20 +407,20 @@ private fun HeroBanner(
             ) {
                 val action = hero.playAction
                 DarkFlixButton(
-                    text = if (action.isResume) "Reprendre" else "Lecture",
+                    text = stringResource(if (action.isResume) R.string.play_resume else R.string.play_start),
                     onClick = onPlay,
                     icon = Icons.Filled.PlayArrow,
                     style = DarkFlixButtonStyle.Primary,
                     modifier = Modifier.focusMemory(focus, HERO_PLAY_KEY, isDefault = true),
                 )
                 DarkFlixButton(
-                    text = if (phone) "" else if (isFavorite) "Dans ma liste" else "+ Ma liste",
+                    text = if (phone) "" else stringResource(if (isFavorite) R.string.in_my_list else R.string.add_to_my_list),
                     onClick = onToggleFavorite,
                     icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     modifier = Modifier.focusMemory(focus, "hero-favorite"),
                 )
                 DarkFlixButton(
-                    text = if (phone) "" else "Détails",
+                    text = if (phone) "" else stringResource(R.string.details),
                     onClick = onDetails,
                     icon = Icons.Filled.Info,
                     modifier = Modifier.focusMemory(focus, "hero-details"),
@@ -471,7 +469,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
     if (items.isEmpty()) return
     item(key = "continue", contentType = "row") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HomeSectionHeader("Reprendre")
+            HomeSectionHeader(stringResource(R.string.play_resume))
             LazyRow(
                 modifier = Modifier.focusRestorer(),
                 contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = 8.dp),

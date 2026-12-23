@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.streambert
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.MediaType
 import java.net.URI
 import java.net.URLEncoder
@@ -165,26 +167,26 @@ internal fun unavailableStreamBertReason(
     tmdbConfigured: Boolean,
 ): String = when {
     source == StreamBertSource.HIANIME && identity.type != StreamBertMediaKind.ANIME ->
-        "HiAnime est disponible uniquement pour l’anime."
+        AppStrings.get(R.string.streambert_hianime_anime_only)
     source == StreamBertSource.KINOHUB && identity.type != StreamBertMediaKind.MOVIE ->
-        "KinoHub ne propose qu’une route film."
+        AppStrings.get(R.string.streambert_kinohub_movie_only)
     source == StreamBertSource.VIDNEST && identity.type == StreamBertMediaKind.MOVIE ->
-        "Vidnest ne propose pas de route film."
+        AppStrings.get(R.string.streambert_vidnest_no_movie)
     source == StreamBertSource.HIANIME ->
-        "Cette source ne possède pas de route compatible."
+        AppStrings.get(R.string.streambert_no_route)
     identity.type != StreamBertMediaKind.MOVIE && source != StreamBertSource.VIDNEST &&
         (identity.season == null || identity.episode == null || identity.season <= 0 || identity.episode <= 0) ->
-        "Identifiants de saison ou d’épisode indisponibles."
+        AppStrings.get(R.string.streambert_no_episode_ids)
     source == StreamBertSource.VIDNEST && identity.type == StreamBertMediaKind.ANIME &&
         (identity.episode == null || identity.episode <= 0) ->
-        "Identifiant d’épisode indisponible."
+        AppStrings.get(R.string.streambert_no_episode_id)
     source == StreamBertSource.VIDNEST && identity.type == StreamBertMediaKind.ANIME &&
         identity.anilistId.positiveId() == null ->
-        "Identifiant AniList introuvable dans les métadonnées."
+        AppStrings.get(R.string.streambert_no_anilist)
     source == StreamBertSource.DEVIDEOSRC && identity.imdbId.validImdbId() == null ->
-        "Identifiant IMDb introuvable dans les métadonnées."
+        AppStrings.get(R.string.streambert_no_imdb)
     source == StreamBertSource.KINOHUB && identity.kinopoiskId.validNumericId() == null ->
-        "Identifiant Kinopoisk introuvable dans les métadonnées."
+        AppStrings.get(R.string.streambert_no_kinopoisk)
     identity.tmdbId.positiveId() == null && !tmdbConfigured &&
         source in setOf(
             StreamBertSource.VIDSRC,
@@ -195,7 +197,7 @@ internal fun unavailableStreamBertReason(
             StreamBertSource.FREMBED,
             StreamBertSource.VIDNEST,
         ) ->
-        "Configurez un jeton TMDB dans Paramètres pour rechercher cette source."
+        AppStrings.get(R.string.streambert_needs_tmdb)
     identity.tmdbId.positiveId() == null &&
         source in setOf(
             StreamBertSource.VIDSRC,
@@ -206,8 +208,8 @@ internal fun unavailableStreamBertReason(
             StreamBertSource.FREMBED,
             StreamBertSource.VIDNEST,
         ) ->
-        "Correspondance TMDB exacte introuvable."
-    else -> "Cette source ne possède pas de route compatible."
+        AppStrings.get(R.string.streambert_no_tmdb_match)
+    else -> AppStrings.get(R.string.streambert_no_route)
 }
 
 private fun Long?.positiveId(): Long? = this?.takeIf { it > 0L }

@@ -44,6 +44,12 @@ class SynopsisSelectorTest {
     }
 
     @Test
+    fun `prefers English when it is the app language`() {
+        assertEquals(goodEnglish, SynopsisSelector.select(listOf(goodFrench, goodEnglish), preferredLanguage = "en"))
+        assertEquals(goodFrench, SynopsisSelector.select(listOf(goodEnglish, goodFrench)))
+    }
+
+    @Test
     fun `a better English synopsis beats a poor French tagline`() {
         val tagline = SynopsisCandidate("Une aventure commence.", "fr")
         assertEquals(goodEnglish, SynopsisSelector.select(listOf(tagline, goodEnglish)))

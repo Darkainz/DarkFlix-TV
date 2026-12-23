@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.movix
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import android.util.Log
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.domain.model.Media
@@ -86,6 +88,7 @@ class MovixProvider internal constructor(
         enabledByDefault = true,
         timeoutMillis = 35_000L,
         description = "Lecteurs français VF/VOSTFR issus des catalogues publics Movix.",
+        descriptionRes = R.string.provider_movix_description,
         configFields = listOf(
             ProviderConfigField(PORTAL_KEY, "Portail Movix", hint = "URL HTTPS du portail officiel"),
             ProviderConfigField(API_KEY, "API Movix", hint = "Optionnel: origine API explicite"),
@@ -98,7 +101,7 @@ class MovixProvider internal constructor(
         // An anime Movix cannot place says nothing: Anime-Sama and the other sources answer for it.
         val tmdbId = knownTmdbId(media)
             ?: return if (isAnime) ProviderResult.Success(emptyList())
-            else ProviderResult.Failure(ProviderError.NotFound("Identifiant TMDB Movix introuvable."))
+            else ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_no_tmdb_id)))
         val isMovie = media.isFilm || media.type == MediaType.MOVIE
         val season = request.season
         val episode = request.episode
@@ -235,16 +238,16 @@ class MovixApi internal constructor(
                 .header("Referer", "https://movix.ninja/")
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
                 .build(),
-        )?.second ?: return ProviderResult.Failure(ProviderError.NotFound("Lecteur Vidzy indisponible."))
+        )?.second ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_player_unavailable)))
         val directUrl = extractVidzyHls(page) ?: return ProviderResult.Failure(
-            ProviderError.NotFound("Flux Vidzy introuvable."),
+            ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_not_found)),
         )
         if (!isReachable(directUrl, referer = embedUrl, origin = embedOrigin)) {
-            return ProviderResult.Failure(ProviderError.NotFound("Flux Vidzy refusé."))
+            return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_refused)))
         }
         // The playlists can answer while the segment server is dead: the player would then sit on "loading".
         if (!firstSegmentResponds(directUrl, referer = embedUrl, origin = embedOrigin)) {
-            return ProviderResult.Failure(ProviderError.NotFound("Flux Vidzy indisponible."))
+            return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_unavailable)))
         }
         return ProviderResult.Success(
             source.copy(
@@ -288,7 +291,7 @@ class MovixApi internal constructor(
     ): ProviderResult<List<StreamSource>> = coroutineScope {
         val base = resolveApiBase()
             ?: return@coroutineScope ProviderResult.Failure(
-                ProviderError.Network("Movix est inaccessible."),
+                ProviderError.Network(AppStrings.get(R.string.movix_unreachable)),
             )
         val stats = CatalogStats()
         val routeCatalogs = if (isMovie) {
@@ -349,11 +352,11 @@ class MovixApi internal constructor(
                 non404Http.isNotEmpty() -> ProviderResult.Failure(ProviderError.Http(non404Http.minOrNull() ?: 0))
                 finalStats.parsingFailureCount.get() > 0 -> ProviderResult.Failure(ProviderError.Parsing())
                 finalStats.networkFailures.get() > 0 ->
-                    ProviderResult.Failure(ProviderError.Network("Movix est inaccessible."))
+                    ProviderResult.Failure(ProviderError.Network(AppStrings.get(R.string.movix_unreachable)))
                 allCalls404 -> ProviderResult.Failure(
-                    ProviderError.NotFound("Aucune source Movix pour ce contenu."),
+                    ProviderError.NotFound(AppStrings.get(R.string.movix_no_source)),
                 )
-                else -> ProviderResult.Failure(ProviderError.Network("Movix est inaccessible."))
+                else -> ProviderResult.Failure(ProviderError.Network(AppStrings.get(R.string.movix_unreachable)))
             }
         }
     }
@@ -393,7 +396,7 @@ class MovixApi internal constructor(
                 MovixCatalogRoute(
                     catalog = catalog,
                     sources = sources,
-                    unavailableReason = if (sources.isEmpty()) "Ce catalogue n’a pas répondu." else null,
+                    unavailableReason = if (sources.isEmpty()) AppStrings.get(R.string.movix_catalogue_silent) else null,
                 )
             }
         }.awaitAll()

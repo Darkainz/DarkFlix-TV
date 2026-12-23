@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -102,7 +104,7 @@ class SourcesViewModel(
         searchJob = viewModelScope.launch {
             when (val result = loader.load(mediaId, seasonId, episodeId)) {
                 PlaybackTargetResult.MediaNotFound -> _state.update {
-                    it.copy(loadingTarget = false, targetError = "Titre introuvable. Revenez à la fiche et réessayez.")
+                    it.copy(loadingTarget = false, targetError = AppStrings.get(R.string.sources_title_not_found))
                 }
                 is PlaybackTargetResult.EpisodeNotFound -> _state.update {
                     it.copy(loadingTarget = false, targetError = result.message)
@@ -171,12 +173,12 @@ class SourcesViewModel(
                     }
                     is ProviderResult.Failure -> {
                         if (!isOnline()) {
-                            _state.update { it.copy(resolvingKey = null, resolveError = "Pas de connexion Internet.") }
+                            _state.update { it.copy(resolvingKey = null, resolveError = AppStrings.get(R.string.no_internet)) }
                             return@launch
                         }
                         if (isValidated()) memory.recordFailure(candidate)
                         failed += candidate.key
-                        lastError = "${candidate.label} : ${resolved.error.message}"
+                        lastError = AppStrings.get(R.string.provider_failure, candidate.label, resolved.error.message)
                     }
                     ProviderResult.Unsupported -> failed += candidate.key
                 }
@@ -185,7 +187,7 @@ class SourcesViewModel(
             _state.update {
                 it.copy(
                     resolvingKey = null,
-                    resolveError = lastError ?: "Aucune source n’a pu être préparée.",
+                    resolveError = lastError ?: AppStrings.get(R.string.sources_none_prepared),
                 )
             }
         }
@@ -233,10 +235,10 @@ class SourcesViewModel(
                     auto = false,
                 )
                 is ProviderResult.Failure -> _state.update {
-                    it.copy(resolvingKey = null, resolveError = "${source.label} : ${resolved.error.message}")
+                    it.copy(resolvingKey = null, resolveError = AppStrings.get(R.string.provider_failure, source.label, resolved.error.message))
                 }
                 ProviderResult.Unsupported -> _state.update {
-                    it.copy(resolvingKey = null, resolveError = "${source.label} : source non prise en charge.")
+                    it.copy(resolvingKey = null, resolveError = AppStrings.get(R.string.source_not_supported, source.label))
                 }
             }
         }

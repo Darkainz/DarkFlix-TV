@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.cinemeta
 
+import com.darkflix.tv.core.ContentLanguage
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
@@ -61,8 +62,14 @@ class CinemetaProviderTest {
     @After
     fun tearDown() = server.shutdown()
 
-    private fun provider(): CinemetaProvider {
-        val context = ProviderContext(OkHttpClient(), Json, TwoLevelProviderCache(null), InMemoryProviderSettings())
+    private fun provider(language: ContentLanguage = ContentLanguage.FRENCH): CinemetaProvider {
+        val context = ProviderContext(
+            OkHttpClient(),
+            Json,
+            TwoLevelProviderCache(null),
+            InMemoryProviderSettings(),
+            language = { language },
+        )
         return CinemetaProvider(context, server.url("/").toString().trimEnd('/'), titles)
     }
 
@@ -102,6 +109,23 @@ class CinemetaProviderTest {
         assertEquals(listOf(MediaType.MOVIE, MediaType.SERIES, MediaType.MOVIE), items.map { it.type })
         assertEquals(1, titleCalls.size)
         assertEquals(setOf("tt15239678", "tt0944947", "tt1160419"), titleCalls.single().toSet())
+    }
+
+    @Test
+    fun `in English titles and genres stay as Cinemeta writes them and Wikidata is not asked`() = runTest {
+        handler = { req ->
+            when (req.path) {
+                "/catalog/movie/top.json" -> json(movies)
+                "/catalog/series/top.json" -> json(series)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val items = (provider(ContentLanguage.ENGLISH).catalog(CatalogSection.TRENDING) as ProviderResult.Success).value
+
+        assertEquals(listOf("Dune: Part Two", "Game of Thrones", "Dune"), items.map { it.title })
+        assertEquals(listOf("Sci-Fi"), items.first().genres)
+        assertTrue(titleCalls.isEmpty())
     }
 
     @Test

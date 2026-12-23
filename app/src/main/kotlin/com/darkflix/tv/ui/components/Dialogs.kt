@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -81,7 +83,7 @@ fun ConfirmDialog(
     DarkFlixDialog(title = title, onDismiss = onDismiss) {
         Text(text = message, style = MaterialTheme.typography.bodyLarge, color = BoneSoft)
         Row(horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap)) {
-            DarkFlixButton(text = "Annuler", onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus))
+            DarkFlixButton(text = stringResource(R.string.cancel), onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus))
             DarkFlixButton(
                 text = confirmLabel,
                 onClick = {
@@ -117,14 +119,14 @@ fun TextInputDialog(
         DarkFlixTextField(
             value = text,
             onValueChange = { text = it },
-            placeholder = if (secret) "Nouvelle valeur" else "Valeur",
+            placeholder = stringResource(if (secret) R.string.new_value else R.string.value),
             secret = secret,
             imeAction = ImeAction.Done,
             boxFocusRequester = fieldFocus,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap)) {
             DarkFlixButton(
-                text = "Enregistrer",
+                text = stringResource(R.string.save),
                 style = DarkFlixButtonStyle.Primary,
                 enabled = text.isNotBlank(),
                 onClick = {
@@ -133,13 +135,13 @@ fun TextInputDialog(
                 },
             )
             DarkFlixButton(
-                text = "Effacer",
+                text = stringResource(R.string.clear),
                 onClick = {
                     onConfirm(null)
                     onDismiss()
                 },
             )
-            DarkFlixButton(text = "Annuler", onClick = onDismiss)
+            DarkFlixButton(text = stringResource(R.string.cancel), onClick = onDismiss)
         }
     }
     LaunchedEffect(Unit) { fieldFocus.requestFocusSafely() }
@@ -187,7 +189,7 @@ fun LongTextDialog(title: String, text: String, onDismiss: () -> Unit) {
         ) {
             Text(text = text, style = MaterialTheme.typography.bodyLarge, color = Bone)
         }
-        DarkFlixButton(text = "Fermer", onClick = onDismiss)
+        DarkFlixButton(text = stringResource(R.string.close), onClick = onDismiss)
     }
     LaunchedEffect(Unit) { textFocus.requestFocusSafely() }
 }

@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.library
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +92,7 @@ fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Text(
-            text = "Bibliothèque",
+            text = stringResource(R.string.library_title),
             style = MaterialTheme.typography.headlineLarge,
             color = Bone,
             modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
@@ -111,17 +114,17 @@ fun LibraryScreen(
             }
             when (state.tab) {
                 LibraryTab.HISTORY -> if (state.history is UiState.Content) {
-                    DarkFlixButton("Effacer l’historique", onClick = { pendingConfirm = PendingConfirm.CLEAR_HISTORY }, icon = Icons.Filled.Delete)
+                    DarkFlixButton(stringResource(R.string.settings_clear_history), onClick = { pendingConfirm = PendingConfirm.CLEAR_HISTORY }, icon = Icons.Filled.Delete)
                 }
                 LibraryTab.RECENT -> if (state.recentlyViewed is UiState.Content) {
-                    DarkFlixButton("Effacer", onClick = { pendingConfirm = PendingConfirm.CLEAR_RECENT }, icon = Icons.Filled.Delete)
+                    DarkFlixButton(stringResource(R.string.clear), onClick = { pendingConfirm = PendingConfirm.CLEAR_RECENT }, icon = Icons.Filled.Delete)
                 }
                 else -> Unit
             }
         }
         if (state.tab == LibraryTab.FAVORITES && state.favorites is UiState.Content) {
             Text(
-                text = "Appui long sur un titre pour le retirer de votre liste.",
+                text = stringResource(R.string.library_long_press_hint),
                 style = MaterialTheme.typography.labelMedium,
                 color = Mist,
                 modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
@@ -133,7 +136,7 @@ fun LibraryScreen(
                     focus = focus,
                     keyPrefix = "fav",
                     state = state.favorites,
-                    emptyMessage = "Ajoutez des titres avec « Ma liste » depuis leur fiche.",
+                    emptyMessage = stringResource(R.string.library_empty_favorites),
                     onOpen = { media -> viewModel.open(media) { onOpenDetails(media.id) } },
                     onLongClick = { pendingRemoval = it },
                 )
@@ -141,7 +144,7 @@ fun LibraryScreen(
                     focus = focus,
                     keyPrefix = "continue",
                     state = state.continueWatching,
-                    emptyMessage = "Les titres en cours de lecture apparaîtront ici.",
+                    emptyMessage = stringResource(R.string.library_empty_continue),
                     onOpen = { item ->
                         val target = resolvePlayAction(item.media, listOf(item.progress)).target
                         viewModel.open(item.media) { onPlay(target) }
@@ -151,14 +154,14 @@ fun LibraryScreen(
                     focus = focus,
                     keyPrefix = "history",
                     state = state.history,
-                    emptyMessage = "Aucun titre regardé pour l’instant.",
+                    emptyMessage = stringResource(R.string.library_empty_history),
                     onOpen = { item -> viewModel.open(item.media) { onOpenDetails(item.media.id) } },
                 )
                 LibraryTab.RECENT -> MediaTab(
                     focus = focus,
                     keyPrefix = "recent",
                     state = state.recentlyViewed,
-                    emptyMessage = "Les fiches que vous ouvrez apparaîtront ici.",
+                    emptyMessage = stringResource(R.string.library_empty_recent),
                     onOpen = { media -> viewModel.open(media) { onOpenDetails(media.id) } },
                 )
             }
@@ -167,26 +170,25 @@ fun LibraryScreen(
 
     pendingRemoval?.let { media ->
         ConfirmDialog(
-            title = "Retirer de ma liste ?",
-            message = "« ${media.title} » sera retiré de vos favoris.",
-            confirmLabel = "Retirer",
+            title = stringResource(R.string.library_remove_title),
+            message = stringResource(R.string.library_remove_message, media.title),
+            confirmLabel = stringResource(R.string.library_remove),
             onConfirm = { viewModel.removeFavorite(media) },
             onDismiss = { pendingRemoval = null },
         )
     }
     when (pendingConfirm) {
         PendingConfirm.CLEAR_HISTORY -> ConfirmDialog(
-            title = "Effacer l’historique ?",
-            message = "Toutes les positions de lecture seront supprimées, y compris « Continuer à regarder ». " +
-                "Cette action est définitive.",
-            confirmLabel = "Effacer",
+            title = stringResource(R.string.confirm_clear_history_title),
+            message = stringResource(R.string.library_clear_history_message),
+            confirmLabel = stringResource(R.string.clear),
             onConfirm = viewModel::clearHistory,
             onDismiss = { pendingConfirm = null },
         )
         PendingConfirm.CLEAR_RECENT -> ConfirmDialog(
-            title = "Effacer les titres vus récemment ?",
-            message = "La liste des fiches consultées sera vidée. Cette action est définitive.",
-            confirmLabel = "Effacer",
+            title = stringResource(R.string.library_clear_recent_title),
+            message = stringResource(R.string.library_clear_recent_message),
+            confirmLabel = stringResource(R.string.clear),
             onConfirm = viewModel::clearRecentlyViewed,
             onDismiss = { pendingConfirm = null },
         )
@@ -263,8 +265,8 @@ private fun <T> TabState(
 ) {
     when (state) {
         UiState.Loading -> LoadingScreen()
-        is UiState.Error -> FullScreenMessage(title = "Bibliothèque indisponible", message = state.message)
-        UiState.Empty -> FullScreenMessage(title = "Rien ici pour l’instant", message = emptyMessage)
+        is UiState.Error -> FullScreenMessage(title = stringResource(R.string.library_unavailable), message = state.message)
+        UiState.Empty -> FullScreenMessage(title = stringResource(R.string.library_empty_title), message = emptyMessage)
         is UiState.Content -> content(state.data)
     }
 }

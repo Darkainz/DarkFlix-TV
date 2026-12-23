@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.episodes
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
@@ -164,8 +166,8 @@ class EpisodesViewModel(
     }
 
     companion object {
-        const val MISSING_MESSAGE = "Ce titre n’est plus disponible. Revenez en arrière et ouvrez-le à nouveau."
-        const val SEASONS_ERROR_MESSAGE = "Impossible de charger les saisons."
+        val MISSING_MESSAGE: String get() = AppStrings.get(R.string.title_missing)
+        val SEASONS_ERROR_MESSAGE: String get() = AppStrings.get(R.string.seasons_error)
         private const val STOP_TIMEOUT_MILLIS = 5_000L
 
         /** First regular season (number > 0), specials only when nothing else exists. */

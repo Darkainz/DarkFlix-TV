@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.cinemeta
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.CastMember
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.ExternalIds
@@ -23,6 +25,8 @@ internal object CinemetaMapper {
     private val YEAR = Regex("""\d{4}""")
     private val HOURS = Regex("""(\d+)\s*h""")
     private val MINUTES = Regex("""(\d+)\s*min""")
+
+    private const val FRENCH = "fr"
 
     /** Cinemeta genre names, in French. A genre missing here is kept as Cinemeta writes it. */
     private val FRENCH_GENRES = mapOf(
@@ -79,7 +83,16 @@ internal object CinemetaMapper {
         }
     }
 
-    fun toMedia(meta: CinemetaMeta, frenchTitle: String? = null, withSeasons: Boolean = false): Media? {
+    /**
+     * [language] is the app's metadata language ("fr", "en"): genres are translated only in French, where
+     * [frenchTitle] also replaces the English title.
+     */
+    fun toMedia(
+        meta: CinemetaMeta,
+        frenchTitle: String? = null,
+        withSeasons: Boolean = false,
+        language: String = FRENCH,
+    ): Media? {
         val imdbId = imdbId(meta) ?: return null
         val cinemetaType = meta.type?.lowercase()?.takeIf { it == MOVIE || it == SERIES } ?: return null
         val original = meta.name?.trim()?.takeIf(String::isNotEmpty) ?: return null
@@ -96,7 +109,7 @@ internal object CinemetaMapper {
             alternativeTitles = listOf(original).filterNot { it == title },
             synopsis = synopsis,
             synopsisLanguage = "en".takeIf { synopsis.isNotEmpty() },
-            genres = genres.map { FRENCH_GENRES[it] ?: it }.distinct(),
+            genres = if (language == FRENCH) genres.map { FRENCH_GENRES[it] ?: it }.distinct() else genres,
             releaseYear = year(meta),
             posterUrl = image(meta.poster),
             backdropUrl = image(meta.background),
@@ -125,7 +138,7 @@ internal object CinemetaMapper {
             Season(
                 id = seasonId,
                 number = number,
-                title = if (number == 0) "Épisodes spéciaux" else "Saison $number",
+                title = if (number == 0) AppStrings.get(R.string.season_specials) else AppStrings.get(R.string.season_number, number),
                 episodes = episodes,
                 providerId = PROVIDER_ID,
                 sourceSeasonNumber = number,
@@ -139,7 +152,7 @@ internal object CinemetaMapper {
         return Episode(
             id = "$seasonId:e$number",
             number = number,
-            title = sequenceOf(video.name, video.title).firstOrNull { !it.isNullOrBlank() }?.trim() ?: "Épisode $number",
+            title = sequenceOf(video.name, video.title).firstOrNull { !it.isNullOrBlank() }?.trim() ?: AppStrings.get(R.string.episode_number, number),
             summary = sequenceOf(video.overview, video.description).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty(),
             posterUrl = video.thumbnail?.takeIf { it.startsWith("https://") },
             seasonNumber = season,

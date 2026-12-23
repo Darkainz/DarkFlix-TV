@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.animesama
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
@@ -65,6 +67,7 @@ class AnimeSamaProvider internal constructor(
         // Search chains Kitsu then up to four site requests spaced by 3 s: a cold search needs ~20-30 s.
         timeoutMillis = 60_000L,
         description = "Catalogue d’animes (VOSTFR / VF) : recherche, saisons, épisodes et lecteurs.",
+        descriptionRes = R.string.provider_animesama_description,
     )
 
     // ------------------------------------------------------------------ search
@@ -85,7 +88,7 @@ class AnimeSamaProvider internal constructor(
                 // A typed error (Network, Timeout, Http, Parsing) with a French message the search screen shows.
                 ProviderResult.Failure(
                     finalState.failure?.toProviderError()
-                        ?: ProviderError.Network(finalState.message ?: "Anime-Sama est indisponible."),
+                        ?: ProviderError.Network(finalState.message ?: AppStrings.get(R.string.animesama_unavailable)),
                 )
             } else {
                 ProviderResult.Success(available)
@@ -105,13 +108,13 @@ class AnimeSamaProvider internal constructor(
         return guarded {
             deps.domain?.ensureLoaded()
             loadMedia(ref)?.let { ProviderResult.Success(it) }
-                ?: ProviderResult.Failure(ProviderError.NotFound("La fiche n’a pas pu être chargée."))
+                ?: ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_page_failed)))
         }
     }
 
     /** Details payload, cached: the site is slow and rate limited. */
     private suspend fun loadMedia(ref: ProviderRef): Media? {
-        val cacheKey = "$DETAILS_CACHE_PREFIX${ref.itemId}"
+        val cacheKey = "$DETAILS_CACHE_PREFIX${context.language().code}:${ref.itemId}"
         context.cache.get(cacheKey)?.let { cached ->
             runCatching { context.json.decodeFromString<Media>(cached) }.getOrNull()?.let { return it }
             context.cache.remove(cacheKey)
@@ -204,10 +207,10 @@ class AnimeSamaProvider internal constructor(
         // A cached season URL may be on a former host: the persisted domain must be known before it is checked.
         deps.domain?.ensureLoaded()
         val seasonUrl = season.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
-            ?: return ProviderResult.Failure(ProviderError.NotFound("Saison sans source Anime-Sama."))
+            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_season_no_source)))
         if (season.episodes.isNotEmpty()) return ProviderResult.Success(season.episodes)
         return guarded {
-            val cacheKey = "$EPISODES_CACHE_PREFIX$seasonUrl"
+            val cacheKey = "$EPISODES_CACHE_PREFIX${context.language().code}:$seasonUrl"
             context.cache.get(cacheKey)?.let { cached ->
                 runCatching { context.json.decodeFromString(ListSerializer(Episode.serializer()), cached) }
                     .getOrNull()?.let { return@guarded ProviderResult.Success(it) }
@@ -247,7 +250,7 @@ class AnimeSamaProvider internal constructor(
         return guarded {
             deps.domain?.ensureLoaded()
             val media = loadMedia(ref)
-                ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Fiche Anime-Sama introuvable."))
+                ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_page_not_found)))
             val wantsFilm = media.isFilm || request.media.isFilm || request.media.type == MediaType.MOVIE
             var season = matchSeasonForRequest(media.seasons, request.season, wantsFilm)
             var episodeNumber = request.episode?.number ?: 1
@@ -346,11 +349,11 @@ class AnimeSamaProvider internal constructor(
     override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
         val rawKey = source.resolverKey ?: return ProviderResult.Success(source)
         val key = ResolverKey.decode(rawKey)
-            ?: return ProviderResult.Failure(ProviderError.NotFound("Lecteur invalide."))
+            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_bad_player)))
         return guarded {
             val resolved = withContext(Dispatchers.IO) {
                 deps.playback.resolvePlaybackDetailed(key.seasonUrl, key.episodeNumber, key.referenceId)
-            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Ce lecteur n’est pas disponible."))
+            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_player_unavailable)))
             val origin = resolved.embedUrl?.let(::originOf)
             val headers = if (origin != null) mapOf("Referer" to "$origin/", "Origin" to origin) else emptyMap()
             ProviderResult.Success(
@@ -391,8 +394,9 @@ class AnimeSamaProvider internal constructor(
     private companion object {
         const val MIN_QUERY_LENGTH = 2
         val VERSION_SEGMENT = Regex("""/(vostfr|vf1|vf2|vf|va|vj|var|vkr|vcn|vqc)/?$""", RegexOption.IGNORE_CASE)
-        const val DETAILS_CACHE_PREFIX = "anime-sama:details:v1:"
-        const val EPISODES_CACHE_PREFIX = "anime-sama:episodes:v1:"
+        // v2: the key holds the app language, as the cached titles do ("Épisode 3" / "Episode 3").
+        const val DETAILS_CACHE_PREFIX = "anime-sama:details:v2:"
+        const val EPISODES_CACHE_PREFIX = "anime-sama:episodes:v2:"
         const val LANGUAGE_CACHE_PREFIX = "anime-sama:languages:v1:"
         const val DETAILS_TTL_MS = 6L * 60L * 60L * 1000L
         const val DEGRADED_TTL_MS = 10L * 60L * 1000L

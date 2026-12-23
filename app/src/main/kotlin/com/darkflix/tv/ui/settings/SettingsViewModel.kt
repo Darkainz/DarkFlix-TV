@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.settings
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.core.AppLanguage
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
@@ -49,6 +52,8 @@ data class SettingsUiState(
     val versionName: String = "",
     /** Short confirmation or error after editing a source setting ("Jeton supprimé de cet appareil."). */
     val sourcesMessage: String? = null,
+    /** Interface and metadata language chosen in the "Langue" tab. */
+    val language: AppLanguage = AppLanguage.DEFAULT,
 )
 
 /**
@@ -65,6 +70,9 @@ class SettingsViewModel(
     private val versionName: String,
     /** Called when the TMDB token is saved or removed here: the first-launch screen must not come back. */
     private val markSetupCompleted: () -> Unit = {},
+    /** The app language and how to change it (the screen then restarts the app). */
+    private val language: StateFlow<AppLanguage> = MutableStateFlow(AppLanguage.DEFAULT),
+    private val storeLanguage: (AppLanguage) -> Unit = {},
 ) : ViewModel() {
 
     private val message = MutableStateFlow<String?>(null)
@@ -75,13 +83,24 @@ class SettingsViewModel(
         playerSettings,
         message,
         sourcesMessage,
-    ) { providers, player, note, sourcesNote ->
-        SettingsUiState(providers, player, note, versionName, sourcesNote)
+        language,
+    ) { providers, player, note, sourcesNote, appLanguage ->
+        SettingsUiState(providers, player, note, versionName, sourcesNote, appLanguage)
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        SettingsUiState(providerManager.statuses().map(::toUi), playerSettings.value, null, versionName),
+        SettingsUiState(providerManager.statuses().map(::toUi), playerSettings.value, null, versionName, language = language.value),
     )
+
+    /**
+     * Stores [choice] as the app language. Returns true when it changed: the screen must then restart
+     * the app so every text, row and synopsis is loaded again in that language.
+     */
+    fun setLanguage(choice: AppLanguage): Boolean {
+        if (choice == language.value) return false
+        storeLanguage(choice)
+        return true
+    }
 
     fun setProviderEnabled(id: String, enabled: Boolean) = providerManager.setEnabled(id, enabled)
 
@@ -114,14 +133,16 @@ class SettingsViewModel(
 
     fun updatePlayerSettings(transform: (PlayerSettings) -> PlayerSettings) = updatePlayer(transform)
 
-    fun clearCache() = launchWithMessage("Cache vidé.") { providerManager.clearCache() }
+    fun clearCache() = launchWithMessage(AppStrings.get(R.string.settings_cache_cleared)) { providerManager.clearCache() }
 
-    fun clearHistory() = launchWithMessage("Historique effacé.") {
+    fun clearHistory() = launchWithMessage(AppStrings.get(R.string.settings_history_cleared)) {
         library.clearHistory()
         library.clearRecentlyViewed()
     }
 
-    fun clearSearchHistory() = launchWithMessage("Recherches récentes effacées.") { library.clearSearchHistory() }
+    fun clearSearchHistory() = launchWithMessage(AppStrings.get(R.string.settings_searches_cleared)) {
+        library.clearSearchHistory()
+    }
 
     fun dismissMessage() {
         message.value = null
@@ -129,44 +150,46 @@ class SettingsViewModel(
 
     private fun launchWithMessage(success: String, action: suspend () -> Unit) {
         viewModelScope.launch {
-            message.value = if (attempt { action() }.isSuccess) success else "L’opération a échoué. Réessayez."
+            message.value = if (attempt { action() }.isSuccess) success else AppStrings.get(R.string.settings_action_failed)
         }
     }
 
     companion object {
         private const val STOP_TIMEOUT_MILLIS = 5_000L
-        const val TOKEN_SAVED_MESSAGE = "Jeton enregistré de manière chiffrée sur cet appareil."
-        const val TOKEN_REMOVED_MESSAGE = "Jeton supprimé de cet appareil."
-        const val STORE_ERROR_MESSAGE = "Impossible d’enregistrer cette valeur de façon sécurisée."
-        const val TMDB_TOKEN_SET = "Jeton enregistré (chiffré)"
-        const val TMDB_TOKEN_HINT = "Jeton d’accès en lecture (v4) de themoviedb.org, dans Paramètres › API. " +
-            "Il reste chiffré sur cet appareil et n’est jamais affiché."
+        val TOKEN_SAVED_MESSAGE: String get() = AppStrings.get(R.string.settings_token_saved)
+        val TOKEN_REMOVED_MESSAGE: String get() = AppStrings.get(R.string.settings_token_removed)
+        val STORE_ERROR_MESSAGE: String get() = AppStrings.get(R.string.settings_store_error)
+        val TMDB_TOKEN_SET: String get() = AppStrings.get(R.string.settings_token_set)
+        val TMDB_TOKEN_HINT: String get() = AppStrings.get(R.string.settings_token_hint)
 
-        const val AD_BLOCK_TITLE = "Bloquer les publicités du lecteur web"
-        const val AD_BLOCK_HINT = "Bloque les régies publicitaires et traceurs connus dans les lecteurs web intégrés."
+        val AD_BLOCK_TITLE: String get() = AppStrings.get(R.string.settings_ad_block)
+        val AD_BLOCK_HINT: String get() = AppStrings.get(R.string.settings_ad_block_hint)
+
+        /** The "Langue" tab, in order: each language named in itself, then the device language. */
+        val APP_LANGUAGES: List<AppLanguage> = listOf(AppLanguage.FRENCH, AppLanguage.ENGLISH, AppLanguage.SYSTEM)
 
         /** Flips the web player ad blocking, leaving every other player setting untouched. */
         fun toggleAdBlock(settings: PlayerSettings): PlayerSettings = settings.copy(adBlockEnabled = !settings.adBlockEnabled)
 
-        val LANGUAGE_CHOICES: List<Choice<String?>> = listOf(
-            Choice("Par défaut", null),
-            Choice("Français", "fr"),
-            Choice("Anglais", "en"),
-            Choice("Espagnol", "es"),
-            Choice("Allemand", "de"),
-            Choice("Italien", "it"),
-            Choice("Portugais", "pt"),
-            Choice("Japonais", "ja"),
+        val LANGUAGE_CHOICES: List<Choice<String?>> get() = listOf(
+            Choice(AppStrings.get(R.string.choice_default), null),
+            Choice(AppStrings.get(R.string.lang_french), "fr"),
+            Choice(AppStrings.get(R.string.lang_english), "en"),
+            Choice(AppStrings.get(R.string.lang_spanish), "es"),
+            Choice(AppStrings.get(R.string.lang_german), "de"),
+            Choice(AppStrings.get(R.string.lang_italian), "it"),
+            Choice(AppStrings.get(R.string.lang_portuguese), "pt"),
+            Choice(AppStrings.get(R.string.lang_japanese), "ja"),
         )
 
-        val QUALITY_CHOICES: List<Choice<Int?>> = listOf(
-            Choice("Auto", null),
+        val QUALITY_CHOICES: List<Choice<Int?>> get() = listOf(
+            Choice(AppStrings.get(R.string.quality_auto), null),
             Choice("1080p", 1080),
             Choice("720p", 720),
             Choice("480p", 480),
         )
 
-        val VIDEO_ENHANCEMENT_CHOICES = listOf(
+        val VIDEO_ENHANCEMENT_CHOICES get() = listOf(
             Choice(VideoEnhancement.OFF.label, VideoEnhancement.OFF),
             Choice(VideoEnhancement.STANDARD.label, VideoEnhancement.STANDARD),
             Choice(VideoEnhancement.AUTO.label, VideoEnhancement.AUTO),
@@ -183,7 +206,8 @@ class SettingsViewModel(
 
         /** Maps a provider status to its row, never exposing secret values. */
         fun toUi(status: ProviderStatus): ProviderSettingsUi {
-            val fields = status.info.configFields.map { field ->
+            val fields = status.info.configFields.map { declared ->
+                val field = declared.localized()
                 val value = status.configValues[field.key]?.takeIf { it.isNotBlank() }
                 val tmdbToken = status.info.id == TmdbToken.PROVIDER_ID && field.key == TmdbToken.KEY
                 ConfigFieldUi(
@@ -199,7 +223,8 @@ class SettingsViewModel(
             return ProviderSettingsUi(
                 id = status.info.id,
                 name = status.info.displayName,
-                description = status.info.description,
+                description = status.info.descriptionRes.takeIf { it != 0 }?.let { AppStrings.get(it) }
+                    ?: status.info.description,
                 enabled = status.enabled,
                 fields = fields,
                 statusLine = statusLine(status.enabled, fields),
@@ -207,9 +232,19 @@ class SettingsViewModel(
         }
 
         private fun statusLine(enabled: Boolean, fields: List<ConfigFieldUi>): String {
-            if (!enabled) return "Désactivée"
+            if (!enabled) return AppStrings.get(R.string.provider_disabled)
             val missing = fields.filterNot { it.isSet }.map { it.field.label }
-            return if (missing.isEmpty()) "Activée" else "Activée · non renseigné : ${missing.joinToString(", ")}"
+            return if (missing.isEmpty()) {
+                AppStrings.get(R.string.provider_enabled)
+            } else {
+                AppStrings.get(R.string.provider_enabled_missing, missing.joinToString(", "))
+            }
         }
+
+        /** Label and hint in the app language when the source gives resources for them. */
+        private fun ProviderConfigField.localized(): ProviderConfigField = copy(
+            label = labelRes.takeIf { it != 0 }?.let { AppStrings.get(it) } ?: label,
+            hint = hintRes.takeIf { it != 0 }?.let { AppStrings.get(it) } ?: hint,
+        )
     }
 }

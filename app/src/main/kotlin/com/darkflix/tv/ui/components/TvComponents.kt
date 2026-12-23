@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +53,7 @@ fun TvScreenHeader(
         horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap),
     ) {
         if (onBack != null) {
-            DarkFlixButton(text = "Retour", onClick = onBack, icon = Icons.AutoMirrored.Filled.ArrowBack)
+            DarkFlixButton(text = stringResource(R.string.back), onClick = onBack, icon = Icons.AutoMirrored.Filled.ArrowBack)
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(

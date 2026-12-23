@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.player
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.ui.theme.isTv
 import com.darkflix.tv.ui.theme.LocalFormFactor
@@ -162,12 +164,11 @@ private fun MissingSession(onChooseSource: () -> Unit, onBack: () -> Unit) {
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().background(DfxBackground), contentAlignment = Alignment.Center) {
         PlayerDialog(
-            title = "Lecture expirée",
-            message = "Cette session de lecture n’existe plus (l’application a été fermée entre-temps). " +
-                "Choisissez à nouveau une source.",
+            title = stringResource(R.string.player_session_expired),
+            message = stringResource(R.string.player_session_expired_message),
             actions = listOf(
-                DialogAction("Choisir une source", primary = true, onClick = onChooseSource),
-                DialogAction("Retour", onClick = onBack),
+                DialogAction(stringResource(R.string.choose_source), primary = true, onClick = onChooseSource),
+                DialogAction(stringResource(R.string.back), onClick = onBack),
             ),
             firstActionModifier = Modifier.focusRequester(focus),
         )
@@ -482,9 +483,9 @@ private fun NativePlayerContent(
         }
 
         if (state.episodeBusy) {
-            LoadingOverlay("Recherche de l’épisode…")
+            LoadingOverlay(stringResource(R.string.player_finding_episode))
         } else if (state.isBuffering && !blockingOverlay) {
-            LoadingOverlay("Chargement du flux…")
+            LoadingOverlay(stringResource(R.string.player_loading_stream))
         }
 
         AnimatedVisibility(
@@ -658,16 +659,16 @@ private fun ErrorOverlay(
     LaunchedEffect(error.message, error.busy) { if (!error.busy) runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
         val actions = buildList {
-            if (error.canTryNextSource) add(DialogAction("Source suivante", primary = true, onClick = onNextSource))
-            add(DialogAction("Réessayer", primary = !error.canTryNextSource, onClick = onRetry))
-            add(DialogAction("Choisir une autre source", onClick = onChooseSource))
+            if (error.canTryNextSource) add(DialogAction(stringResource(R.string.next_source), primary = true, onClick = onNextSource))
+            add(DialogAction(stringResource(R.string.retry), primary = !error.canTryNextSource, onClick = onRetry))
+            add(DialogAction(stringResource(R.string.choose_other_source), onClick = onChooseSource))
         }
         PlayerDialog(
-            title = "Lecture interrompue",
+            title = stringResource(R.string.playback_interrupted),
             message = error.message,
             actions = actions,
             firstActionModifier = Modifier.focusRequester(focus),
-            busyLabel = if (error.busy) "Préparation de la source suivante…" else null,
+            busyLabel = if (error.busy) stringResource(R.string.preparing_next_source) else null,
         )
     }
 }
@@ -687,22 +688,22 @@ private fun EndOverlay(
     Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
         if (counting) {
             PlayerDialog(
-                title = "Épisode suivant dans $countdownSeconds s",
+                title = stringResource(R.string.next_episode_in, countdownSeconds),
                 message = "",
                 actions = listOf(
-                    DialogAction("Lire maintenant", primary = true, onClick = onPlayNext),
-                    DialogAction("Annuler", onClick = onCancelCountdown),
+                    DialogAction(stringResource(R.string.play_now), primary = true, onClick = onPlayNext),
+                    DialogAction(stringResource(R.string.cancel), onClick = onCancelCountdown),
                 ),
                 firstActionModifier = Modifier.focusRequester(focus),
             )
         } else {
             PlayerDialog(
-                title = "Lecture terminée",
+                title = stringResource(R.string.playback_finished),
                 message = "",
                 actions = buildList {
-                    if (hasNext) add(DialogAction("Épisode suivant", primary = true, onClick = onPlayNext))
-                    add(DialogAction("Rejouer", primary = !hasNext, onClick = onReplay))
-                    add(DialogAction("Retour", onClick = onBack))
+                    if (hasNext) add(DialogAction(stringResource(R.string.next_episode), primary = true, onClick = onPlayNext))
+                    add(DialogAction(stringResource(R.string.replay), primary = !hasNext, onClick = onReplay))
+                    add(DialogAction(stringResource(R.string.back), onClick = onBack))
                 },
                 firstActionModifier = Modifier.focusRequester(focus),
             )

@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.core.AppStrings
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import com.darkflix.tv.ui.theme.isTv
 import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.compose.runtime.rememberUpdatedState
@@ -78,13 +81,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 @Composable
 internal fun PlayerTopBar(onBack: () -> Unit, sourceLabel: String? = null) {
     val phone = !LocalFormFactor.current.isTv
+    val backLabel = stringResource(R.string.back)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = if (phone) 20.dp else 48.dp, vertical = if (phone) 12.dp else 28.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Button(
-            modifier = Modifier.size(if (phone) 44.dp else 32.dp).semantics { contentDescription = "Retour" }.touchTap(onClick = onBack),
+            modifier = Modifier.size(if (phone) 44.dp else 32.dp).semantics { contentDescription = backLabel }.touchTap(onClick = onBack),
             onClick = onBack,
             shape = ButtonDefaults.shape(shape = CircleShape),
             colors = ButtonDefaults.colors(
@@ -114,10 +118,10 @@ internal fun PlayerTopBar(onBack: () -> Unit, sourceLabel: String? = null) {
 private fun playerEpisodeLabel(season: Season?, episode: Episode?): String {
     val seasonNumber = season?.number ?: episode?.seasonNumber
     return buildList {
-        seasonNumber?.let { add("Saison $it") }
+        seasonNumber?.let { add(AppStrings.get(R.string.season_number, it)) }
         episode?.let {
-            add("Épisode ${it.number}")
-            if (it.title.isNotBlank() && !it.title.equals("Épisode ${it.number}", ignoreCase = true)) add(it.title)
+            add(AppStrings.get(R.string.episode_number, it.number))
+            if (it.title.isNotBlank() && !PlaybackFormatting.isGenericEpisodeTitle(it.title, it.number)) add(it.title.trim())
         }
     }.joinToString(" · ")
 }
@@ -215,47 +219,47 @@ internal fun TransportBar(
             ) {
                 PlayerButton(
                     icon = if (state.isPlaying) PlayerIcons.Pause else PlayerIcons.Play,
-                    label = if (state.isPlaying) "Pause" else "Lecture",
+                    label = if (state.isPlaying) stringResource(R.string.pause) else stringResource(R.string.play_start),
                     modifier = Modifier.focusRequester(playFocusRequester),
                     onFocused = actions.onInteraction,
                     onClick = actions.onPlayPause,
                 )
                 PlayerButton(
                     PlayerIcons.Replay,
-                    "Reculer de $stepSeconds secondes",
+                    stringResource(R.string.player_rewind_seconds, stepSeconds),
                     badge = "$stepSeconds",
                     onFocused = actions.onInteraction,
                     onClick = { actions.onSeekBy(-stepSeconds * 1000L) },
                 )
                 PlayerButton(
                     PlayerIcons.Forward,
-                    "Avancer de $stepSeconds secondes",
+                    stringResource(R.string.player_forward_seconds, stepSeconds),
                     badge = "$stepSeconds",
                     onFocused = actions.onInteraction,
                     onClick = { actions.onSeekBy(stepSeconds * 1000L) },
                 )
                 PlayerButton(
                     if (state.isMuted) PlayerIcons.VolumeOff else PlayerIcons.Volume,
-                    if (state.isMuted) "Rétablir le son" else "Couper le son",
+                    if (state.isMuted) stringResource(R.string.player_unmute) else stringResource(R.string.player_mute),
                     onFocused = actions.onInteraction,
                     onClick = actions.onToggleMute,
                 )
                 actions.onPrevious?.let {
-                    PlayerButton(PlayerIcons.Previous, "Épisode précédent", onFocused = actions.onInteraction, onClick = it)
+                    PlayerButton(PlayerIcons.Previous, stringResource(R.string.previous_episode), onFocused = actions.onInteraction, onClick = it)
                 }
                 actions.onNext?.let {
-                    PlayerButton(PlayerIcons.Next, "Épisode suivant", onFocused = actions.onInteraction, onClick = it)
+                    PlayerButton(PlayerIcons.Next, stringResource(R.string.next_episode), onFocused = actions.onInteraction, onClick = it)
                 }
                 Spacer(Modifier.weight(1f))
                 PlayerButton(
                     PlayerIcons.Subtitles,
-                    "Sous-titres",
+                    stringResource(R.string.settings_subtitles),
                     onFocused = actions.onInteraction,
                     onClick = { actions.onOpenSettings(true) },
                 )
                 PlayerButton(
                     PlayerIcons.Settings,
-                    "Réglages",
+                    stringResource(R.string.settings_title),
                     onFocused = actions.onInteraction,
                     onClick = { actions.onOpenSettings(false) },
                 )
@@ -400,17 +404,17 @@ private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modif
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val name = when (row) {
-                    WebRow.SUBTITLES -> "Sous-titres"
-                    WebRow.LANGUAGE -> "Langue des sous-titres"
-                    WebRow.AUDIO -> "Langue audio"
-                    WebRow.SPEED -> "Vitesse"
-                    WebRow.FIT -> "Image"
-                    WebRow.STEP -> "Saut"
-                    WebRow.SOURCE -> "Changer de source"
+                    WebRow.SUBTITLES -> stringResource(R.string.settings_subtitles)
+                    WebRow.LANGUAGE -> stringResource(R.string.settings_subtitle_language)
+                    WebRow.AUDIO -> stringResource(R.string.player_audio_language)
+                    WebRow.SPEED -> stringResource(R.string.player_speed)
+                    WebRow.FIT -> stringResource(R.string.player_tab_image)
+                    WebRow.STEP -> stringResource(R.string.player_step)
+                    WebRow.SOURCE -> stringResource(R.string.change_source)
                 }
                 Text(name, style = MaterialTheme.typography.bodyMedium, color = color)
                 Text(
-                    if (row == WebRow.SOURCE) "›" else values(row)?.let { "‹ $it ›" } ?: if (row == WebRow.SUBTITLES) "Gérés par la page" else "Non proposé ici",
+                    if (row == WebRow.SOURCE) "›" else values(row)?.let { "‹ $it ›" } ?: if (row == WebRow.SUBTITLES) stringResource(R.string.player_handled_by_page) else stringResource(R.string.player_not_offered),
                     style = MaterialTheme.typography.bodyMedium,
                     color = color,
                 )
@@ -530,7 +534,7 @@ internal fun NoticeBanner(message: String, modifier: Modifier = Modifier) {
     )
 }
 
-internal const val CONTROLS_HINT = "D-pad · OK pour contrôler"
+internal val CONTROLS_HINT: String get() = AppStrings.get(R.string.player_controls_hint)
 
 /** Where a touch at [x] falls on a timeline of [width] pixels with [inset] pixels of margin, from 0 to 1. */
 internal fun touchFraction(x: Float, width: Float, inset: Float): Float {

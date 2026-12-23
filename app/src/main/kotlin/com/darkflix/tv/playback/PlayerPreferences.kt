@@ -1,5 +1,8 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+import androidx.annotation.StringRes
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
@@ -8,10 +11,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** How the picture fills the screen: whole frame, cropped to fill, or stretched. */
-enum class VideoFit(val label: String, val css: String) {
-    FIT("Ajustée", "contain"),
-    ZOOM("Remplie", "cover"),
-    STRETCH("Étirée", "fill"),
+enum class VideoFit(@param:StringRes private val labelRes: Int, val css: String) {
+    FIT(R.string.video_fit_fit, "contain"),
+    ZOOM(R.string.video_fit_zoom, "cover"),
+    STRETCH(R.string.video_fit_stretch, "fill"),
+    ;
+
+    val label: String get() = AppStrings.get(labelRes)
 }
 
 /** Skip lengths offered for the rewind and forward controls. */
@@ -21,10 +27,13 @@ val SEEK_STEPS_SECONDS = listOf(5, 10, 30)
 val VOLUME_BOOSTS_DB = listOf(0, 6, 10)
 
 /** GPU video processing choices; STANDARD is mild experimental sharpening, not super-resolution. */
-enum class VideoEnhancement(val label: String) {
-    OFF("Désactivée"),
-    STANDARD("Standard · expérimental"),
-    AUTO("Automatique"),
+enum class VideoEnhancement(@param:StringRes private val labelRes: Int) {
+    OFF(R.string.video_enhancement_off),
+    STANDARD(R.string.video_enhancement_standard),
+    AUTO(R.string.video_enhancement_auto),
+    ;
+
+    val label: String get() = AppStrings.get(labelRes)
 }
 
 /** Playback choices remembered between sessions. */

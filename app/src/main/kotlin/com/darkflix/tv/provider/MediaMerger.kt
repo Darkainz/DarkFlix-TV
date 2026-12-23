@@ -19,6 +19,8 @@ import java.text.Normalizer
  */
 class MediaMerger(
     private val priorityOf: (providerId: String) -> Int,
+    /** Primary tag ("fr", "en") of the language synopses are preferred in. */
+    private val preferredLanguage: () -> String = { SynopsisSelector.DEFAULT_LANGUAGE },
 ) {
     fun merge(results: List<Media>): List<Media> {
         val groups = mutableListOf<MutableList<Media>>()
@@ -34,7 +36,10 @@ class MediaMerger(
         val ranked = items.sortedByDescending { item -> item.sources.maxOfOrNull { priorityOf(it.providerId) } ?: 0 }
         val primary = ranked.first()
         fun <T> firstKnown(selector: (Media) -> T?): T? = ranked.firstNotNullOfOrNull(selector)
-        val synopsis = SynopsisSelector.select(ranked.map { SynopsisCandidate(it.synopsis, it.synopsisLanguage) })
+        val synopsis = SynopsisSelector.select(
+            ranked.map { SynopsisCandidate(it.synopsis, it.synopsisLanguage) },
+            preferredLanguage(),
+        )
         return primary.copy(
             id = mergedId(ranked),
             type = mergedType(ranked),

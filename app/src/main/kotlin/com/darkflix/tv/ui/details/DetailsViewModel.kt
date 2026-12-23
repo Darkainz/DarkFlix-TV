@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.details
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
@@ -115,9 +117,9 @@ class DetailsViewModel(
     }
 
     companion object {
-        const val MISSING_MESSAGE = "Ce titre n’est plus disponible. Revenez en arrière et ouvrez-le à nouveau."
+        val MISSING_MESSAGE: String get() = AppStrings.get(R.string.title_missing)
         private const val STOP_TIMEOUT_MILLIS = 5_000L
 
-        private fun incompleteNote(message: String) = "Informations incomplètes : $message"
+        private fun incompleteNote(message: String) = AppStrings.get(R.string.details_incomplete, message)
     }
 }
