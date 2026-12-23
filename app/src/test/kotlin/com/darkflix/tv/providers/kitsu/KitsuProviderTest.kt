@@ -9,6 +9,8 @@ import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.TwoLevelProviderCache
+import com.darkflix.tv.providers.anibridge.AnimeIdMappings
+import com.darkflix.tv.providers.anibridge.AnimeTmdbIds
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -45,9 +47,84 @@ class KitsuProviderTest {
     @After
     fun tearDown() = server.shutdown()
 
+    private val malLookups = mutableListOf<String>()
+    private var prefetches = 0
+    private val animeIds = object : AnimeIdMappings {
+        override fun prefetch() {
+            prefetches++
+        }
+
+        override suspend fun tmdbIdsForMal(malId: String, waitMillis: Long): AnimeTmdbIds? {
+            malLookups += malId
+            return when (malId) {
+                "1" -> AnimeTmdbIds(showId = 30991, showSeason = 1)
+                "2" -> AnimeTmdbIds(showId = 100, showSeason = 2, episodeOffset = 12)
+                "199" -> AnimeTmdbIds(movieId = 129)
+                else -> null
+            }
+        }
+    }
+
     private fun provider(): KitsuProvider {
         val context = ProviderContext(OkHttpClient(), Json, TwoLevelProviderCache(null), InMemoryProviderSettings())
-        return KitsuProvider(context, server.url("/api/edge").toString().trimEnd('/'))
+        return KitsuProvider(context, server.url("/api/edge").toString().trimEnd('/'), animeIds)
+    }
+
+    private fun detailsWithMal(subtype: String, malId: String) = json(
+        """{"data":{"id":"7","type":"anime","attributes":{"canonicalTitle":"Titre","subtype":"$subtype","episodeCount":12}},
+        "included":[
+          {"id":"9","type":"categories","attributes":{"title":"Action"}},
+          {"id":"50","type":"mappings","attributes":{"externalSite":"anidb","externalId":"123"}},
+          {"id":"51","type":"mappings","attributes":{"externalSite":"myanimelist/anime","externalId":"$malId"}}
+        ]}""",
+    )
+
+    @Test
+    fun `details ask for mappings and attach the TMDB season of a later cour`() = runTest {
+        handler = { detailsWithMal("TV", "2") }
+
+        val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
+
+        assertEquals("categories,mappings", requests.single().requestUrl!!.queryParameter("include"))
+        assertEquals(listOf("2"), malLookups)
+        assertEquals("100", media.externalIds.tmdbId)
+        assertEquals("kitsu:7", media.id)
+        val season = media.seasons.single()
+        assertEquals(2, season.tmdbSeasonNumber)
+        assertEquals(12, season.tmdbEpisodeOffset)
+        // Anime-Sama matches on the source's own numbering: it must not move.
+        assertEquals(1, season.sourceSeasonNumber)
+        assertTrue(prefetches > 0)
+    }
+
+    @Test
+    fun `a film gets its TMDB movie id`() = runTest {
+        handler = { detailsWithMal("movie", "199") }
+
+        val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
+
+        assertEquals("129", media.externalIds.tmdbId)
+        assertTrue(media.seasons.all { it.tmdbSeasonNumber == null })
+    }
+
+    @Test
+    fun `an anime the table does not know stays as it was`() = runTest {
+        handler = { detailsWithMal("TV", "424242") }
+
+        val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
+
+        assertNull(media.externalIds.tmdbId)
+        assertNull(media.seasons.single().tmdbSeasonNumber)
+        assertEquals(0, media.seasons.single().tmdbEpisodeOffset)
+    }
+
+    @Test
+    fun `a film without a TMDB movie in the table gets no show id`() = runTest {
+        handler = { detailsWithMal("movie", "1") }
+
+        val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
+
+        assertNull(media.externalIds.tmdbId)
     }
 
     private fun json(body: String) = MockResponse().setBody(body).addHeader("Content-Type", "application/vnd.api+json")

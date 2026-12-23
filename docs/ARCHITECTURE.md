@@ -170,17 +170,28 @@ Deux résultats décrivent le même titre :
 
 Le synopsis du titre fusionné n'est plus « le premier non vide par priorité » : `SynopsisSelector` écarte les textes vides ou génériques, préfère le français à qualité comparable (`Media.synopsisLanguage`), et ne renvoie rien si aucun texte n'est utilisable. TMDB demande l'aperçu anglais en repli, une seule fois et uniquement dans `details()`, quand l'aperçu français est vide.
 
-Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la source de plus haute `metadataPriority` qui les connaît (TMDB 100 > Kitsu 80 > Jellyfin 50 > Anime-Sama 20 > Internet Archive 10).
+Le titre fusionné garde toutes les `ProviderRef`. Ses champs viennent de la source de plus haute `metadataPriority` qui les connaît (TMDB 100 > Kitsu 80 > Cinemeta 60 > Jellyfin 50 > Anime-Sama 20 > Internet Archive 10).
 
 ### Sources livrées
 
 | Source | Capacités | Types | Configuration | Activée par défaut |
 |---|---|---|---|---|
 | TMDB | recherche, catalogue, métadonnées | tous | jeton de lecture TMDB (Réglages) | oui |
+| Cinemeta | recherche, catalogue, métadonnées | films, séries, documentaires, dessins animés | aucune | oui (s'efface tant que TMDB a un jeton) |
 | Kitsu | recherche, catalogue, métadonnées | animes | aucune | oui |
 | Internet Archive | recherche, catalogue, métadonnées, flux | films, documentaires, dessins animés du domaine public | aucune | oui |
 | Jellyfin | recherche, catalogue, métadonnées, flux | tous | adresse du serveur + clé d'API | oui (inactive tant que non configurée) |
 | Anime-Sama | recherche, métadonnées, flux | animes | aucune | oui (comme dans LiliWatch) |
+
+### Catalogue sans jeton TMDB
+
+`ProviderInfo.standsInFor` désigne la source qu'une autre remplace. Tant que cette source est activée et que tous ses champs de configuration sont remplis, `ProviderManager` n'interroge pas la remplaçante pour les rangées, la recherche ni l'enrichissement par titre ; les détails et épisodes des titres qu'elle a déjà fournis restent servis. Cinemeta (`v3-cinemeta.strem.io`, add-on public de Stremio, sans clé) remplace ainsi TMDB : avec un jeton, l'expérience est inchangée.
+
+- Cinemeta est en anglais. Le titre est remplacé par le libellé français de Wikidata (données CC0, requêtes SPARQL par lots de 50 identifiants IMDb, deux lots en parallèle, résultat mis en cache 30 jours, absence de libellé 7 jours). Les résumés et titres d'épisodes restent en anglais (`synopsisLanguage = "en"`), les genres sont traduits.
+- Les rangées attendent au plus 2 s les titres français ; ceux qui arrivent plus tard servent à la visite suivante.
+- Cinemeta ne fournit jamais de flux. Ses titres portent l'id IMDb et, hors recherche, l'id TMDB, ce qui suffit aux lecteurs adressés par id TMDB.
+
+Pour les animes, Kitsu lit l'id MyAnimeList de l'anime (`include=mappings`) et la table anibridge-mappings (licence MIT, github.com/anibridge/anibridge-mappings) donne l'id TMDB correspondant. Pour une série, la saison TMDB et le décalage d'épisodes vont dans `Season.tmdbSeasonNumber` et `Season.tmdbEpisodeOffset`, lus seulement par les routes adressées par id TMDB (Movix, StreamBert). La table (environ 10 Mo) est lue en flux, réduite aux entrées MyAnimeList pointant vers TMDB et gardée en cache une semaine. Les correspondances qui découpent ou regroupent des épisodes sont ignorées.
 
 ### Ajouter une source
 

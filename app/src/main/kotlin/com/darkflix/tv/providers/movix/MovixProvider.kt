@@ -4,6 +4,8 @@ import android.util.Log
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.domain.model.tmdbEpisode
+import com.darkflix.tv.domain.model.tmdbSeason
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.provider.MediaProvider
 import com.darkflix.tv.provider.ProviderCapability
@@ -100,14 +102,16 @@ class MovixProvider internal constructor(
         }
 
         return try {
-            val seasonNumber = season?.sourceSeasonNumber ?: season?.number
+            // Movix numbers seasons and episodes as TMDB does, which an anime catalogue's season may not.
+            val seasonNumber = season.tmdbSeason()
+            val episodeNumber = season.tmdbEpisode(episode?.number)
             withContext(Dispatchers.IO) {
                 api.streams(
                     tmdbId = tmdbId,
                     imdbId = knownImdbId(media),
                     isMovie = isMovie,
                     season = seasonNumber,
-                    episode = episode?.number,
+                    episode = episodeNumber,
                 )
             }
         } catch (cancelled: CancellationException) {

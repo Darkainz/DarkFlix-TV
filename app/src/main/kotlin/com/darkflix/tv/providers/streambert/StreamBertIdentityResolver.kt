@@ -2,6 +2,8 @@ package com.darkflix.tv.providers.streambert
 
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.domain.model.tmdbEpisode
+import com.darkflix.tv.domain.model.tmdbSeason
 import com.darkflix.tv.provider.ProviderContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +64,10 @@ class StreamBertIdentityResolver internal constructor(
             imdbId = resolvedImdbId,
             kinopoiskId = kinopoiskId,
             anilistId = anilistId,
-            season = (season?.sourceSeasonNumber ?: season?.number)?.takeIf { it > 0 },
-            episode = episodeNumber?.takeIf { it > 0 },
+            // Routes by TMDB id number seasons and episodes as TMDB does, which an anime catalogue's may not.
+            season = season.tmdbSeason()?.takeIf { it > 0 },
+            episode = season.tmdbEpisode(episodeNumber)?.takeIf { it > 0 },
+            animeEpisode = episodeNumber?.takeIf { it > 0 },
             language = if (season?.language?.startsWith("VF", ignoreCase = true) == true) "dub" else "sub",
         )
     }

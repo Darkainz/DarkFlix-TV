@@ -149,6 +149,34 @@ class StreamBertIdentityResolverTest {
         }
     }
 
+    @Test
+    fun usesTheTmdbSeasonAndShiftedEpisodeOfAnAnimeCour() = runTest {
+        val server = MockWebServer().apply { start() }
+        try {
+            val identity = resolver(server).resolve(
+                Media(
+                    id = "anilist:456",
+                    title = "Anime",
+                    type = MediaType.ANIME,
+                    externalIds = ExternalIds(tmdbId = "100"),
+                ),
+                season = Season(
+                    "kitsu:7:s1", 1, "Saison 1", emptyList(),
+                    sourceSeasonNumber = 1, tmdbSeasonNumber = 2, tmdbEpisodeOffset = 12,
+                ),
+                episodeNumber = 1,
+            )
+
+            assertEquals(100L, identity.tmdbId)
+            assertEquals(2, identity.season)
+            assertEquals(13, identity.episode)
+            assertEquals(1, identity.animeEpisode)
+            assertEquals(0, server.requestCount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     private fun resolver(server: MockWebServer, token: String? = null): StreamBertIdentityResolver {
         val settings = InMemoryProviderSettings()
         settings.setConfigValue(StreamBertProvider.PROVIDER_ID, StreamBertProvider.TMDB_TOKEN_KEY, token)
