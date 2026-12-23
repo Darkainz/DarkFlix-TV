@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.ui.theme.isTv
 import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -233,6 +234,11 @@ private fun EmbedContent(
                     // Only "Lecture auto" moves on by itself, and not while a video that did play is reloading.
                     onSilent = if (state.request?.auto == true && !resume.reloading) viewModel::skipSilentEmbed else null,
                     onVideoPlayed = viewModel::recordEmbedSuccess,
+                    contentMinDurationMs = EmbedPlayback.contentMinDurationMs(
+                        // An episode's own runtime first: a series' runtime is often missing or an average.
+                        state.request?.episode?.durationMinutes ?: state.request?.media?.runtimeMinutes,
+                        isEpisode = state.request?.episode != null,
+                    ),
                 )
             }
         }
