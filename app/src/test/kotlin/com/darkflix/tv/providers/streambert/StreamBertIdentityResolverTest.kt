@@ -5,6 +5,7 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.domain.model.TmdbEpisodeRange
 import com.darkflix.tv.provider.InMemoryProviderSettings
 import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderCache
@@ -144,6 +145,35 @@ class StreamBertIdentityResolverTest {
             val request = server.takeRequest()
             assertEquals("/graphql", request.requestUrl?.encodedPath)
             assertEquals("application/json; charset=utf-8", request.getHeader("Content-Type"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun usesTheTmdbSeasonAndShiftedEpisodeOfAnAnimeCour() = runTest {
+        val server = MockWebServer().apply { start() }
+        try {
+            val identity = resolver(server).resolve(
+                Media(
+                    id = "anilist:456",
+                    title = "Anime",
+                    type = MediaType.ANIME,
+                    externalIds = ExternalIds(tmdbId = "100"),
+                ),
+                season = Season(
+                    "kitsu:7:s1", 1, "Saison 1", emptyList(),
+                    sourceSeasonNumber = 1,
+                    tmdbEpisodeRanges = listOf(TmdbEpisodeRange(1, 12, tmdbSeason = 2, episodeOffset = 12)),
+                ),
+                episodeNumber = 1,
+            )
+
+            assertEquals(100L, identity.tmdbId)
+            assertEquals(2, identity.season)
+            assertEquals(13, identity.episode)
+            assertEquals(1, identity.animeEpisode)
+            assertEquals(0, server.requestCount)
         } finally {
             server.shutdown()
         }

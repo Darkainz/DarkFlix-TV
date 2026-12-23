@@ -90,7 +90,7 @@ fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
             Text(
                 text = "Un jeton d’accès en lecture TMDB permet d’afficher le catalogue (tendances, films, séries) " +
                     "et les métadonnées : affiches, synopsis, casting et saisons. Vous pouvez aussi continuer sans : " +
-                    "les autres sources restent disponibles.",
+                    "un catalogue de base reste disponible, avec des résumés en anglais.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = BoneSoft,
             )

@@ -48,6 +48,9 @@ internal data class KitsuAttributes(
     val length: Int? = null,
     // Category field
     val title: String? = null,
+    // Mapping fields: the same anime on another site, e.g. "myanimelist/anime" and its id there.
+    val externalSite: String? = null,
+    val externalId: String? = null,
 )
 
 @Serializable

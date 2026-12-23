@@ -2,6 +2,7 @@ package com.darkflix.tv.provider
 
 import com.darkflix.tv.providers.animesama.AnimeSamaProvider
 import com.darkflix.tv.providers.archive.InternetArchiveProvider
+import com.darkflix.tv.providers.cinemeta.CinemetaProvider
 import com.darkflix.tv.providers.jellyfin.JellyfinProvider
 import com.darkflix.tv.providers.kitsu.KitsuProvider
 import com.darkflix.tv.providers.movix.MovixProvider
@@ -37,6 +38,7 @@ class ProviderContext(
 object ProviderRegistry {
     fun create(context: ProviderContext): List<MediaProvider> = listOf(
         TmdbProvider(context),
+        CinemetaProvider(context),
         KitsuProvider(context),
         InternetArchiveProvider(context),
         JellyfinProvider(context),

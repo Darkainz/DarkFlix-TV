@@ -66,6 +66,12 @@ data class ProviderInfo(
      * Set it for sources that must space their requests (rate limits) and answer slowly on a cold cache.
      */
     val timeoutMillis: Long? = null,
+    /**
+     * Id of the provider this one replaces for catalogue rows, search and title matching. While that
+     * provider is ready (enabled, every config field filled), this one steps aside for those operations;
+     * details and episodes of titles it already returned keep working.
+     */
+    val standsInFor: String? = null,
 )
 
 enum class ProviderCapability { SEARCH, CATALOG, METADATA, STREAMS }

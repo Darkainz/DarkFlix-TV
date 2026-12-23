@@ -13,18 +13,25 @@ import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderInfo
 import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.map
+import com.darkflix.tv.providers.anibridge.AnibridgeMappings
+import com.darkflix.tv.providers.anibridge.AnimeIdMappings
+import com.darkflix.tv.providers.anibridge.NoAnimeIdMappings
 import kotlinx.serialization.json.Json
 
 /**
  * Kitsu (kitsu.io/api/edge, JSON:API, no key) anime catalogue and metadata provider.
  * Each anime exposes a single season whose episodes load on demand (capped at [MAX_EPISODES]).
+ *
+ * Details also carry the matching TMDB ids, found through the anime's MyAnimeList id in [animeIds], so the
+ * player sources addressed by TMDB id can play it without a TMDB token.
  */
 class KitsuProvider internal constructor(
     context: ProviderContext,
     baseUrl: String,
+    private val animeIds: AnimeIdMappings = NoAnimeIdMappings,
 ) : MediaProvider {
 
-    constructor(context: ProviderContext) : this(context, DEFAULT_BASE_URL)
+    constructor(context: ProviderContext) : this(context, DEFAULT_BASE_URL, AnibridgeMappings(context))
 
     override val info: ProviderInfo = ProviderInfo(
         id = KitsuMapper.PROVIDER_ID,
@@ -51,6 +58,8 @@ class KitsuProvider internal constructor(
 
     override suspend fun catalog(section: CatalogSection, page: Int): ProviderResult<List<Media>> {
         val p = page.coerceAtLeast(1)
+        // Rows come before details: the id table is loaded by the time a title is opened.
+        animeIds.prefetch()
         return when (section) {
             // The trending endpoint has no pagination: only the first page exists.
             CatalogSection.TRENDING ->
@@ -67,14 +76,16 @@ class KitsuProvider internal constructor(
 
     override suspend fun details(ref: ProviderRef): ProviderResult<Media> {
         val id = animeId(ref) ?: return ProviderResult.Failure(ProviderError.NotFound())
-        return when (val result = api.get("anime/$id", mapOf("include" to "categories"), DETAILS_TTL, KitsuSingleDocument.serializer())) {
+        animeIds.prefetch()
+        val params = mapOf("include" to "categories,mappings")
+        return when (val result = api.get("anime/$id", params, DETAILS_TTL, KitsuSingleDocument.serializer())) {
             is ProviderResult.Success -> {
                 val categories = result.value.included
                     .filter { it.type == "categories" }
                     .mapNotNull { it.attributes.title?.takeIf(String::isNotBlank) }
-                KitsuMapper.toMedia(result.value.data, categories, withSeason = true)
-                    ?.let { ProviderResult.Success(it) }
-                    ?: ProviderResult.Failure(ProviderError.NotFound())
+                val media = KitsuMapper.toMedia(result.value.data, categories, withSeason = true)
+                    ?: return ProviderResult.Failure(ProviderError.NotFound())
+                ProviderResult.Success(withTmdbIds(media, malId(result.value.included)))
             }
             is ProviderResult.Failure -> result
             ProviderResult.Unsupported -> ProviderResult.Unsupported
@@ -106,6 +117,31 @@ class KitsuProvider internal constructor(
             doc.data.mapNotNull { KitsuMapper.toMedia(it) }.distinctBy { it.id }
         }
 
+    /** The MyAnimeList id among the anime's mappings, if Kitsu has one. */
+    private fun malId(included: List<KitsuResource>): String? = included
+        .filter { it.type == "mappings" && it.attributes.externalSite.equals("myanimelist/anime", ignoreCase = true) }
+        .firstNotNullOfOrNull { it.attributes.externalId?.trim()?.takeIf { id -> id.isNotEmpty() && id.all(Char::isDigit) } }
+
+    /**
+     * Adds the TMDB ids anibridge knows for [malId]: the film for a film, else the TMDB show and where each
+     * episode is in its seasons. The title's own id and season numbers are unchanged, so nothing that
+     * matches on them (Anime-Sama seasons) moves.
+     */
+    private suspend fun withTmdbIds(media: Media, malId: String?): Media {
+        if (malId == null || media.externalIds.tmdbId != null) return media
+        val ids = animeIds.tmdbIdsForMal(malId, MAPPING_WAIT_MILLIS) ?: return media
+        if (media.isFilm) {
+            val movieId = ids.movieId ?: return media
+            return media.copy(externalIds = media.externalIds.copy(tmdbId = movieId.toString()))
+        }
+        val showId = ids.showId ?: return media
+        if (ids.episodeRanges.isEmpty()) return media
+        return media.copy(
+            externalIds = media.externalIds.copy(tmdbId = showId.toString()),
+            seasons = media.seasons.map { it.copy(tmdbEpisodeRanges = ids.episodeRanges) },
+        )
+    }
+
     private fun animeId(ref: ProviderRef): String? =
         ref.itemId.takeIf { ref.providerId == KitsuMapper.PROVIDER_ID && it.isNotEmpty() && it.all(Char::isDigit) }
 
@@ -117,5 +153,7 @@ class KitsuProvider internal constructor(
         const val SEARCH_TTL = 30 * 60_000L
         const val LIST_TTL = 6 * 3_600_000L
         const val DETAILS_TTL = 24 * 3_600_000L
+        /** Longest wait for the id table on a details page; it is usually loaded already. */
+        const val MAPPING_WAIT_MILLIS = 3_000L
     }
 }
