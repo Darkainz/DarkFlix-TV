@@ -19,6 +19,8 @@ import com.darkflix.tv.ui.components.toUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -53,6 +55,29 @@ data class HomeUiState(
 
     val isLoading: Boolean get() = catalogRows.isEmpty() || allRows.any { it is UiState.Loading }
 
+    /**
+     * Rows that drive the hero, one page each in its indicator: "Continuer à regarder", then the first
+     * [FEATURED_CATALOG_ROWS] catalogue rows that have content.
+     */
+    val featuredRows: List<List<HeroItem>> get() = buildList {
+        continueWatching.dataOrNull?.takeIf { it.isNotEmpty() }?.let { items ->
+            add(items.map { HeroItem(it.media, it.progress) })
+        }
+        catalogRows
+            .filter { it.state is UiState.Content }
+            .take(FEATURED_CATALOG_ROWS)
+            .forEach { row -> add(row.state.dataOrNull.orEmpty().map { HeroItem(it) }) }
+    }
+
+    /** Titles the hero cycles through on its own: the first few of each featured row, in order. */
+    val rotationItems: List<HeroItem> get() =
+        featuredRows.flatMap { it.take(ROTATION_ITEMS_PER_ROW) }.distinctBy { it.media.id }
+
+    companion object {
+        const val FEATURED_CATALOG_ROWS = 2
+        const val ROTATION_ITEMS_PER_ROW = 3
+    }
+
     /** Nothing at all to show: no source answered and the library is empty. */
     val isEverythingEmpty: Boolean get() = !isLoading && allRows.none { it is UiState.Content }
 }
@@ -67,12 +92,15 @@ class HomeViewModel(
     private val library: LibraryRepository,
     settingsChanges: Flow<Int>,
     private val heroDebounceMillis: Long = HERO_DEBOUNCE_MILLIS,
+    private val heroRotationMillis: Long = HERO_ROTATION_MILLIS,
 ) : ViewModel() {
 
     private val rows = MutableStateFlow(HOME_SECTIONS.associateWith<CatalogSection, UiState<List<Media>>> { UiState.Loading })
     private val sourcesAvailable = MutableStateFlow(hasCatalogSources())
     private val focused = MutableStateFlow<HeroItem?>(null)
     private val jobs = mutableMapOf<CatalogSection, Job>()
+    private val rotationActive = MutableStateFlow(false)
+    private val rotationRestarts = MutableStateFlow(0)
 
     private val continueWatching = library.continueWatching
         .map { it.toUiState() }
@@ -104,6 +132,38 @@ class HomeViewModel(
                 HOME_SECTIONS.forEach { load(it, forceRefresh = false) }
             }
         }
+        viewModelScope.launch {
+            // Every restart (user input in the banner) cancels the pending step and waits a full interval again.
+            combine(rotationActive, rotationRestarts) { active, _ -> active }.collectLatest { active ->
+                if (!active) return@collectLatest
+                while (true) {
+                    delay(heroRotationMillis)
+                    advanceHero()
+                }
+            }
+        }
+    }
+
+    /**
+     * Lets the hero move to the next featured title on its own every [HERO_ROTATION_MILLIS]. The screen
+     * turns it on only while it is in front and the hero is visible and not being browsed through the
+     * rows. Only the shown title changes: focus is never moved.
+     */
+    fun setHeroRotationActive(active: Boolean) {
+        rotationActive.value = active
+    }
+
+    /** The user is navigating in the banner: hold the current title for another full interval. */
+    fun onHeroInteraction() {
+        rotationRestarts.update { it + 1 }
+    }
+
+    private fun advanceHero() {
+        val state = uiState.value
+        val items = state.rotationItems
+        if (items.size < 2) return
+        val current = items.indexOfFirst { it.media.id == state.hero?.media?.id }
+        focused.value = items[(current + 1) % items.size]
     }
 
     /** Reloads one row from the providers, bypassing the cache. */
@@ -166,6 +226,7 @@ class HomeViewModel(
 
     companion object {
         const val HERO_DEBOUNCE_MILLIS = 300L
+        const val HERO_ROTATION_MILLIS = 8_000L
         private const val STOP_TIMEOUT_MILLIS = 5_000L
 
         /** Catalogue rows, in display order (between "Continuer à regarder" and "Favoris"). */

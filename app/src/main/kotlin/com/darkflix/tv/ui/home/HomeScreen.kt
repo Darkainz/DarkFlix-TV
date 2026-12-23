@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,7 +25,11 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -32,6 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,7 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.darkflix.tv.ui.theme.FormFactor
 import com.darkflix.tv.ui.theme.LocalFormFactor
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.data.library.ContinueWatchingItem
@@ -152,19 +164,14 @@ private fun HomeContent(
     val hero = state.hero
     LaunchedEffect(hero != null) { if (hero != null) focus.restore() }
 
-    val heroRows = buildList {
-        if (state.continueWatching.dataOrNull?.isNotEmpty() == true) {
-            add(state.continueWatching.dataOrNull.orEmpty().map { it.media })
-        }
-        state.catalogRows
-            .filter { it.state is UiState.Content }
-            .take(2)
-            .forEach { row -> add(row.state.dataOrNull.orEmpty()) }
-    }
+    val heroRows = state.featuredRows.map { row -> row.map { it.media } }
     val heroPage = hero?.media?.let { media ->
         heroRows.indexOfFirst { row -> row.any { it.id == media.id } }.takeIf { it >= 0 }
     }
     val favoriteIds = state.favorites.dataOrNull.orEmpty().mapTo(mutableSetOf()) { it.id }
+
+    val listState = LocalHomeListState.current ?: rememberLazyListState()
+    val rotation = rememberHeroAutoRotation(viewModel, listState)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val heroHeight = if (LocalFormFactor.current == FormFactor.PHONE) maxHeight * 0.42f else maxHeight * 0.6f
@@ -172,8 +179,10 @@ private fun HomeContent(
         val viewportHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
 
         LazyColumn(
-            state = LocalHomeListState.current ?: rememberLazyListState(),
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .onFocusChanged { rotation.listHasFocus = it.hasFocus },
             contentPadding = PaddingValues(bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
         ) {
@@ -182,8 +191,15 @@ private fun HomeContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(heroHeight + topBarHeight)
-                        .alignToViewportTop(viewportHeightPx),
+                        .alignToViewportTop(viewportHeightPx)
+                        .onFocusChanged { rotation.heroHasFocus = it.hasFocus }
+                        .onPreviewKeyEvent { event ->
+                            // Any remote key while focus is in the banner (or the top bar above it) holds the title.
+                            if (event.type == KeyEventType.KeyDown) viewModel.onHeroInteraction()
+                            false
+                        },
                 ) {
+                    DisposableEffect(Unit) { onDispose { rotation.heroHasFocus = false } }
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -212,7 +228,7 @@ private fun HomeContent(
             continueWatchingRow(state.continueWatching, focus, viewModel, onPlay)
             val heroSections = state.catalogRows
                 .filter { it.state is UiState.Content }
-                .take(2)
+                .take(HomeUiState.FEATURED_CATALOG_ROWS)
                 .mapTo(mutableSetOf()) { it.section }
             state.catalogRows.forEach { row ->
                 catalogRow(
@@ -235,6 +251,30 @@ private fun HomeContent(
             )
         }
     }
+}
+
+/** Focus facts the screen reports so the hero knows when it may change title on its own. */
+private class HeroAutoRotationState {
+    var heroHasFocus by mutableStateOf(false)
+    var listHasFocus by mutableStateOf(false)
+}
+
+/**
+ * Turns the hero's automatic rotation on only while the home screen is resumed (not behind another
+ * screen, not in the background), the hero is scrolled into view and the user is not browsing the
+ * rows below, where the hero follows the focused card instead. Rotation only swaps the shown title,
+ * it never requests focus.
+ */
+@Composable
+private fun rememberHeroAutoRotation(viewModel: HomeViewModel, listState: LazyListState): HeroAutoRotationState {
+    val rotation = remember { HeroAutoRotationState() }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val heroOnScreen by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    val browsingRows = rotation.listHasFocus && !rotation.heroHasFocus
+    val active = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && heroOnScreen && !browsingRows
+    LaunchedEffect(active) { viewModel.setHeroRotationActive(active) }
+    DisposableEffect(viewModel) { onDispose { viewModel.setHeroRotationActive(false) } }
+    return rotation
 }
 
 /** Full-width artwork of the hero title, faded into the background. */

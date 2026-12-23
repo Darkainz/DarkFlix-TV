@@ -95,6 +95,81 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `hero does not rotate until the screen allows it`() = runTest {
+        val vm = HomeViewModel(testManager(provider()), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3)
+        assertEquals(heat, vm.uiState.value.hero?.media)
+    }
+
+    @Test
+    fun `hero rotates through the featured titles and wraps around`() = runTest {
+        val vm = HomeViewModel(testManager(provider()), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.setHeroRotationActive(true)
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 100)
+        assertEquals(heat, vm.uiState.value.hero?.media)
+        advanceTimeBy(100 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+        assertEquals(alien, vm.uiState.value.hero?.media)
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
+        assertEquals(heat, vm.uiState.value.hero?.media)
+        vm.setHeroRotationActive(false) // the loop never idles: stop it so runTest can finish
+    }
+
+    @Test
+    fun `navigating in the banner restarts the rotation delay`() = runTest {
+        val vm = HomeViewModel(testManager(provider()), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.setHeroRotationActive(true)
+        repeat(4) {
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 1_000)
+            vm.onHeroInteraction()
+        }
+        advanceTimeBy(HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+        assertEquals(heat, vm.uiState.value.hero?.media)
+
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
+        assertEquals(alien, vm.uiState.value.hero?.media)
+        vm.setHeroRotationActive(false)
+    }
+
+    @Test
+    fun `rotation stops when the screen turns it off`() = runTest {
+        val vm = HomeViewModel(testManager(provider()), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.setHeroRotationActive(true)
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 100)
+        vm.setHeroRotationActive(false)
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3)
+        assertEquals(heat, vm.uiState.value.hero?.media)
+    }
+
+    @Test
+    fun `rotation keeps the resume progress of the titles being watched`() = runTest {
+        val library = testLibrary()
+        val show = media("a", "Show", type = MediaType.SERIES)
+        library.saveProgress(show, null, com.darkflix.tv.ui.episode(2), positionMs = 60_000, durationMs = 1_200_000)
+        val vm = HomeViewModel(testManager(provider()), library, MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.setHeroRotationActive(true)
+        // Show → Heat → Alien → back to Show, which must still offer "Reprendre".
+        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+        assertEquals(show.id, vm.uiState.value.hero?.media?.id)
+        assertTrue(vm.uiState.value.hero!!.playAction.isResume)
+        vm.setHeroRotationActive(false)
+    }
+
+    @Test
     fun `continue watching and favorites come from the library`() = runTest {
         val library = testLibrary()
         val show = media("a", "Show", type = MediaType.SERIES)
