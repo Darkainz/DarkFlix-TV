@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -28,6 +29,16 @@ class HomeViewModelTest {
 
     private val heat = media("a", "Heat")
     private val alien = media("a", "Alien")
+
+    /** Runs [block] with rotation on, and always turns it off: the loop never idles, so runTest could not end. */
+    private inline fun HomeViewModel.rotating(block: () -> Unit) {
+        setHeroRotationActive(true)
+        try {
+            block()
+        } finally {
+            setHeroRotationActive(false)
+        }
+    }
 
     private fun provider() = FakeProvider("a").apply {
         catalogResult = { section ->
@@ -110,14 +121,14 @@ class HomeViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
         runCurrent()
 
-        vm.setHeroRotationActive(true)
-        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 100)
-        assertEquals(heat, vm.uiState.value.hero?.media)
-        advanceTimeBy(100 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
-        assertEquals(alien, vm.uiState.value.hero?.media)
-        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
-        assertEquals(heat, vm.uiState.value.hero?.media)
-        vm.setHeroRotationActive(false) // the loop never idles: stop it so runTest can finish
+        vm.rotating {
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 100)
+            assertEquals(heat, vm.uiState.value.hero?.media)
+            advanceTimeBy(100 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+            assertEquals(alien, vm.uiState.value.hero?.media)
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
+            assertEquals(heat, vm.uiState.value.hero?.media)
+        }
     }
 
     @Test
@@ -126,17 +137,17 @@ class HomeViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
         runCurrent()
 
-        vm.setHeroRotationActive(true)
-        repeat(4) {
-            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 1_000)
-            vm.onHeroInteraction()
-        }
-        advanceTimeBy(HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
-        assertEquals(heat, vm.uiState.value.hero?.media)
+        vm.rotating {
+            repeat(4) {
+                advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS - 1_000)
+                vm.onHeroInteraction()
+            }
+            advanceTimeBy(HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+            assertEquals(heat, vm.uiState.value.hero?.media)
 
-        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
-        assertEquals(alien, vm.uiState.value.hero?.media)
-        vm.setHeroRotationActive(false)
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
+            assertEquals(alien, vm.uiState.value.hero?.media)
+        }
     }
 
     @Test
@@ -161,12 +172,97 @@ class HomeViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
         runCurrent()
 
-        vm.setHeroRotationActive(true)
-        // Show → Heat → Alien → back to Show, which must still offer "Reprendre".
-        advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
-        assertEquals(show.id, vm.uiState.value.hero?.media?.id)
-        assertTrue(vm.uiState.value.hero!!.playAction.isResume)
-        vm.setHeroRotationActive(false)
+        vm.rotating {
+            // Show → Heat → Alien → back to Show, which must still offer "Reprendre".
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+            assertEquals(show.id, vm.uiState.value.hero?.media?.id)
+            assertTrue(vm.uiState.value.hero!!.playAction.isResume)
+        }
+    }
+
+    @Test
+    fun `a rotated-in title shows the live resume point, not the one from when it was picked`() = runTest {
+        val library = testLibrary()
+        val show = media("a", "Show", type = MediaType.SERIES)
+        library.saveProgress(show, null, com.darkflix.tv.ui.episode(2), positionMs = 60_000, durationMs = 1_200_000)
+        val vm = HomeViewModel(testManager(provider()), library, MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.rotating {
+            // Show → Heat → Alien → Show: the hero now holds a rotation pick.
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+            assertEquals(2, vm.uiState.value.hero?.progress?.episodeNumber)
+
+            // The user resumes from the hero and gets to episode 3, then comes back home.
+            library.saveProgress(show, null, com.darkflix.tv.ui.episode(3), positionMs = 30_000, durationMs = 1_200_000)
+            runCurrent()
+            assertEquals(show.id, vm.uiState.value.hero?.media?.id)
+            assertEquals(3, vm.uiState.value.hero?.progress?.episodeNumber)
+        }
+    }
+
+    @Test
+    fun `a rotated-in title that is no longer being watched stops offering to resume`() = runTest {
+        val library = testLibrary()
+        val show = media("a", "Show", type = MediaType.SERIES)
+        library.saveProgress(show, null, com.darkflix.tv.ui.episode(2), positionMs = 60_000, durationMs = 1_200_000)
+        val vm = HomeViewModel(testManager(provider()), library, MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.rotating {
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS * 3 + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+            assertTrue(vm.uiState.value.hero!!.playAction.isResume)
+
+            library.clearProgress(show.id)
+            runCurrent()
+            assertFalse(vm.uiState.value.hero!!.playAction.isResume)
+        }
+    }
+
+    @Test
+    fun `a focused card shows the live resume point too`() = runTest {
+        val library = testLibrary()
+        val show = media("a", "Show", type = MediaType.SERIES)
+        library.saveProgress(show, null, com.darkflix.tv.ui.episode(2), positionMs = 60_000, durationMs = 1_200_000)
+        val vm = HomeViewModel(testManager(provider()), library, MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onItemFocused(show)
+        advanceTimeBy(HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+        library.saveProgress(show, null, com.darkflix.tv.ui.episode(3), positionMs = 30_000, durationMs = 1_200_000)
+        runCurrent()
+        assertEquals(3, vm.uiState.value.hero?.progress?.episodeNumber)
+    }
+
+    @Test
+    fun `a rotation step changes the shown title at once, without the focus debounce`() = runTest {
+        val vm = HomeViewModel(testManager(provider()), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.rotating {
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS)
+            runCurrent()
+            // OK pressed now must open what is on screen: the title shown and the title played are the same.
+            assertEquals(alien, vm.uiState.value.hero?.media)
+        }
+    }
+
+    @Test
+    fun `a rotation step does not rebuild the catalogue rows`() = runTest {
+        val vm = HomeViewModel(testManager(provider()), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+        val rowsBefore = vm.uiState.value.catalogRows
+
+        vm.rotating {
+            advanceTimeBy(HomeViewModel.HERO_ROTATION_MILLIS + HomeViewModel.HERO_DEBOUNCE_MILLIS + 1)
+            assertEquals(alien, vm.uiState.value.hero?.media)
+            assertSame(rowsBefore, vm.uiState.value.catalogRows)
+        }
     }
 
     @Test

@@ -129,8 +129,10 @@ fun EmbeddedWebPlayer(
      */
     touchMode: Boolean = false,
     /**
-     * "Lecture auto": called when the page loaded but, [SILENT_EMBED_TIMEOUT_MS] later, no video was ever
-     * seen in any frame, nothing is audible and the viewer touched nothing. Null never gives up on a page.
+     * "Lecture auto": called when the page loaded but the title's own video never played and the viewer
+     * touched nothing: [SILENT_EMBED_TIMEOUT_MS] later when the page shows nothing (and nothing is audible),
+     * [HELD_EMBED_TIMEOUT_MS] later when it shows only an advert or a player held behind a check. Null never
+     * gives up on a page.
      */
     onSilent: ((stillSilent: () -> Boolean) -> Unit)? = null,
     /** Called once when the page's video has played long enough to count as working. */
@@ -140,6 +142,8 @@ fun EmbeddedWebPlayer(
      * advert, nor the start of the page before the resume seek lands.
      */
     onPosition: (EmbedPlayback) -> Unit = {},
+    /** Shortest video that can be the title itself (see [EmbedPlayback.contentMinDurationMs]). */
+    contentMinDurationMs: Long = EmbedPlayback.FULL_LENGTH_MS,
 ) {
     val currentOnSilent by rememberUpdatedState(onSilent)
     val currentOnVideoPlayed by rememberUpdatedState(onVideoPlayed)
@@ -167,6 +171,7 @@ fun EmbeddedWebPlayer(
         customViewCallback = null
     }
     val remote = remember(url) { WebRemote(resume, EmbedLanguage.supports(url)) }
+    remote.contentMinDurationMs = contentMinDurationMs
     SideEffect {
         remote.onSettings = onSettings
         remote.onChooseSource = onChooseSource
@@ -216,23 +221,48 @@ fun EmbeddedWebPlayer(
         if (!watchSilence || !pageLoaded || !remote.canSeeVideo) return@LaunchedEffect
         // Restarted on each return to the foreground: time spent in the background does not count.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            delay(SILENT_EMBED_TIMEOUT_MS)
-            // Audio is a second witness, for a player that draws its video where the script cannot look.
+            val start = SystemClock.elapsedRealtime()
+            // When a video first showed, as seen by the checks below.
+            var videoAt = if (remote.sawVideo) start else 0L
+            // A page showing a video may be running an advert before the film: it is given longer, and a video
+            // that shows up late (even while the next source is prepared) still earns a fair wait of its own.
             val silent = {
-                failed == null && !remote.sawVideo && !remote.viewerActed && audioManager?.isMusicActive != true
+                val now = SystemClock.elapsedRealtime()
+                if (remote.sawVideo && videoAt == 0L) videoAt = now
+                val deadline = if (videoAt == 0L) {
+                    start + SILENT_EMBED_TIMEOUT_MS
+                } else {
+                    maxOf(start + HELD_EMBED_TIMEOUT_MS, videoAt + SILENT_EMBED_TIMEOUT_MS)
+                }
+                now >= deadline &&
+                    EmbedPlayback.isStuck(
+                        failed = failed != null,
+                        viewerActed = remote.viewerActed,
+                        fullLengthPlayed = remote.fullLengthPlayed,
+                        sawVideo = remote.sawVideo,
+                        soundPlaying = audioManager?.isMusicActive == true,
+                    )
             }
-            if (silent()) currentOnSilent?.invoke(silent)
+            // Asked at most once per wait: when nothing shows (the page may then show a video and be kept),
+            // and when only an advert or a held player shows.
+            var askedWithVideo: Boolean? = null
+            while (askedWithVideo != true) {
+                delay(1_000L)
+                val stuck = silent() // also notes when a video first shows
+                if (askedWithVideo == remote.sawVideo || !stuck) continue
+                askedWithVideo = remote.sawVideo
+                currentOnSilent?.invoke(silent)
+            }
         }
     }
     LaunchedEffect(url) {
-        var longMs = 0L
-        var shortMs = 0L
-        // A short video may be an advert: it has to play much longer to count.
-        while (longMs < EMBED_SUCCESS_AFTER_MS && shortMs < SHORT_EMBED_SUCCESS_AFTER_MS) {
+        var playedMs = 0L
+        // Only a full-length video counts: adverts loop for minutes and would make a page that never shows
+        // the film look like one that plays.
+        while (playedMs < EMBED_SUCCESS_AFTER_MS) {
             delay(1_000L)
             val playback = remote.playback
-            if (playback == null || !playback.isPlaying) continue
-            if (playback.durationMs >= SHORT_VIDEO_MS) longMs += 1_000L else shortMs += 1_000L
+            if (playback != null && playback.isPlaying && playback.isContent(remote.contentMinDurationMs)) playedMs += 1_000L
         }
         currentOnVideoPlayed()
     }
@@ -448,6 +478,13 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     var sawVideo = false
         private set
 
+    /** A full-length video played, not only an advert or a player waiting behind a check. */
+    var fullLengthPlayed = false
+        private set
+
+    /** Shortest video that can be the title itself. */
+    var contentMinDurationMs = EmbedPlayback.FULL_LENGTH_MS
+
     /** The viewer pressed a key or touched the page. */
     var viewerActed = false
 
@@ -480,6 +517,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
             val report = EmbedRemote.parse(message.data) ?: return@addWebMessageListener
             // A video waiting at its start for a click is a video too: the page is not silent.
             if (report.durationMs > 0) sawVideo = true
+            if (report.isPlaying && report.isContent(contentMinDurationMs) && report.positionMs > 0) fullLengthPlayed = true
             val now = SystemClock.elapsedRealtime()
             // Several frames can hold a video: keep the longest one while it still reports.
             val current = playback
@@ -502,11 +540,11 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                 playback = report
                 // Asked on every report, not only when the frame is chosen: an advert may play first in the
                 // very frame that then plays the title.
-                resumer.seekFor(report, now, SHORT_VIDEO_MS)?.let { reply.postMessage(EmbedRemote.seek(it)) }
+                resumer.seekFor(report, now, contentMinDurationMs)?.let { reply.postMessage(EmbedRemote.seek(it)) }
                 resumer.keep(report, now)?.let { position ->
                     resume.positionMs = position
                     // An advert's position is not the title's.
-                    if (report.durationMs >= SHORT_VIDEO_MS) onPosition(report.copy(positionMs = position))
+                    if (report.isContent(contentMinDurationMs)) onPosition(report.copy(positionMs = position))
                 }
                 reports++
             }
@@ -865,13 +903,15 @@ private const val DEFAULT_TIMEOUT_MS = 15_000L
  * on the page stops it.
  */
 private const val SILENT_EMBED_TIMEOUT_MS = 25_000L
+
+/** How long "Lecture auto" waits on a page that shows a video but never plays the title itself. */
+private const val HELD_EMBED_TIMEOUT_MS = 60_000L
 private const val EMBED_SUCCESS_AFTER_MS = 10_000L
-private const val SHORT_EMBED_SUCCESS_AFTER_MS = 60_000L
 private const val HINT_VISIBLE_MS = 4_000L
 private const val REMOTE_BAR_VISIBLE_MS = 4_000L
 private const val STALE_REPORT_MS = 2_000L
 private const val MENU_VISIBLE_MS = 8_000L
-private const val SHORT_VIDEO_MS = 10 * 60_000L
+private const val SHORT_VIDEO_MS = EmbedPlayback.FULL_LENGTH_MS
 
 /** How long the finger stays down when the remote's OK taps the page. */
 private const val TAP_MS = 60L

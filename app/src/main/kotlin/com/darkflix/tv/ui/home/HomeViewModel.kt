@@ -43,6 +43,9 @@ data class HeroItem(val media: Media, val progress: WatchProgress? = null) {
     val playAction: PlayAction get() = resolvePlayAction(media, listOfNotNull(progress))
 }
 
+/** Title chosen for the hero by focus or by rotation; [immediate] skips the focus debounce. */
+private data class HeroPick(val media: Media, val immediate: Boolean)
+
 /** Whole home screen. Rows load independently; [isEverythingEmpty] drives the "configure sources" state. */
 data class HomeUiState(
     val continueWatching: UiState<List<ContinueWatchingItem>> = UiState.Loading,
@@ -97,7 +100,7 @@ class HomeViewModel(
 
     private val rows = MutableStateFlow(HOME_SECTIONS.associateWith<CatalogSection, UiState<List<Media>>> { UiState.Loading })
     private val sourcesAvailable = MutableStateFlow(hasCatalogSources())
-    private val focused = MutableStateFlow<HeroItem?>(null)
+    private val picked = MutableStateFlow<HeroPick?>(null)
     private val jobs = mutableMapOf<CatalogSection, Job>()
     private val rotationActive = MutableStateFlow(false)
     private val rotationRestarts = MutableStateFlow(0)
@@ -110,16 +113,21 @@ class HomeViewModel(
         .map { it.toUiState() }
         .catch { emit(UiState.Error(GENERIC_ERROR_MESSAGE)) }
 
-    private val hero = focused.debounce { if (it == null) 0L else heroDebounceMillis }
+    /** Focus picks wait out fast scrolling; rotation picks show at once, so OK always opens what is on screen. */
+    private val heroPick = picked.debounce { if (it == null || it.immediate) 0L else heroDebounceMillis }
 
-    val uiState: StateFlow<HomeUiState> = combine(rows, continueWatching, favorites, hero, sourcesAvailable) {
-            catalog, continuing, favs, focusedHero, available ->
-        val catalogRows = HOME_SECTIONS.map { CatalogRowUi(it, sectionTitle(it), catalog.getValue(it)) }
+    /** Rebuilt only when a row changes, so a new hero alone leaves the rows untouched and skippable. */
+    private val catalogRows = rows.map { catalog ->
+        HOME_SECTIONS.map { CatalogRowUi(it, sectionTitle(it), catalog.getValue(it)) }
+    }
+
+    val uiState: StateFlow<HomeUiState> = combine(catalogRows, continueWatching, favorites, heroPick, sourcesAvailable) {
+            catalog, continuing, favs, pick, available ->
         HomeUiState(
             continueWatching = continuing,
-            catalogRows = catalogRows,
+            catalogRows = catalog,
             favorites = favs,
-            hero = focusedHero ?: defaultHero(continuing, catalogRows, favs),
+            hero = pick?.let { liveHero(it.media, continuing) } ?: defaultHero(continuing, catalog, favs),
             hasCatalogSources = available,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), HomeUiState())
@@ -163,15 +171,18 @@ class HomeViewModel(
         val items = state.rotationItems
         if (items.size < 2) return
         val current = items.indexOfFirst { it.media.id == state.hero?.media?.id }
-        focused.value = items[(current + 1) % items.size]
+        picked.value = HeroPick(items[(current + 1) % items.size].media, immediate = true)
     }
 
     /** Reloads one row from the providers, bypassing the cache. */
     fun retry(section: CatalogSection) = load(section, forceRefresh = true)
 
-    /** The hero follows the focused card, after a short delay so fast scrolling does not flicker. */
-    fun onItemFocused(media: Media, progress: WatchProgress? = null) {
-        focused.value = HeroItem(media, progress)
+    /**
+     * The hero follows the focused card, after a short delay so fast scrolling does not flicker. Its
+     * resume point is read live from "Continuer à regarder", never frozen at focus time.
+     */
+    fun onItemFocused(media: Media) {
+        picked.value = HeroPick(media, immediate = false)
     }
 
     /** Adds or removes [media] from the user's list. */
@@ -213,6 +224,10 @@ class HomeViewModel(
 
     private fun hasCatalogSources(): Boolean =
         providerManager.statuses().any { it.enabled && ProviderCapability.CATALOG in it.info.capabilities }
+
+    /** The picked title with its current progress, so "Reprendre" never offers a stale episode or position. */
+    private fun liveHero(media: Media, continuing: UiState<List<ContinueWatchingItem>>): HeroItem =
+        HeroItem(media, continuing.dataOrNull?.firstOrNull { it.media.id == media.id }?.progress)
 
     private fun defaultHero(
         continuing: UiState<List<ContinueWatchingItem>>,

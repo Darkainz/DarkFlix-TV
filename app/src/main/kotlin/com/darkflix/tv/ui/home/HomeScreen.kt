@@ -485,7 +485,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.continueWatchingRow(
                             val target = resolvePlayAction(item.media, listOf(item.progress)).target
                             viewModel.open(item.media) { onPlay(target) }
                         },
-                        onFocused = { viewModel.onItemFocused(item.media, item.progress) },
+                        onFocused = { viewModel.onItemFocused(item.media) },
                         modifier = Modifier.focusMemory(focus, "continue:${item.media.id}"),
                     )
                 }
