@@ -37,6 +37,7 @@ class ProviderManagerTest {
         private val streamList: List<StreamSource> = emptyList(),
         private val catalogDelay: Long = 0,
         private val catalogList: List<Media> = emptyList(),
+        standsInFor: String? = null,
     ) : MediaProvider {
         var searchCalls = 0
         var catalogCalls = 0
@@ -51,6 +52,7 @@ class ProviderManagerTest {
             enabledByDefault = enabledByDefault,
             configFields = configFields,
             timeoutMillis = timeoutMillis,
+            standsInFor = standsInFor,
         )
 
         override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
@@ -88,9 +90,10 @@ class ProviderManagerTest {
         vararg providers: MediaProvider,
         timeout: Long = 1_000,
         background: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        settings: ProviderSettingsStore = InMemoryProviderSettings(),
     ) = ProviderManager(
         providers = providers.toList(),
-        settings = InMemoryProviderSettings(),
+        settings = settings,
         cache = TwoLevelProviderCache(store = null),
         timeoutMillis = timeout,
         backgroundScope = background,
@@ -106,6 +109,76 @@ class ProviderManagerTest {
         cache = cache,
         timeoutMillis = 1_000,
     )
+
+    private val tokenField = listOf(ProviderConfigField("readAccessToken", "Jeton", secret = true))
+
+    private fun primaryAndStandIn(): Pair<FakeProvider, FakeProvider> {
+        val primary = FakeProvider(
+            "tmdb",
+            priority = 100,
+            configFields = tokenField,
+            searchResults = listOf(movie("tmdb", "Heat")),
+            catalogList = listOf(movie("tmdb", "Heat")),
+        )
+        val standIn = FakeProvider(
+            "cinemeta",
+            priority = 60,
+            standsInFor = "tmdb",
+            searchResults = listOf(movie("cinemeta", "Alien")),
+            catalogList = listOf(movie("cinemeta", "Alien")),
+            detailsResult = movie("cinemeta", "Alien"),
+        )
+        return primary to standIn
+    }
+
+    @Test
+    fun `a stand-in steps aside while the provider it replaces has its token`() = runTest {
+        val (primary, standIn) = primaryAndStandIn()
+        val settings = InMemoryProviderSettings(config = mutableMapOf("tmdb.readAccessToken" to "token"))
+        val manager = manager(primary, standIn, settings = settings)
+
+        assertEquals(listOf("Heat"), manager.catalog(CatalogSection.TRENDING).items.map { it.title })
+        assertEquals(listOf("Heat"), manager.search("heat").toList().last().results.map { it.title })
+        assertEquals(0, standIn.searchCalls)
+        // Titles it already gave (a watchlist entry, say) still open with its details.
+        val own = movie("cinemeta", "Alien")
+        assertTrue(manager.details(own, enrich = false) is ProviderResult.Success)
+    }
+
+    @Test
+    fun `a stand-in serves rows and search when the provider it replaces has no token`() = runTest {
+        val (primary, standIn) = primaryAndStandIn()
+        val manager = manager(primary, standIn, settings = InMemoryProviderSettings())
+
+        // The real TMDB answers nothing without a token; this fake still does, so only presence is checked.
+        assertTrue("Alien" in manager.catalog(CatalogSection.TRENDING).items.map { it.title })
+        assertTrue("Alien" in manager.search("heat").toList().last().results.map { it.title })
+        assertEquals(1, standIn.searchCalls)
+    }
+
+    @Test
+    fun `a stand-in serves rows when the provider it replaces is disabled despite a token`() = runTest {
+        val (primary, standIn) = primaryAndStandIn()
+        val settings = InMemoryProviderSettings(
+            enabled = mutableMapOf("tmdb" to false),
+            config = mutableMapOf("tmdb.readAccessToken" to "token"),
+        )
+
+        val titles = manager(primary, standIn, settings = settings).catalog(CatalogSection.TRENDING).items.map { it.title }
+
+        // A disabled source is never asked: only the stand-in fills the row.
+        assertEquals(listOf("Alien"), titles)
+    }
+
+    @Test
+    fun `a blank token does not count as configured`() = runTest {
+        val (primary, standIn) = primaryAndStandIn()
+        val settings = InMemoryProviderSettings(config = mutableMapOf("tmdb.readAccessToken" to "  "))
+
+        val titles = manager(primary, standIn, settings = settings).catalog(CatalogSection.TRENDING).items.map { it.title }
+
+        assertEquals(setOf("Heat", "Alien"), titles.toSet())
+    }
 
     @Test
     fun `search emits progressively and merges identical titles`() = runTest {

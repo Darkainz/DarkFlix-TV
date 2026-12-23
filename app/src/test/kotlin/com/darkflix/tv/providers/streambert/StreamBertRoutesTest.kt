@@ -85,6 +85,21 @@ class StreamBertRoutesTest {
     }
 
     @Test
+    fun animeRoutesKeepTheirOwnEpisodeWhileTmdbRoutesUseTmdbNumbering() {
+        // Second cour of a show: episode 1 of the anime is episode 13 of TMDB season 2.
+        val identity = StreamBertIdentity(
+            StreamBertMediaKind.ANIME,
+            tmdbId = 100,
+            anilistId = 456,
+            season = 2,
+            episode = 13,
+            animeEpisode = 1,
+        )
+        assertEquals("https://vsembed.su/embed/tv/100/2/13?autoplay=1", buildStreamBertSourceUrl(StreamBertSource.VIDSRC, identity))
+        assertEquals("https://vidnest.fun/anime/456/1/sub", buildStreamBertSourceUrl(StreamBertSource.VIDNEST, identity))
+    }
+
+    @Test
     fun rejectsInvalidIdsAndEpisodeCoordinates() {
         val invalidIdentities = listOf(
             StreamBertIdentity(

@@ -35,7 +35,10 @@ data class StreamBertIdentity(
     val kinopoiskId: String? = null,
     val anilistId: Long? = null,
     val season: Int? = null,
+    /** Episode number in TMDB's numbering, for routes addressed by TMDB, IMDb or Kinopoisk id. */
     val episode: Int? = null,
+    /** Episode number in the anime's own numbering, for routes addressed by AniList id; defaults to [episode]. */
+    val animeEpisode: Int? = null,
     val language: String = "sub",
 )
 
@@ -144,7 +147,8 @@ private fun episodeUrl(source: StreamBertSource, identity: StreamBertIdentity): 
         StreamBertSource.VIDNEST -> when (identity.type) {
             StreamBertMediaKind.ANIME -> {
                 val language = identity.language.takeIf { it == "sub" || it == "dub" } ?: return null
-                identity.anilistId.positiveId()?.let { "https://vidnest.fun/anime/$it/$episode/$language" }
+                val animeEpisode = identity.animeEpisode.positiveId() ?: episode
+                identity.anilistId.positiveId()?.let { "https://vidnest.fun/anime/$it/$animeEpisode/$language" }
             }
             StreamBertMediaKind.SERIES -> tmdbId?.let { "https://vidnest.fun/tv/$it/$season/$episode" }
             StreamBertMediaKind.MOVIE -> null

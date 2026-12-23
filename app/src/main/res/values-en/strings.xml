@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- English texts; the French defaults are in values/strings.xml. -->
 <resources>
+    <string name="cinemeta_unreadable">Unreadable Cinemeta response.</string>
+    <string name="provider_cinemeta_description">Movie and series catalogue used without a TMDB token. No key needed. Summaries and episode titles in English.</string>
     <string name="back">Back</string>
     <string name="season_number">Season %1$d</string>
     <string name="episode_number">Episode %1$d</string>
@@ -367,7 +369,7 @@
     <string name="seasons_error">The seasons could not be loaded.</string>
     <string name="setup_tagline">Step into the dark.</string>
     <string name="setup_title">Set up TMDB</string>
-    <string name="setup_intro">A TMDB read access token shows the catalogue (trending, movies, series) and the metadata: posters, synopses, cast and seasons. You can also go on without it: the other sources stay available.</string>
+    <string name="setup_intro">A TMDB read access token shows the catalogue (trending, movies, series) and the metadata: posters, synopses, cast and seasons. You can also go on without it: a basic catalogue stays available, with English summaries.</string>
     <string name="setup_privacy">The token stays encrypted on this device. It is never shown nor built into the app.</string>
     <string name="setup_placeholder">TMDB read access token</string>
     <string name="saving">Saving…</string>

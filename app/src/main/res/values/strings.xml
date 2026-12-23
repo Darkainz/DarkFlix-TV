@@ -2,6 +2,8 @@
 <!-- Default (French) texts. Generated with values-en/strings.xml from one catalogue: keep both in step. -->
 <resources>
     <string name="app_name" translatable="false">DarkFlix TV</string>
+    <string name="cinemeta_unreadable">Réponse Cinemeta illisible.</string>
+    <string name="provider_cinemeta_description">Catalogue de films et séries utilisé sans jeton TMDB. Aucune clé requise. Titres en français quand Wikidata les connaît ; résumés et titres d’épisodes en anglais.</string>
     <string name="back">Retour</string>
     <string name="season_number">Saison %1$d</string>
     <string name="episode_number">Épisode %1$d</string>
@@ -368,7 +370,7 @@
     <string name="seasons_error">Impossible de charger les saisons.</string>
     <string name="setup_tagline">Entrez dans le noir.</string>
     <string name="setup_title">Configurer TMDB</string>
-    <string name="setup_intro">Un jeton d’accès en lecture TMDB permet d’afficher le catalogue (tendances, films, séries) et les métadonnées : affiches, synopsis, casting et saisons. Vous pouvez aussi continuer sans : les autres sources restent disponibles.</string>
+    <string name="setup_intro">Un jeton d’accès en lecture TMDB permet d’afficher le catalogue (tendances, films, séries) et les métadonnées : affiches, synopsis, casting et saisons. Vous pouvez aussi continuer sans : un catalogue de base reste disponible, avec des résumés en anglais.</string>
     <string name="setup_privacy">Le jeton reste chiffré sur cet appareil. Il n’est jamais affiché ni intégré à l’application.</string>
     <string name="setup_placeholder">Jeton d’accès en lecture TMDB</string>
     <string name="saving">Enregistrement…</string>

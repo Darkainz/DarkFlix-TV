@@ -96,8 +96,16 @@ class ProviderManager(
             val info = provider.info
             capability in info.capabilities &&
                 info.supportedTypes.any { it in types } &&
-                settings.isEnabled(info)
+                settings.isEnabled(info) &&
+                !(capability != ProviderCapability.STREAMS && primaryIsReady(info))
         }
+
+    /** True when [info] stands in for a provider that is enabled and fully configured, so it steps aside. */
+    private fun primaryIsReady(info: ProviderInfo): Boolean {
+        val primary = info.standsInFor?.let(::provider)?.info ?: return false
+        return settings.isEnabled(primary) &&
+            primary.configFields.all { !settings.configValue(primary.id, it.key).isNullOrBlank() }
+    }
 
     // ---------------------------------------------------------------- search
 
