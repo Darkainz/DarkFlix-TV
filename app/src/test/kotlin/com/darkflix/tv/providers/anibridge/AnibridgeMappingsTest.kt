@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.anibridge
 
+import com.darkflix.tv.domain.model.TmdbEpisodeRange
 import com.darkflix.tv.provider.TwoLevelProviderCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,20 +23,20 @@ import java.io.StringReader
 import java.util.Collections
 
 class AnibridgeMappingsTest {
-    /** Shaped like mappings.min.json from anibridge-mappings v3. */
+    /** Shaped like mappings.min.json from anibridge-mappings v3; entries 21, 51009 and 57658 are real ones. */
     private val dataset = """
         {
           "${'$'}meta": {"version": "3.0.3", "nested": {"a": [1, 2, {"b": "x}"}], "n": null, "t": true}},
           "anidb:1:R": {"tmdb_show:999:s1": {"1-26": "1-26"}},
           "mal:1": {"tmdb_show:30991:s1": {"1-26": "1-26"}, "anidb:1:R": {"1-26": "1-26"}},
           "mal:199": {"imdb_movie:tt0245429": {"1": "1"}, "tmdb_movie:129": {"1": "1"}},
-          "mal:2": {"tmdb_show:100:s2": {"1-12": "13-24"}},
+          "mal:21": {"tmdb_show:37854:s1": {"1-61": "1-61"}, "tmdb_show:37854:s2": {"62-77": "62-77"}, "tmdb_show:37854:s23": {"1156-": "1156-"}},
+          "mal:57658": {"tmdb_show:95479:s1": {"1-12": "48-59"}},
+          "mal:51009": {"tmdb_show:95479:s1": {"1-23": "25-47"}, "tmdb_show:95479:s2": {"1-23": "1-23"}},
           "mal:3": {"tmdb_show:200:s1": {"1-10": "1-5|2"}},
           "mal:4": {"tmdb_show:300:s0": {"1": "1"}},
-          "mal:5": {"tmdb_show:400:s2": {"13-24": "1-12"}, "tmdb_show:400:s1": {"1-12": "14-25"}},
-          "mal:6": {"tmdb_show:500:s1": {"1-": "1-"}},
           "mal:7": {"tmdb_show:600:s1": {"1-5": "1-5", "6-10": "7-11"}},
-          "mal:8": {"tmdb_show:700:s3": {"1-3": "1,3,5"}},
+          "mal:8": {"tmdb_show:700:s3": {"1-3": "1,3,5"}, "tmdb_show:700:s1": {"4-6": "1-3"}},
           "mal:9": {"tmdb_movie:\u0031\u0032": {"1": "1"}},
           "mal:10": {},
           "mal:x": {"tmdb_movie:1": {"1": "1"}},
@@ -43,41 +44,55 @@ class AnibridgeMappingsTest {
         }
     """.trimIndent()
 
+    private fun table() = AnibridgeMappings.parse(StringReader(dataset))
+
     @Test
     fun `the scanner keeps MyAnimeList entries pointing at TMDB`() {
-        val table = AnibridgeMappings.parse(StringReader(dataset))
+        val table = table()
 
-        assertEquals(AnimeTmdbIds(showId = 30991, showSeason = 1), table["1"])
+        assertEquals(AnimeTmdbIds(showId = 30991, episodeRanges = listOf(TmdbEpisodeRange(1, 26, 1))), table["1"])
         assertEquals(AnimeTmdbIds(movieId = 129), table["199"])
         assertEquals(AnimeTmdbIds(movieId = 12), table["9"])
-        assertEquals(AnimeTmdbIds(showId = 500, showSeason = 1), table["6"])
-        assertEquals(setOf("1", "199", "2", "5", "6", "9"), table.keys)
+        assertEquals(setOf("1", "199", "21", "57658", "7", "8", "9"), table.keys)
     }
 
     @Test
-    fun `a later cour lands in its TMDB season with shifted episodes`() {
-        val table = AnibridgeMappings.parse(StringReader(dataset))
+    fun `a long run keeps a range per TMDB season`() {
+        val onePiece = table()["21"]!!
 
-        assertEquals(AnimeTmdbIds(showId = 100, showSeason = 2, episodeOffset = 12), table["2"])
-        // The season holding the entry's first episode wins, whatever the order in the file.
-        assertEquals(AnimeTmdbIds(showId = 400, showSeason = 1, episodeOffset = 13), table["5"])
+        assertEquals(37854L, onePiece.showId)
+        assertEquals(
+            listOf(TmdbEpisodeRange(1, 61, 1), TmdbEpisodeRange(62, 77, 2), TmdbEpisodeRange(1156, null, 23)),
+            onePiece.episodeRanges,
+        )
     }
 
     @Test
-    fun `mappings that split, merge or skip episodes are left out`() {
-        val table = AnibridgeMappings.parse(StringReader(dataset))
+    fun `a later cour counted inside an earlier TMDB season is shifted`() {
+        assertEquals(listOf(TmdbEpisodeRange(1, 12, 1, episodeOffset = 47)), table()["57658"]!!.episodeRanges)
+        // Each range has its own shift.
+        assertEquals(listOf(TmdbEpisodeRange(1, 5, 1), TmdbEpisodeRange(6, 10, 1, episodeOffset = 1)), table()["7"]!!.episodeRanges)
+    }
+
+    @Test
+    fun `two numberings of the same episodes make the entry ambiguous`() {
+        assertNull(table()["51009"])
+    }
+
+    @Test
+    fun `ranges that split, merge or skip episodes are left out`() {
+        val table = table()
 
         assertNull("ratio", table["3"])
         assertNull("specials season", table["4"])
-        assertNull("uneven shift", table["7"])
-        assertNull("several segments", table["8"])
+        assertEquals("several segments dropped, the rest kept", listOf(TmdbEpisodeRange(4, 6, 1, episodeOffset = -3)), table["8"]!!.episodeRanges)
         assertNull("no target", table["10"])
         assertNull("unreadable range", table["11"])
     }
 
     @Test
     fun `the compact table survives the cache`() {
-        val table = AnibridgeMappings.parse(StringReader(dataset))
+        val table = table()
         assertEquals(table, AnibridgeMappings.decode(AnibridgeMappings.encode(table)))
     }
 
@@ -118,7 +133,7 @@ class AnibridgeMappingsTest {
     @Test
     fun `the table is downloaded once, then read from the cache`() = runBlocking {
         val first = mappings()
-        assertEquals(AnimeTmdbIds(showId = 30991, showSeason = 1), first.tmdbIdsForMal("1", 5_000))
+        assertEquals(30991L, first.tmdbIdsForMal("1", 5_000)?.showId)
         assertEquals(AnimeTmdbIds(movieId = 129), first.tmdbIdsForMal("199", 5_000))
         assertTrue(requests.single().getHeader("User-Agent")!!.startsWith("DarkFlixTV"))
 
@@ -137,7 +152,7 @@ class AnibridgeMappingsTest {
 
         failing = false
         now += AnibridgeMappings.RETRY_AFTER_MILLIS + 1
-        assertEquals(AnimeTmdbIds(showId = 30991, showSeason = 1), m.tmdbIdsForMal("1", 5_000))
+        assertEquals(30991L, m.tmdbIdsForMal("1", 5_000)?.showId)
         assertEquals(2, requests.size)
     }
 

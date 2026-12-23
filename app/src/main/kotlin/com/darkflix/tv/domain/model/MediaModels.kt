@@ -60,12 +60,10 @@ data class Season(
     val episodeCount: Int? = null,
     val posterUrl: String? = null,
     /**
-     * TMDB season this season corresponds to, when it differs from the source's own numbering (an anime
-     * catalogue lists each TMDB season as a separate title). Only routes addressed by TMDB id read it.
+     * Where this season's episodes are on TMDB, when its numbering differs from TMDB's (an anime catalogue).
+     * Only sources addressed by TMDB id read it; see [tmdbSeasonOf] and [tmdbEpisodeOf].
      */
-    val tmdbSeasonNumber: Int? = null,
-    /** Added to an episode number of this season to get its number in [tmdbSeasonNumber]. */
-    val tmdbEpisodeOffset: Int = 0,
+    val tmdbEpisodeRanges: List<TmdbEpisodeRange> = emptyList(),
 )
 
 /** A playable episode inside a [Season]. */

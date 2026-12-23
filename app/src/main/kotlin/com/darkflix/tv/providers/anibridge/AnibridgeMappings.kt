@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.anibridge
 
+import com.darkflix.tv.domain.model.TmdbEpisodeRange
 import com.darkflix.tv.provider.ProviderCache
 import com.darkflix.tv.provider.ProviderContext
 import kotlinx.coroutines.CancellationException
@@ -18,15 +19,14 @@ import java.io.IOException
 import java.io.Reader
 
 /**
- * TMDB ids of one MyAnimeList entry. An anime catalogue lists each season (or cour) as its own title, so a
- * series maps to one season of a TMDB show, possibly with shifted episode numbers.
+ * TMDB ids of one MyAnimeList entry: its film, or the TMDB show and where each of its episodes is in that
+ * show's seasons. A long anime is one entry that TMDB splits into seasons; a later season of an anime is its
+ * own entry that TMDB may count inside an earlier season.
  */
 data class AnimeTmdbIds(
     val movieId: Long? = null,
     val showId: Long? = null,
-    val showSeason: Int? = null,
-    /** Added to the entry's episode number to get the TMDB episode number. */
-    val episodeOffset: Int = 0,
+    val episodeRanges: List<TmdbEpisodeRange> = emptyList(),
 )
 
 /** MyAnimeList id to TMDB ids. */
@@ -128,12 +128,11 @@ class AnibridgeMappings internal constructor(
         const val USER_AGENT = "DarkFlixTV (https://github.com/Darkainz/DarkFlix-TV)"
         const val TABLE_TTL = 7L * 24 * 3_600_000
         const val RETRY_AFTER_MILLIS = 30 * 60_000L
-        internal const val CACHE_KEY = "anibridge:v1:mal-tmdb"
+        internal const val CACHE_KEY = "anibridge:v2:mal-tmdb"
 
         /**
-         * Reads the dataset as a stream and keeps, for each `mal:<id>` entry, its TMDB movie and the TMDB show
-         * season its first episode falls in. A show season is kept only when every episode range of the
-         * entry shifts by the same amount, so an episode never lands on the wrong TMDB episode.
+         * Reads the dataset as a stream and keeps, for each `mal:<id>` entry, its TMDB movie and where its
+         * episodes are in a TMDB show's seasons ([select]).
          */
         internal fun parse(reader: Reader): Map<String, AnimeTmdbIds> {
             val scanner = JsonScanner(if (reader is BufferedReader) reader else BufferedReader(reader, 64 * 1024))
@@ -161,44 +160,50 @@ class AnibridgeMappings internal constructor(
             return table
         }
 
+        /**
+         * The entry's film, and its show with every episode range of it. Ranges that split or merge episodes
+         * (several segments, a ratio, lengths that differ) are dropped; ranges that claim the same episode
+         * twice (two numberings of one show) make the show mapping ambiguous, and it is dropped whole.
+         */
         internal fun select(targets: List<Pair<String, List<Pair<String, String>>>>): AnimeTmdbIds? {
             val movieId = targets.firstNotNullOfOrNull { (target, _) ->
                 target.split(':').takeIf { it.size == 2 && it[0] == "tmdb_movie" }?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
             }
-            val show = targets.mapNotNull { (target, ranges) ->
+            val byShow = LinkedHashMap<Long, MutableList<TmdbEpisodeRange>>()
+            for ((target, ranges) in targets) {
                 val parts = target.split(':')
-                if (parts.size != 3 || parts[0] != "tmdb_show") return@mapNotNull null
-                val id = parts[1].toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
-                val season = parts[2].removePrefix("s").takeIf { parts[2].startsWith("s") }?.toIntOrNull()
-                    ?.takeIf { it > 0 } ?: return@mapNotNull null
-                val shift = consistentShift(ranges) ?: return@mapNotNull null
-                ShowCandidate(id, season, shift.first, shift.second)
-            }.minWithOrNull(compareBy<ShowCandidate> { it.firstSourceEpisode }.thenBy { it.season })
-            if (movieId == null && show == null) return null
-            return AnimeTmdbIds(movieId, show?.id, show?.season, show?.offset ?: 0)
-        }
-
-        private data class ShowCandidate(val id: Long, val season: Int, val firstSourceEpisode: Int, val offset: Int)
-
-        /** (first source episode, shift) when every range shifts episodes by the same amount, else null. */
-        private fun consistentShift(ranges: List<Pair<String, String>>): Pair<Int, Int>? {
-            if (ranges.isEmpty()) return null
-            var shift: Int? = null
-            var first = Int.MAX_VALUE
-            for ((source, target) in ranges) {
-                // Several target segments or a ratio mean episodes are split or merged: no simple shift.
-                if (',' in target || '|' in target) return null
-                val sourceStart = rangeStart(source) ?: return null
-                val targetStart = rangeStart(target) ?: return null
-                val length = rangeLength(source)
-                if (length == INVALID_RANGE || length != rangeLength(target)) return null
-                val delta = targetStart - sourceStart
-                if (shift != null && shift != delta) return null
-                shift = delta
-                first = minOf(first, sourceStart)
+                if (parts.size != 3 || parts[0] != "tmdb_show") continue
+                val id = parts[1].toLongOrNull()?.takeIf { it > 0 } ?: continue
+                val season = parts[2].takeIf { it.startsWith("s") }?.drop(1)?.toIntOrNull()?.takeIf { it > 0 } ?: continue
+                val list = byShow.getOrPut(id) { mutableListOf() }
+                ranges.mapNotNullTo(list) { (source, episodes) -> range(source, episodes, season) }
             }
-            return shift?.let { first to it }
+            // Several shows for one entry: keep the one holding its first episode.
+            val show = byShow.filterValues { it.isNotEmpty() }.minByOrNull { (_, ranges) -> ranges.minOf { it.firstEpisode } }
+            val ranges = show?.value?.sortedBy { it.firstEpisode }?.takeIf(::disjoint).orEmpty()
+            val showId = show?.key?.takeIf { ranges.isNotEmpty() }
+            if (movieId == null && showId == null) return null
+            return AnimeTmdbIds(movieId, showId, ranges)
         }
+
+        /** Source episodes "x-y" ("x-" open, "x" one) to TMDB episodes of [season], when it is a plain shift. */
+        private fun range(source: String, target: String, season: Int): TmdbEpisodeRange? {
+            if (',' in target || '|' in target) return null
+            val first = rangeStart(source) ?: return null
+            val targetFirst = rangeStart(target) ?: return null
+            val length = rangeLength(source)
+            if (length == INVALID_RANGE || length != rangeLength(target)) return null
+            return TmdbEpisodeRange(
+                firstEpisode = first,
+                lastEpisode = length?.let { first + it - 1 },
+                tmdbSeason = season,
+                episodeOffset = targetFirst - first,
+            )
+        }
+
+        /** True when no two of [sorted] (by first episode) claim the same episode. */
+        private fun disjoint(sorted: List<TmdbEpisodeRange>): Boolean =
+            sorted.zipWithNext().all { (a, b) -> a.lastEpisode != null && a.lastEpisode < b.firstEpisode }
 
         private const val INVALID_RANGE = -1
 
@@ -214,13 +219,16 @@ class AnibridgeMappings internal constructor(
             return last - start + 1
         }
 
+        /** One line per entry: "mal,movie,show,first-last:season:offset;..." (an open range has no last). */
         internal fun encode(table: Map<String, AnimeTmdbIds>): String = buildString {
             for ((mal, ids) in table) {
                 append(mal).append(',')
                 append(ids.movieId ?: "").append(',')
                 append(ids.showId ?: "").append(',')
-                append(ids.showSeason ?: "").append(',')
-                append(ids.episodeOffset).append('\n')
+                ids.episodeRanges.joinTo(this, ";") { r ->
+                    "${r.firstEpisode}-${r.lastEpisode ?: ""}:${r.tmdbSeason}:${r.episodeOffset}"
+                }
+                append('\n')
             }
         }
 
@@ -228,13 +236,17 @@ class AnibridgeMappings internal constructor(
             val table = HashMap<String, AnimeTmdbIds>()
             text.lineSequence().forEach { line ->
                 val fields = line.split(',')
-                if (fields.size != 5 || fields[0].isEmpty()) return@forEach
-                table[fields[0]] = AnimeTmdbIds(
-                    movieId = fields[1].toLongOrNull(),
-                    showId = fields[2].toLongOrNull(),
-                    showSeason = fields[3].toIntOrNull(),
-                    episodeOffset = fields[4].toIntOrNull() ?: 0,
-                )
+                if (fields.size != 4 || fields[0].isEmpty()) return@forEach
+                val ranges = fields[3].split(';').filter(String::isNotEmpty).mapNotNull { item ->
+                    val (span, season, offset) = item.split(':').takeIf { it.size == 3 } ?: return@mapNotNull null
+                    TmdbEpisodeRange(
+                        firstEpisode = span.substringBefore('-').toIntOrNull() ?: return@mapNotNull null,
+                        lastEpisode = span.substringAfter('-', "").toIntOrNull(),
+                        tmdbSeason = season.toIntOrNull() ?: return@mapNotNull null,
+                        episodeOffset = offset.toIntOrNull() ?: return@mapNotNull null,
+                    )
+                }
+                table[fields[0]] = AnimeTmdbIds(fields[1].toLongOrNull(), fields[2].toLongOrNull(), ranges)
             }
             return table
         }

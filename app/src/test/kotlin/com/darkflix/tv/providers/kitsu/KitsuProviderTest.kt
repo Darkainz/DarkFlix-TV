@@ -3,6 +3,7 @@ package com.darkflix.tv.providers.kitsu
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.domain.model.TmdbEpisodeRange
 import com.darkflix.tv.provider.CatalogSection
 import com.darkflix.tv.provider.InMemoryProviderSettings
 import com.darkflix.tv.provider.ProviderContext
@@ -57,8 +58,8 @@ class KitsuProviderTest {
         override suspend fun tmdbIdsForMal(malId: String, waitMillis: Long): AnimeTmdbIds? {
             malLookups += malId
             return when (malId) {
-                "1" -> AnimeTmdbIds(showId = 30991, showSeason = 1)
-                "2" -> AnimeTmdbIds(showId = 100, showSeason = 2, episodeOffset = 12)
+                "1" -> AnimeTmdbIds(showId = 30991)
+                "2" -> AnimeTmdbIds(showId = 100, episodeRanges = listOf(TmdbEpisodeRange(1, 12, tmdbSeason = 2, episodeOffset = 12)))
                 "199" -> AnimeTmdbIds(movieId = 129)
                 else -> null
             }
@@ -90,8 +91,7 @@ class KitsuProviderTest {
         assertEquals("100", media.externalIds.tmdbId)
         assertEquals("kitsu:7", media.id)
         val season = media.seasons.single()
-        assertEquals(2, season.tmdbSeasonNumber)
-        assertEquals(12, season.tmdbEpisodeOffset)
+        assertEquals(listOf(TmdbEpisodeRange(1, 12, tmdbSeason = 2, episodeOffset = 12)), season.tmdbEpisodeRanges)
         // Anime-Sama matches on the source's own numbering: it must not move.
         assertEquals(1, season.sourceSeasonNumber)
         assertTrue(prefetches > 0)
@@ -104,7 +104,7 @@ class KitsuProviderTest {
         val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
 
         assertEquals("129", media.externalIds.tmdbId)
-        assertTrue(media.seasons.all { it.tmdbSeasonNumber == null })
+        assertTrue(media.seasons.all { it.tmdbEpisodeRanges.isEmpty() })
     }
 
     @Test
@@ -114,8 +114,17 @@ class KitsuProviderTest {
         val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
 
         assertNull(media.externalIds.tmdbId)
-        assertNull(media.seasons.single().tmdbSeasonNumber)
-        assertEquals(0, media.seasons.single().tmdbEpisodeOffset)
+        assertTrue(media.seasons.single().tmdbEpisodeRanges.isEmpty())
+    }
+
+    @Test
+    fun `a show without usable episode ranges gets no TMDB id`() = runTest {
+        // "1" maps to a TMDB show, but with no range a player could not find the episode.
+        handler = { detailsWithMal("TV", "1") }
+
+        val media = (provider().details(ProviderRef("kitsu", "7")) as ProviderResult.Success).value
+
+        assertNull(media.externalIds.tmdbId)
     }
 
     @Test

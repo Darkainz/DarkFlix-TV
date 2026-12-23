@@ -5,6 +5,7 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.domain.model.TmdbEpisodeRange
 import com.darkflix.tv.provider.InMemoryProviderSettings
 import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderCache
@@ -162,7 +163,8 @@ class StreamBertIdentityResolverTest {
                 ),
                 season = Season(
                     "kitsu:7:s1", 1, "Saison 1", emptyList(),
-                    sourceSeasonNumber = 1, tmdbSeasonNumber = 2, tmdbEpisodeOffset = 12,
+                    sourceSeasonNumber = 1,
+                    tmdbEpisodeRanges = listOf(TmdbEpisodeRange(1, 12, tmdbSeason = 2, episodeOffset = 12)),
                 ),
                 episodeNumber = 1,
             )

@@ -123,9 +123,9 @@ class KitsuProvider internal constructor(
         .firstNotNullOfOrNull { it.attributes.externalId?.trim()?.takeIf { id -> id.isNotEmpty() && id.all(Char::isDigit) } }
 
     /**
-     * Adds the TMDB ids anibridge knows for [malId]: the film for a film, else the TMDB show and the season
-     * of it this anime is, with the episode shift. The title's own id and seasons are unchanged, so nothing
-     * that matches on them (Anime-Sama seasons) moves.
+     * Adds the TMDB ids anibridge knows for [malId]: the film for a film, else the TMDB show and where each
+     * episode is in its seasons. The title's own id and season numbers are unchanged, so nothing that
+     * matches on them (Anime-Sama seasons) moves.
      */
     private suspend fun withTmdbIds(media: Media, malId: String?): Media {
         if (malId == null || media.externalIds.tmdbId != null) return media
@@ -135,10 +135,10 @@ class KitsuProvider internal constructor(
             return media.copy(externalIds = media.externalIds.copy(tmdbId = movieId.toString()))
         }
         val showId = ids.showId ?: return media
-        val season = ids.showSeason ?: return media
+        if (ids.episodeRanges.isEmpty()) return media
         return media.copy(
             externalIds = media.externalIds.copy(tmdbId = showId.toString()),
-            seasons = media.seasons.map { it.copy(tmdbSeasonNumber = season, tmdbEpisodeOffset = ids.episodeOffset) },
+            seasons = media.seasons.map { it.copy(tmdbEpisodeRanges = ids.episodeRanges) },
         )
     }
 
