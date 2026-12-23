@@ -6,7 +6,6 @@ import android.util.Log
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
-import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.domain.model.tmdbEpisodeOf
 import com.darkflix.tv.domain.model.tmdbSeasonOf
 import com.darkflix.tv.playback.StreamMedia
@@ -78,6 +77,9 @@ class MovixProvider internal constructor(
         id = PROVIDER_ID,
         displayName = "Movix",
         capabilities = setOf(ProviderCapability.STREAMS),
+        // ANIME for anime films only: Movix's film catalogue has them (Spirited Away, Your Name...). For an
+        // anime episode its site uses Anime-Sama's players, which the Anime-Sama provider already lists, and
+        // its series catalogues answer nothing; see [streams].
         supportedTypes = setOf(
             MediaType.MOVIE,
             MediaType.SERIES,
@@ -98,7 +100,8 @@ class MovixProvider internal constructor(
     override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> {
         val media = request.media
         val isAnime = media.type == MediaType.ANIME
-        // An anime Movix cannot place says nothing: Anime-Sama and the other sources answer for it.
+        // An anime episode is left to Anime-Sama at once, with no request and no error.
+        if (isAnime && !media.isFilm) return ProviderResult.Success(emptyList())
         val tmdbId = knownTmdbId(media)
             ?: return if (isAnime) ProviderResult.Success(emptyList())
             else ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_no_tmdb_id)))
@@ -108,10 +111,7 @@ class MovixProvider internal constructor(
         if (!isMovie && (season == null || episode == null)) {
             return ProviderResult.Success(emptyList())
         }
-        if (!isMovie && isAnime && !hasTmdbNumbering(season!!)) {
-            return ProviderResult.Success(emptyList())
-        }
-        // Movix numbers seasons and episodes as TMDB does, which an anime catalogue's season may not.
+        // Movix numbers seasons and episodes as TMDB does; a season with TMDB episode ranges is mapped onto them.
         val seasonNumber = season.tmdbSeasonOf(episode?.number)
         val episodeNumber = season.tmdbEpisodeOf(episode?.number)
         if (!isMovie && (seasonNumber == null || episodeNumber == null)) {
@@ -138,14 +138,6 @@ class MovixProvider internal constructor(
     override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> =
         api.resolve(source)
 
-    /**
-     * True when [season]'s episodes are numbered as on TMDB: a TMDB season, or one whose TMDB episode
-     * ranges are known. An anime catalogue numbers a long show as one run of episodes, which on TMDB would
-     * open the wrong episode.
-     */
-    private fun hasTmdbNumbering(season: Season): Boolean =
-        season.providerId == TMDB_PROVIDER_ID || season.tmdbEpisodeRanges.isNotEmpty()
-
     private fun knownTmdbId(media: Media): Long? = sequenceOf(
         media.externalIds.tmdbId,
         media.id.takeIf { it.startsWith("tmdb:") }?.substringAfterLast(':'),
@@ -159,7 +151,6 @@ class MovixProvider internal constructor(
 
     companion object {
         const val PROVIDER_ID = "movix"
-        private const val TMDB_PROVIDER_ID = "tmdb"
         const val PORTAL_KEY = "portal"
         const val API_KEY = "api"
         const val DEFAULT_PORTAL = "https://movix.ninja"
