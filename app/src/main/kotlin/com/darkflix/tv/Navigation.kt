@@ -248,6 +248,8 @@ private fun SettingsEntry(container: AppContainer, navigator: Navigator) {
                     updatePlayer = container.playerPreferences::update,
                     versionName = BuildConfig.VERSION_NAME,
                     markSetupCompleted = container.setupState::markTmdbSetupCompleted,
+                    language = container.appLanguage.language,
+                    storeLanguage = container.appLanguage::set,
                 )
             }
         },

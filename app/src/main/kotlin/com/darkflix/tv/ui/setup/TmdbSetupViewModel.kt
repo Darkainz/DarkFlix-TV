@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.setup
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.core.SetupState
@@ -112,8 +114,8 @@ class TmdbSetupViewModel(
     }
 
     companion object {
-        const val SAVED_MESSAGE = "Jeton enregistré de manière chiffrée sur cet appareil."
-        const val SAVE_ERROR = "Impossible d’enregistrer le jeton de façon sécurisée."
-        const val SKIP_ERROR = "Impossible d’enregistrer cette préférence."
+        val SAVED_MESSAGE: String get() = AppStrings.get(R.string.settings_token_saved)
+        val SAVE_ERROR: String get() = AppStrings.get(R.string.setup_save_error)
+        val SKIP_ERROR: String get() = AppStrings.get(R.string.setup_skip_error)
     }
 }

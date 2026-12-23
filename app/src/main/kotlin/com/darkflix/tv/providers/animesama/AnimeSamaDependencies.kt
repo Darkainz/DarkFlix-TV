@@ -57,7 +57,11 @@ internal class AnimeSamaDependencies(
             )
             val site = AnimeSamaHtmlConnector(siteHttp)
             val metadata = KitsuMetadataProvider(context.httpClient)
-            val tmdb = TmdbMetadataProvider({ context.config("tmdb", "readAccessToken") }, context.httpClient)
+            val tmdb = TmdbMetadataProvider(
+                tokenSource = { context.config("tmdb", "readAccessToken") },
+                client = context.httpClient,
+                languages = { context.language().tmdbLanguages },
+            )
             return AnimeSamaDependencies(
                 site = site,
                 playback = AnimeSamaPlaybackProvider(siteHttp),

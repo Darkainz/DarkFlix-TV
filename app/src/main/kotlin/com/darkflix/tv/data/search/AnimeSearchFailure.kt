@@ -1,5 +1,7 @@
 package com.darkflix.tv.data.search
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import kotlinx.serialization.SerializationException
 import java.io.InterruptedIOException
@@ -24,27 +26,27 @@ fun Throwable.toAnimeSamaFailure(): AnimeSearchFailure = when (this) {
     is AnimeSamaHttpException -> AnimeSearchFailure(
         kind = AnimeSearchFailureKind.HTTP,
         message = when {
-            statusCode == 429 -> "Trop de requêtes (HTTP 429). Réessaie dans un instant."
-            statusCode >= 500 -> "Le site est indisponible (HTTP $statusCode). Réessaie plus tard."
-            else -> "Le site a refusé la requête (HTTP $statusCode)."
+            statusCode == 429 -> AppStrings.get(R.string.animesama_too_many)
+            statusCode >= 500 -> AppStrings.get(R.string.animesama_server_error, statusCode)
+            else -> AppStrings.get(R.string.animesama_refused, statusCode)
         },
         httpStatus = statusCode,
     )
     is InterruptedIOException -> AnimeSearchFailure(
         AnimeSearchFailureKind.TIMEOUT,
-        "Le site met trop de temps à répondre. Réessaie dans un instant.",
+        AppStrings.get(R.string.animesama_timeout),
     )
     is UnknownHostException -> AnimeSearchFailure(
         AnimeSearchFailureKind.NETWORK,
-        "Le site est introuvable : son adresse a peut-être changé. Réessaie plus tard.",
+        AppStrings.get(R.string.animesama_unknown_host),
     )
     is SerializationException -> AnimeSearchFailure(
         AnimeSearchFailureKind.PARSING,
-        "La réponse du site n’a pas pu être lue. Réessaie dans un instant.",
+        AppStrings.get(R.string.animesama_parsing),
     )
     else -> AnimeSearchFailure(
         AnimeSearchFailureKind.NETWORK,
-        "Connexion impossible. Vérifie le réseau puis réessaie.",
+        AppStrings.get(R.string.animesama_network),
     )
 }
 
@@ -58,4 +60,4 @@ internal fun Throwable.toKitsuFailure(): AnimeSearchFailure {
     return AnimeSearchFailure(kind, KITSU_UNAVAILABLE)
 }
 
-internal const val KITSU_UNAVAILABLE = "Kitsu est indisponible. Vérifie la connexion puis réessaie."
+internal val KITSU_UNAVAILABLE: String get() = AppStrings.get(R.string.kitsu_unavailable)

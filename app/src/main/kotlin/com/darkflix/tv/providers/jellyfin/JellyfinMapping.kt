@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.jellyfin
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.CastMember
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.ExternalIds
@@ -112,7 +114,7 @@ internal fun seasonFrom(server: JellyfinServer, item: JsonObject): Season? {
     return Season(
         id = "$JELLYFIN_PROVIDER_ID:$id",
         number = number,
-        title = item["Name"].text() ?: "Saison $number",
+        title = item["Name"].text() ?: AppStrings.get(R.string.season_number, number),
         episodes = emptyList(),
         providerId = JELLYFIN_PROVIDER_ID,
         language = "",
@@ -127,7 +129,7 @@ internal fun episodeFrom(server: JellyfinServer, item: JsonObject): Episode? {
     return Episode(
         id = "$JELLYFIN_PROVIDER_ID:$id",
         number = number,
-        title = item["Name"].text() ?: "Épisode $number",
+        title = item["Name"].text() ?: AppStrings.get(R.string.episode_number, number),
         durationMinutes = ticksToMinutes(item["RunTimeTicks"].long()),
         summary = item["Overview"].text().orEmpty(),
         sourceReference = id,
@@ -157,7 +159,7 @@ internal fun streamsFrom(server: JellyfinServer, itemId: String, mediaSources: L
         val direct = StreamSource(
             providerId = JELLYFIN_PROVIDER_ID,
             id = "$JELLYFIN_PROVIDER_ID:$itemId:$sourceId:direct",
-            label = listOfNotNull("Jellyfin · Lecture directe", versionName.takeIf { mediaSources.size > 1 }).joinToString(" · "),
+            label = listOfNotNull(AppStrings.get(R.string.jellyfin_direct_play), versionName.takeIf { mediaSources.size > 1 }).joinToString(" · "),
             url = server.url(
                 "Videos", itemId, "stream",
                 query = listOf("static" to "true", "MediaSourceId" to sourceId),
@@ -170,7 +172,7 @@ internal fun streamsFrom(server: JellyfinServer, itemId: String, mediaSources: L
         val hls = StreamSource(
             providerId = JELLYFIN_PROVIDER_ID,
             id = "$JELLYFIN_PROVIDER_ID:$itemId:$sourceId:hls",
-            label = listOfNotNull("Jellyfin · Transcodé (HLS)", versionName.takeIf { mediaSources.size > 1 }).joinToString(" · "),
+            label = listOfNotNull(AppStrings.get(R.string.jellyfin_transcoded), versionName.takeIf { mediaSources.size > 1 }).joinToString(" · "),
             url = server.url(
                 "Videos", itemId, "master.m3u8",
                 query = listOf("MediaSourceId" to sourceId, "VideoCodec" to "h264", "AudioCodec" to "aac"),

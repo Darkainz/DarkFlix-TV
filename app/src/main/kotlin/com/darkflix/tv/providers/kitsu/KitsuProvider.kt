@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.kitsu
 
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -20,7 +21,7 @@ import kotlinx.serialization.json.Json
  * Each anime exposes a single season whose episodes load on demand (capped at [MAX_EPISODES]).
  */
 class KitsuProvider internal constructor(
-    context: ProviderContext,
+    private val context: ProviderContext,
     baseUrl: String,
 ) : MediaProvider {
 
@@ -33,6 +34,7 @@ class KitsuProvider internal constructor(
         supportedTypes = setOf(MediaType.ANIME),
         metadataPriority = 80,
         description = "Catalogue et métadonnées d’animes (kitsu.io). Aucune clé requise.",
+        descriptionRes = R.string.provider_kitsu_description,
     )
 
     private val lenientJson = Json {
@@ -72,7 +74,7 @@ class KitsuProvider internal constructor(
                 val categories = result.value.included
                     .filter { it.type == "categories" }
                     .mapNotNull { it.attributes.title?.takeIf(String::isNotBlank) }
-                KitsuMapper.toMedia(result.value.data, categories, withSeason = true)
+                KitsuMapper.toMedia(result.value.data, categories, withSeason = true, language = context.language().code)
                     ?.let { ProviderResult.Success(it) }
                     ?: ProviderResult.Failure(ProviderError.NotFound())
             }
@@ -94,7 +96,7 @@ class KitsuProvider internal constructor(
                 ProviderResult.Unsupported -> return ProviderResult.Unsupported
             }
             if (document.data.isEmpty()) break
-            document.data.mapNotNullTo(episodes) { KitsuMapper.toEpisode(it, season) }
+            document.data.mapNotNullTo(episodes) { KitsuMapper.toEpisode(it, season, context.language().code) }
             if (document.links?.next == null) break
             offset += EPISODES_PAGE_SIZE
         }
@@ -103,7 +105,7 @@ class KitsuProvider internal constructor(
 
     private suspend fun list(path: String, params: Map<String, String>, ttl: Long): ProviderResult<List<Media>> =
         api.get(path, params, ttl, KitsuDocument.serializer()).map { doc ->
-            doc.data.mapNotNull { KitsuMapper.toMedia(it) }.distinctBy { it.id }
+            doc.data.mapNotNull { KitsuMapper.toMedia(it, language = context.language().code) }.distinctBy { it.id }
         }
 
     private fun animeId(ref: ProviderRef): String? =

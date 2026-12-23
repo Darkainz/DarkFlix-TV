@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.setup
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -85,24 +87,22 @@ fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
                 Eclipse(Modifier.size(36.dp))
                 Text("DARKFLIX", style = DarkFlixLogoStyle, color = Bone)
             }
-            Text("Entrez dans le noir.", style = MaterialTheme.typography.headlineSmall, color = Corona)
-            Text("Configurer TMDB", style = MaterialTheme.typography.headlineSmall, color = Bone)
+            Text(stringResource(R.string.setup_tagline), style = MaterialTheme.typography.headlineSmall, color = Corona)
+            Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineSmall, color = Bone)
             Text(
-                text = "Un jeton d’accès en lecture TMDB permet d’afficher le catalogue (tendances, films, séries) " +
-                    "et les métadonnées : affiches, synopsis, casting et saisons. Vous pouvez aussi continuer sans : " +
-                    "les autres sources restent disponibles.",
+                text = stringResource(R.string.setup_intro),
                 style = MaterialTheme.typography.bodyLarge,
                 color = BoneSoft,
             )
             Text(
-                text = "Le jeton reste chiffré sur cet appareil. Il n’est jamais affiché ni intégré à l’application.",
+                text = stringResource(R.string.setup_privacy),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Mist,
             )
             DarkFlixTextField(
                 value = state.token,
                 onValueChange = viewModel::onTokenChange,
-                placeholder = "Jeton d’accès en lecture TMDB",
+                placeholder = stringResource(R.string.setup_placeholder),
                 secret = true,
                 imeAction = ImeAction.Done,
                 boxFocusRequester = fieldFocus,
@@ -117,13 +117,13 @@ fun TmdbSetupScreen(viewModel: TmdbSetupViewModel, onFinished: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 DarkFlixButton(
-                    text = if (state.busy) "Enregistrement…" else "Enregistrer",
+                    text = stringResource(if (state.busy) R.string.saving else R.string.save),
                     onClick = viewModel::save,
                     style = DarkFlixButtonStyle.Primary,
                     enabled = state.canSave,
                 )
                 DarkFlixButton(
-                    text = "Continuer sans TMDB",
+                    text = stringResource(R.string.setup_skip),
                     onClick = viewModel::skip,
                     enabled = !state.busy && state.outcome == null,
                 )

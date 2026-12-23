@@ -1,5 +1,6 @@
 package com.darkflix.tv
 
+import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,10 +13,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
+import com.darkflix.tv.core.AppLanguageStore
 import com.darkflix.tv.ui.theme.DarkFlixTheme
 import com.darkflix.tv.ui.theme.ProvideFormFactor
 
 class MainActivity : ComponentActivity() {
+    /** Below Android 13, puts the activity in the language chosen in Settings (Android 13+ does it itself). */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguageStore.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Transparent system bars with light icons on the dark background (a TV has none).

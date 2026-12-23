@@ -11,7 +11,7 @@ data class SynopsisCandidate(val text: String, val language: String? = null)
  * 2. Remaining texts get a quality tier: 2 (substantial: at least 80 characters and 12 words), 1 (a
  *    short summary: at least 35 characters and 5 words), 0 (a tagline). A higher tier always wins, so a
  *    one-line teaser never hides a real synopsis coming from another source.
- * 3. Within one tier, French wins over any other language.
+ * 3. Within one tier, the preferred language (the app language, French by default) wins over any other.
  * 4. Remaining ties go to the first candidate, so callers pass them by decreasing provider priority.
  *
  * Language: the explicit [SynopsisCandidate.language] is trusted when a provider knows it (TMDB tags its
@@ -51,12 +51,19 @@ object SynopsisSelector {
         "world", "life",
     )
 
-    /** The best usable candidate, or null when every candidate is blank or a placeholder. */
-    fun select(candidates: List<SynopsisCandidate>): SynopsisCandidate? =
-        candidates.mapNotNull(::rank)
-            .sortedWith(compareByDescending<Ranked> { it.tier }.thenByDescending { it.french })
+    const val DEFAULT_LANGUAGE = "fr"
+
+    /**
+     * The best usable candidate, or null when every candidate is blank or a placeholder.
+     * [preferredLanguage] is a primary tag ("fr", "en").
+     */
+    fun select(candidates: List<SynopsisCandidate>, preferredLanguage: String = DEFAULT_LANGUAGE): SynopsisCandidate? {
+        val preferred = primaryTag(preferredLanguage)
+        return candidates.mapNotNull(::rank)
+            .sortedWith(compareByDescending<Ranked> { it.tier }.thenByDescending { it.language == preferred })
             .firstOrNull()
             ?.candidate
+    }
 
     /** True when [text] is neither blank nor a placeholder. */
     fun isUsable(text: String?): Boolean = text != null && clean(text) != null
@@ -82,7 +89,7 @@ object SynopsisSelector {
         }
     }
 
-    private data class Ranked(val candidate: SynopsisCandidate, val tier: Int, val french: Boolean)
+    private data class Ranked(val candidate: SynopsisCandidate, val tier: Int, val language: String?)
 
     private fun rank(candidate: SynopsisCandidate): Ranked? {
         val text = clean(candidate.text) ?: return null
@@ -93,7 +100,7 @@ object SynopsisSelector {
             else -> 0
         }
         val trimmed = candidate.copy(text = text)
-        return Ranked(trimmed, tier, french = languageOf(trimmed) == "fr")
+        return Ranked(trimmed, tier, language = languageOf(trimmed))
     }
 
     /** The trimmed text, or null when it is blank or a placeholder. */

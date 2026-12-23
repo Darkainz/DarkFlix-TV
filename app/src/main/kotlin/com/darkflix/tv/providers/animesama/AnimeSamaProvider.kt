@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.animesama
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
@@ -65,6 +67,7 @@ class AnimeSamaProvider internal constructor(
         // Search chains Kitsu then up to four site requests spaced by 3 s: a cold search needs ~20-30 s.
         timeoutMillis = 60_000L,
         description = "Catalogue d’animes (VOSTFR / VF) : recherche, saisons, épisodes et lecteurs.",
+        descriptionRes = R.string.provider_animesama_description,
     )
 
     // ------------------------------------------------------------------ search
@@ -105,7 +108,7 @@ class AnimeSamaProvider internal constructor(
         return guarded {
             deps.domain?.ensureLoaded()
             loadMedia(ref)?.let { ProviderResult.Success(it) }
-                ?: ProviderResult.Failure(ProviderError.NotFound("La fiche n’a pas pu être chargée."))
+                ?: ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_page_failed)))
         }
     }
 
@@ -204,7 +207,7 @@ class AnimeSamaProvider internal constructor(
         // A cached season URL may be on a former host: the persisted domain must be known before it is checked.
         deps.domain?.ensureLoaded()
         val seasonUrl = season.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
-            ?: return ProviderResult.Failure(ProviderError.NotFound("Saison sans source Anime-Sama."))
+            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_season_no_source)))
         if (season.episodes.isNotEmpty()) return ProviderResult.Success(season.episodes)
         return guarded {
             val cacheKey = "$EPISODES_CACHE_PREFIX$seasonUrl"
@@ -346,11 +349,11 @@ class AnimeSamaProvider internal constructor(
     override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
         val rawKey = source.resolverKey ?: return ProviderResult.Success(source)
         val key = ResolverKey.decode(rawKey)
-            ?: return ProviderResult.Failure(ProviderError.NotFound("Lecteur invalide."))
+            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_bad_player)))
         return guarded {
             val resolved = withContext(Dispatchers.IO) {
                 deps.playback.resolvePlaybackDetailed(key.seasonUrl, key.episodeNumber, key.referenceId)
-            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound("Ce lecteur n’est pas disponible."))
+            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_player_unavailable)))
             val origin = resolved.embedUrl?.let(::originOf)
             val headers = if (origin != null) mapOf("Referer" to "$origin/", "Origin" to origin) else emptyMap()
             ProviderResult.Success(

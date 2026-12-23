@@ -1,5 +1,6 @@
 package com.darkflix.tv.provider
 
+import com.darkflix.tv.core.ContentLanguage
 import com.darkflix.tv.domain.model.CastMember
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -38,6 +39,7 @@ class ProviderManagerTest {
         private val catalogList: List<Media> = emptyList(),
     ) : MediaProvider {
         var searchCalls = 0
+        var catalogCalls = 0
         val searchQueries = mutableListOf<String>()
         var streamRef: ProviderRef? = null
         override val info = ProviderInfo(
@@ -60,6 +62,7 @@ class ProviderManagerTest {
         }
 
         override suspend fun catalog(section: CatalogSection, page: Int): ProviderResult<List<Media>> {
+            catalogCalls++
             delay(catalogDelay)
             return ProviderResult.Success(catalogList)
         }
@@ -226,6 +229,41 @@ class ProviderManagerTest {
 
         assertEquals(0, off.searchCalls)
         assertTrue(last.noProviders)
+    }
+
+    @Test
+    fun `search and catalog are cached per content language`() = runTest {
+        val provider = FakeProvider(
+            "a",
+            searchResults = listOf(movie("a", "Heat")),
+            catalogList = listOf(movie("a", "Alien")),
+        )
+        var language = ContentLanguage.FRENCH
+        val manager = ProviderManager(
+            providers = listOf(provider),
+            settings = InMemoryProviderSettings(),
+            cache = TwoLevelProviderCache(store = null),
+            language = { language },
+            timeoutMillis = 1_000,
+        )
+
+        manager.search("heat").last()
+        manager.catalog(CatalogSection.TRENDING)
+        manager.search("heat").last()
+        manager.catalog(CatalogSection.TRENDING)
+        assertEquals(1, provider.searchCalls)
+        assertEquals(1, provider.catalogCalls)
+
+        language = ContentLanguage.ENGLISH
+        manager.search("heat").last()
+        assertFalse(manager.catalog(CatalogSection.TRENDING).fromCache)
+        assertEquals("English results are not served from the French cache", 2, provider.searchCalls)
+        assertEquals(2, provider.catalogCalls)
+
+        language = ContentLanguage.FRENCH
+        assertTrue(manager.catalog(CatalogSection.TRENDING).fromCache)
+        manager.search("heat").last()
+        assertEquals(2, provider.searchCalls)
     }
 
     @Test

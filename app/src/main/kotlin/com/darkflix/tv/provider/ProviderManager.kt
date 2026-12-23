@@ -1,5 +1,7 @@
 package com.darkflix.tv.provider
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -27,6 +29,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
+import com.darkflix.tv.core.ContentLanguage
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -47,6 +50,8 @@ class ProviderManager(
     private val settings: ProviderSettingsStore,
     private val cache: ProviderCache,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    /** Metadata language: part of every cache key here, so rows cached in one language never show in another. */
+    private val language: () -> ContentLanguage = { ContentLanguage.FRENCH },
     private val timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
     /** Receives (operation, provider id, elapsed ms) after every provider call; only for diagnostics. */
     private val onTiming: (operation: String, providerId: String, elapsedMillis: Long) -> Unit = { _, _, _ -> },
@@ -58,7 +63,10 @@ class ProviderManager(
         require(duplicates.isEmpty()) { "Duplicate provider ids: $duplicates" }
     }
 
-    private val merger = MediaMerger(priorityOf = { id -> provider(id)?.info?.metadataPriority ?: 0 })
+    private val merger = MediaMerger(
+        priorityOf = { id -> provider(id)?.info?.metadataPriority ?: 0 },
+        preferredLanguage = { language().code },
+    )
     private val mediaListSerializer = ListSerializer(Media.serializer())
 
     /** Title lookups in progress or done, by provider and item: a source is searched for an item only once. */
@@ -104,7 +112,7 @@ class ProviderManager(
             send(SearchProgress(trimmed, emptyList(), emptySet(), emptyMap(), done = true, noProviders = active.isEmpty()))
             return@channelFlow
         }
-        val cacheKey = "search:v3:${types.sorted().joinToString(",")}:${active.joinToString(",") { it.info.id }}:" +
+        val cacheKey = "search:v3:${language().cacheTag}:${types.sorted().joinToString(",")}:${active.joinToString(",") { it.info.id }}:" +
             activeCacheIdentity(active) + ":" +
             MediaMerger.normalizeTitle(trimmed)
         readCachedList(cacheKey)?.let { cached ->
@@ -174,7 +182,7 @@ class ProviderManager(
     suspend fun catalog(section: CatalogSection, forceRefresh: Boolean = false): CatalogResult {
         val active = enabled(ProviderCapability.CATALOG)
         if (active.isEmpty()) return CatalogResult(section, emptyList(), emptyMap())
-        val cacheKey = "catalog:v3:${section.name}:${active.joinToString(",") { it.info.id }}:" +
+        val cacheKey = "catalog:v3:${language().cacheTag}:${section.name}:${active.joinToString(",") { it.info.id }}:" +
             activeCacheIdentity(active)
         if (!forceRefresh) {
             readCachedList(cacheKey)?.let { return CatalogResult(section, it, emptyMap(), fromCache = true) }
@@ -334,10 +342,10 @@ class ProviderManager(
 
     /** Episodes of [season], from the provider that owns it. */
     suspend fun episodes(media: Media, season: Season): ProviderResult<List<Episode>> {
-        val providerId = season.providerId ?: return ProviderResult.Failure(ProviderError.NotFound("Saison sans source."))
-        val provider = provider(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound("Source inconnue."))
+        val providerId = season.providerId ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.season_without_source)))
+        val provider = provider(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.unknown_source)))
         if (!settings.isEnabled(provider.info)) {
-            return ProviderResult.Failure(ProviderError.NotConfigured("La source ${provider.info.displayName} est désactivée."))
+            return ProviderResult.Failure(ProviderError.NotConfigured(AppStrings.get(R.string.source_disabled, provider.info.displayName)))
         }
         val ref = media.refFor(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
         return call(provider) { episodes(ref, season) }
@@ -382,7 +390,7 @@ class ProviderManager(
     suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
         if (!source.isPlayable) {
             return ProviderResult.Failure(
-                ProviderError.NotConfigured(source.unavailabilityReason ?: "Cette source est indisponible."),
+                ProviderError.NotConfigured(source.unavailabilityReason ?: AppStrings.get(R.string.source_unavailable)),
             )
         }
         if (source.resolverKey == null) return ProviderResult.Success(source)

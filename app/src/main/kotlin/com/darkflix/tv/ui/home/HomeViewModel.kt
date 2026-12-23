@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.home
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.ContinueWatchingItem
@@ -255,17 +257,19 @@ class HomeViewModel(
             CatalogSection.CARTOONS,
         )
 
-        /** French title of a home section. */
-        fun sectionTitle(section: CatalogSection): String = when (section) {
-            CatalogSection.TRENDING -> "Tendances"
-            CatalogSection.NEW_RELEASES -> "Nouveautés"
-            CatalogSection.MOVIES -> "Films"
-            CatalogSection.SERIES -> "Séries"
-            CatalogSection.ANIME -> "Animes"
-            CatalogSection.DOCUMENTARIES -> "Documentaires"
-            CatalogSection.CARTOONS -> "Dessins animés"
-        }
+        /** Title of a home section, in the app language. */
+        fun sectionTitle(section: CatalogSection): String = AppStrings.get(
+            when (section) {
+                CatalogSection.TRENDING -> R.string.section_trending
+                CatalogSection.NEW_RELEASES -> R.string.section_new_releases
+                CatalogSection.MOVIES -> R.string.section_movies
+                CatalogSection.SERIES -> R.string.section_series
+                CatalogSection.ANIME -> R.string.section_anime
+                CatalogSection.DOCUMENTARIES -> R.string.section_documentaries
+                CatalogSection.CARTOONS -> R.string.section_cartoons
+            },
+        )
 
-        private fun failureMessage(providerMessage: String) = "Impossible de charger cette rangée. $providerMessage"
+        private fun failureMessage(providerMessage: String) = AppStrings.get(R.string.row_failed, providerMessage)
     }
 }

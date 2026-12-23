@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.components
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import androidx.compose.ui.graphics.Color
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -23,4 +25,4 @@ val Media.accentColor: Color get() = ACCENTS[id.hashCode().ushr(1) % ACCENTS.siz
 val Media.secondaryColor: Color get() = accentColor.copy(alpha = 0.65f)
 
 /** Short type label for badges ("Film", "Série", "Anime"...). */
-val Media.badgeLabel: String get() = if (isFilm && type == MediaType.ANIME) "Film d’animation" else type.label
+val Media.badgeLabel: String get() = if (isFilm && type == MediaType.ANIME) AppStrings.get(R.string.animated_film) else type.label

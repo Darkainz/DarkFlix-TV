@@ -1,5 +1,8 @@
 package com.darkflix.tv.provider
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+import androidx.annotation.StringRes
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -59,6 +62,8 @@ data class ProviderInfo(
     val enabledByDefault: Boolean = true,
     /** Shown in Settings next to the toggle (licence, account requirement, legal notice). */
     val description: String = "",
+    /** String resource of [description] in the app language; 0 when the source has none (then [description]). */
+    @param:StringRes val descriptionRes: Int = 0,
     /** Settings keys this provider reads (server URL, API key...). Rendered generically in Settings. */
     val configFields: List<ProviderConfigField> = emptyList(),
     /**
@@ -75,6 +80,9 @@ data class ProviderConfigField(
     val label: String,
     val secret: Boolean = false,
     val hint: String = "",
+    /** String resources of [label] and [hint] in the app language; 0 to show the plain texts. */
+    @param:StringRes val labelRes: Int = 0,
+    @param:StringRes val hintRes: Int = 0,
 )
 
 /** Home sections a provider may feed. A provider ignores the sections it cannot serve. */
@@ -89,15 +97,15 @@ sealed interface ProviderResult<out T> {
 sealed interface ProviderError {
     val message: String
 
-    data class Network(override val message: String = "Connexion impossible.") : ProviderError
-    data class Http(val code: Int, override val message: String = "Erreur serveur ($code).") : ProviderError
-    data class Parsing(override val message: String = "Réponse illisible.") : ProviderError
+    data class Network(override val message: String = AppStrings.get(R.string.error_network)) : ProviderError
+    data class Http(val code: Int, override val message: String = AppStrings.get(R.string.error_http, code)) : ProviderError
+    data class Parsing(override val message: String = AppStrings.get(R.string.error_parsing)) : ProviderError
     /** The source answered 401/403: the token or API key is wrong, expired or revoked. */
-    data class Unauthorized(override val message: String = "Jeton refusé ou invalide.") : ProviderError
-    data class NotConfigured(override val message: String = "Source non configurée.") : ProviderError
-    data class NotFound(override val message: String = "Contenu introuvable.") : ProviderError
-    data class Timeout(override val message: String = "La source ne répond pas.") : ProviderError
-    data class Unknown(override val message: String = "Erreur inattendue.") : ProviderError
+    data class Unauthorized(override val message: String = AppStrings.get(R.string.error_unauthorized)) : ProviderError
+    data class NotConfigured(override val message: String = AppStrings.get(R.string.error_not_configured)) : ProviderError
+    data class NotFound(override val message: String = AppStrings.get(R.string.error_not_found)) : ProviderError
+    data class Timeout(override val message: String = AppStrings.get(R.string.error_timeout)) : ProviderError
+    data class Unknown(override val message: String = AppStrings.get(R.string.error_unknown)) : ProviderError
 }
 
 inline fun <T, R> ProviderResult<T>.map(transform: (T) -> R): ProviderResult<R> = when (this) {

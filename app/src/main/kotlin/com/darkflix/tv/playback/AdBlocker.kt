@@ -1,5 +1,7 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -132,11 +134,8 @@ class AdBlockCounter {
     fun increment(): Int = blocked.incrementAndGet()
 
     companion object {
-        /** Discreet French status line for [count] blocked requests, or null when nothing was blocked. */
-        fun hint(count: Int): String? = when {
-            count <= 0 -> null
-            count == 1 -> "1 publicité bloquée"
-            else -> "$count publicités bloquées"
-        }
+        /** Discreet status line for [count] blocked requests, or null when nothing was blocked. */
+        fun hint(count: Int): String? =
+            if (count <= 0) null else AppStrings.plural(R.plurals.ads_blocked, count, count)
     }
 }

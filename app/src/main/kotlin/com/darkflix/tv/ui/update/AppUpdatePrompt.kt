@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.update
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
@@ -34,52 +36,52 @@ internal fun AppUpdatePrompt(manager: AppUpdateManager, visible: Boolean) {
 
     val laterFocus = remember(release.versionCode) { FocusRequester() }
     DarkFlixDialog(
-        title = "Mise à jour disponible",
+        title = stringResource(R.string.update_title),
         onDismiss = manager::dismissUpdate,
     ) {
-        Text("DarkFlix TV ${release.versionName} est disponible.", color = BoneSoft)
+        Text(stringResource(R.string.update_version_available, release.versionName), color = BoneSoft)
         when (val current = state) {
             is AppUpdateState.Downloading ->
-                Text("Téléchargement de la mise à jour…", color = BoneSoft)
+                Text(stringResource(R.string.update_downloading_long), color = BoneSoft)
             is AppUpdateState.ReadyToInstall -> {
-                Text("Le fichier a été téléchargé et vérifié.", color = BoneSoft)
+                Text(stringResource(R.string.update_downloaded), color = BoneSoft)
                 if (current.installFailed) {
                     Text(
-                        "Android n’a pas pu ouvrir l’installation. Autorise les applications inconnues pour DarkFlix TV dans les réglages Android, puis réessaie.",
+                        stringResource(R.string.update_install_failed),
                         color = BoneSoft,
                     )
                 } else if (current.installPermissionRequired) {
                     Text(
-                        "Autorise l’installation pour DarkFlix TV dans les réglages Android, reviens ici, puis relance l’installation.",
+                        stringResource(R.string.update_permission_needed),
                         color = BoneSoft,
                     )
                 } else {
-                    Text("Android demandera confirmation avant d’installer la mise à jour.", color = BoneSoft)
+                    Text(stringResource(R.string.update_confirm_hint), color = BoneSoft)
                 }
             }
             is AppUpdateState.DownloadFailed ->
-                Text("Le téléchargement ou la vérification a échoué. Vérifie ta connexion et réessaie.", color = BoneSoft)
+                Text(stringResource(R.string.update_failed), color = BoneSoft)
             else -> Unit
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.ButtonGap)) {
             DarkFlixButton(
-                text = "Plus tard",
+                text = stringResource(R.string.later),
                 onClick = manager::dismissUpdate,
                 modifier = Modifier.focusRequester(laterFocus),
             )
             when (state) {
                 is AppUpdateState.Available,
                 is AppUpdateState.DownloadFailed -> DarkFlixButton(
-                    text = if (state is AppUpdateState.DownloadFailed) "Réessayer" else "Télécharger",
+                    text = stringResource(if (state is AppUpdateState.DownloadFailed) R.string.retry else R.string.download),
                     onClick = manager::downloadUpdate,
                     style = DarkFlixButtonStyle.Primary,
                 )
                 is AppUpdateState.Downloading ->
-                    DarkFlixButton(text = "Téléchargement…", onClick = {}, enabled = false)
+                    DarkFlixButton(text = stringResource(R.string.update_downloading), onClick = {}, enabled = false)
                 is AppUpdateState.ReadyToInstall ->
                     DarkFlixButton(
-                        text = "Installer",
+                        text = stringResource(R.string.install),
                         onClick = manager::installUpdate,
                         style = DarkFlixButtonStyle.Primary,
                     )

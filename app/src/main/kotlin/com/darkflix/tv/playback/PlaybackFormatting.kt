@@ -1,5 +1,6 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Season
 import java.util.Locale
@@ -62,7 +63,7 @@ object PlaybackFormatting {
     }
 
     /**
-     * French label for a language code or a version tag: "fr" -> "Français", "jpn" -> "Japonais",
+     * Label in the app language for a language code or a version tag: "fr" -> "Français", "jpn" -> "Japonais",
      * "VOSTFR" -> "VOSTFR". Null or blank stays null.
      */
     fun languageLabel(code: String?): String? {
@@ -70,9 +71,10 @@ object PlaybackFormatting {
         // "VO" means the original version here, not the language whose ISO code is "vo".
         if (raw.equals("VO", ignoreCase = true)) return "VO"
         val iso = normalizeLanguage(raw) ?: return raw.uppercase(Locale.ROOT)
-        val display = Locale.forLanguageTag(iso).getDisplayLanguage(Locale.FRENCH)
+        val locale = AppStrings.locale()
+        val display = Locale.forLanguageTag(iso).getDisplayLanguage(locale)
         if (display.isBlank() || display.equals(iso, ignoreCase = true)) return raw.uppercase(Locale.ROOT)
-        return display.replaceFirstChar { it.titlecase(Locale.FRENCH) }
+        return display.replaceFirstChar { it.titlecase(locale) }
     }
 
     /**

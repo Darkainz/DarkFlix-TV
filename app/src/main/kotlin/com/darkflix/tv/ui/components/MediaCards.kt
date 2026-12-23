@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +51,7 @@ fun FallbackImage(
     urls: List<String>,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    fallbackLabel: String = "Image introuvable",
+    fallbackLabel: String = stringResource(R.string.image_not_found),
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     var index by remember(urls) { mutableIntStateOf(0) }
@@ -110,7 +112,7 @@ fun MediaPosterCard(
         ) {
             FallbackImage(
                 urls = remember(media) { posterUrls(media) },
-                contentDescription = "Affiche de ${media.title}",
+                contentDescription = stringResource(R.string.poster_of, media.title),
                 fallbackLabel = media.title,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -176,7 +178,7 @@ fun ContinueWatchingCard(
         ) {
             FallbackImage(
                 urls = remember(media) { backdropUrls(media) },
-                contentDescription = "Image de ${media.title}",
+                contentDescription = stringResource(R.string.image_of, media.title),
                 fallbackLabel = media.title,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -243,7 +245,7 @@ fun SeeAllCard(
                     modifier = Modifier.size(32.dp),
                 )
                 Text(
-                    text = "Voir tout",
+                    text = stringResource(R.string.see_all),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(top = 10.dp),
                 )

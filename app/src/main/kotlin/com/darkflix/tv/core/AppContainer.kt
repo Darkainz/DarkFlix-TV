@@ -39,6 +39,9 @@ import java.util.concurrent.TimeUnit
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
 
+    /** Interface and metadata language; installed first so every later object can read localized text. */
+    val appLanguage: AppLanguageStore = AppLanguageStore(appContext).also(AppStrings::install)
+
     /** For work that must outlive a screen (saving progress when the player closes). */
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -88,6 +91,7 @@ class AppContainer(context: Context) {
             json = json,
             cache = providerCache,
             settings = providerSettings,
+            language = appLanguage::content,
         ),
     )
 
@@ -100,6 +104,7 @@ class AppContainer(context: Context) {
         settings = providerSettings,
         cache = providerCache,
         json = json,
+        language = appLanguage::content,
         onTiming = { operation, providerId, elapsed -> Log.d(TIMING_TAG, "$operation $providerId ${elapsed}ms") },
     )
 

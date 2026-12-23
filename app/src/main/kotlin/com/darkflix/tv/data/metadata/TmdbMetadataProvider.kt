@@ -24,6 +24,8 @@ class TmdbMetadataProvider(
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS)
         .build(),
+    /** TMDB languages to try, preferred first (the app language, then English). Read on every call. */
+    private val languages: () -> List<String> = { TMDB_SEARCH_LANGUAGES },
 ) {
     constructor(accessToken: String, client: OkHttpClient) : this({ accessToken }, client)
 
@@ -38,13 +40,14 @@ class TmdbMetadataProvider(
         seasonNumber: Int,
     ): Map<Int, String> {
         if (bearerToken.isBlank() || title.isBlank() || seasonNumber < 0) return emptyMap()
-        val cacheKey = "${normalizeKitsuTitle(title)}:$seasonNumber"
+        val order = languages()
+        val cacheKey = "${order.firstOrNull()}:${normalizeKitsuTitle(title)}:$seasonNumber"
         seasonImageCache[cacheKey]?.let { return it }
 
         val showId = findShowId(title, alternativeTitles) ?: return emptyMap()
-        // French first, English as a fallback: stills are often only filled in one language.
+        // App language first, English as a fallback: stills are often only filled in one language.
         var result = emptyMap<Int, String>()
-        for (language in TMDB_SEARCH_LANGUAGES) {
+        for (language in order) {
             val body = request("$TMDB_API_ROOT/tv/$showId/season/$seasonNumber?language=$language")
                 ?: continue
             result = try {
@@ -71,7 +74,7 @@ class TmdbMetadataProvider(
 
         for (query in (listOf(title) + alternativeTitles).distinct()) {
             val encoded = URLEncoder.encode(query, "UTF-8")
-            for (language in TMDB_SEARCH_LANGUAGES) {
+            for (language in languages()) {
                 val body = request("$TMDB_API_ROOT/search/tv?query=$encoded&language=$language")
                     ?: continue
                 val page = try {

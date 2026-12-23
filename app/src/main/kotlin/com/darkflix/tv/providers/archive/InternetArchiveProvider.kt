@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.archive
 
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
@@ -44,6 +45,7 @@ class InternetArchiveProvider(
         supportedTypes = setOf(MediaType.MOVIE, MediaType.DOCUMENTARY, MediaType.CARTOON),
         metadataPriority = 10,
         description = "Films, documentaires et dessins animés du domaine public (archive.org). Aucune clé requise.",
+        descriptionRes = R.string.provider_archive_description,
     )
 
     override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {

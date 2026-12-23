@@ -1,5 +1,7 @@
 package com.darkflix.tv.data.search
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSearchSource
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaDetails
@@ -147,7 +149,7 @@ class AnimeSearchRepository(
         emit(
             AnimeSearchState(
                 AnimeSearchPhase.SEARCHING_KITSU,
-                message = "Recherche sur Kitsu et Anime-Sama…",
+                message = AppStrings.get(R.string.animesearch_searching),
             ),
         )
 
@@ -164,7 +166,7 @@ class AnimeSearchRepository(
                 if (catalogFailed != null) {
                     AnimeSearchState(
                         phase = AnimeSearchPhase.ERROR,
-                        message = "Kitsu et Anime-Sama n’ont pas répondu. Vérifie la connexion puis réessaie.",
+                        message = AppStrings.get(R.string.animesearch_no_answer),
                         failure = catalogFailed.error.toAnimeSamaFailure(),
                     )
                 } else {
@@ -207,7 +209,7 @@ class AnimeSearchRepository(
             emit(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.COMPLETE,
-                    message = "Aucun titre correspondant trouvé sur Kitsu.",
+                    message = AppStrings.get(R.string.animesearch_no_match),
                 ),
             )
             return@flow
@@ -223,7 +225,7 @@ class AnimeSearchRepository(
             AnimeSearchState(
                 phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
                 candidates = candidateStates.values.toList(),
-                message = "Titres identifiés sur Kitsu; vérification du catalogue Anime-Sama…",
+                message = AppStrings.get(R.string.animesearch_identified),
             ),
         )
 
@@ -270,7 +272,7 @@ class AnimeSearchRepository(
             AnimeSearchState(
                 phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
                 candidates = candidateStates.values.toList(),
-                message = "Vérification des correspondances Anime-Sama…",
+                message = AppStrings.get(R.string.animesearch_checking_matches),
             ),
         )
 
@@ -309,7 +311,7 @@ class AnimeSearchRepository(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.ERROR,
                     candidates = failed.values.toList(),
-                    message = "La vérification Anime-Sama a échoué. Réessaie dans un instant.",
+                    message = AppStrings.get(R.string.animesearch_check_failed),
                     failure = catalogError.toAnimeSamaFailure(),
                 ),
             )
@@ -331,9 +333,9 @@ class AnimeSearchRepository(
                     phase = AnimeSearchPhase.COMPLETE,
                     candidates = candidateStates.values.toList(),
                     message = if (catalogEntries.isEmpty()) {
-                        "Kitsu a reconnu ces titres, mais Anime-Sama ne les a pas trouvés."
+                        AppStrings.get(R.string.animesearch_not_on_animesama)
                     } else {
-                        "Aucun résultat Anime-Sama suffisamment fiable n’a été confirmé."
+                        AppStrings.get(R.string.animesearch_not_reliable)
                     },
                 ),
             )
@@ -365,7 +367,7 @@ class AnimeSearchRepository(
                         AnimeSearchState(
                             phase = AnimeSearchPhase.ERROR,
                             candidates = candidateStates.values.toList(),
-                            message = "La fiche Anime-Sama n’a pas pu être vérifiée.",
+                            message = AppStrings.get(R.string.animesearch_page_unverified),
                             failure = notFound.toAnimeSamaFailure(),
                         ),
                     )
@@ -381,7 +383,7 @@ class AnimeSearchRepository(
                     AnimeSearchState(
                         phase = AnimeSearchPhase.ERROR,
                         candidates = candidateStates.values.toList(),
-                        message = "La vérification Anime-Sama a échoué. Réessaie dans un instant.",
+                        message = AppStrings.get(R.string.animesearch_check_failed),
                         failure = failure.toAnimeSamaFailure(),
                     ),
                 )
@@ -409,7 +411,7 @@ class AnimeSearchRepository(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
                     candidates = candidateStates.values.toList(),
-                    message = "Vérification Anime-Sama en cours…",
+                    message = AppStrings.get(R.string.animesearch_in_progress),
                 ),
             )
         }
@@ -453,7 +455,7 @@ class AnimeSearchRepository(
             AnimeSearchState(
                 phase = AnimeSearchPhase.COMPLETE,
                 candidates = candidateStates.values.distinctBy(::candidateKey),
-                message = "Vérification du catalogue terminée.",
+                message = AppStrings.get(R.string.animesearch_done),
             ),
         )
     }
@@ -490,7 +492,7 @@ class AnimeSearchRepository(
     private fun directMatchOnlyState(match: AnimeSamaSlugMatch) = AnimeSearchState(
         phase = AnimeSearchPhase.COMPLETE,
         candidates = listOf(match.toCandidate()),
-        message = "Anime confirmé sur Anime-Sama.",
+        message = AppStrings.get(R.string.animesearch_confirmed),
     )
 
     private suspend fun loadKitsuResults(query: String): List<KitsuMetadata> {

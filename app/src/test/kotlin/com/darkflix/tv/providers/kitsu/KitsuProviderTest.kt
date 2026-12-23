@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.kitsu
 
+import com.darkflix.tv.core.ContentLanguage
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
@@ -45,8 +46,14 @@ class KitsuProviderTest {
     @After
     fun tearDown() = server.shutdown()
 
-    private fun provider(): KitsuProvider {
-        val context = ProviderContext(OkHttpClient(), Json, TwoLevelProviderCache(null), InMemoryProviderSettings())
+    private fun provider(language: ContentLanguage = ContentLanguage.FRENCH): KitsuProvider {
+        val context = ProviderContext(
+            OkHttpClient(),
+            Json,
+            TwoLevelProviderCache(null),
+            InMemoryProviderSettings(),
+            language = { language },
+        )
         return KitsuProvider(context, server.url("/api/edge").toString().trimEnd('/'))
     }
 
@@ -81,6 +88,14 @@ class KitsuProviderTest {
         assertEquals(95, items[1].runtimeMinutes)
         assertNull(items[1].rating)
         assertEquals("bebop", requests.single().requestUrl!!.queryParameter("filter[text]"))
+    }
+
+    @Test
+    fun `in English the English title is shown`() = runTest {
+        handler = { json(listBody) }
+        val items = (provider(ContentLanguage.ENGLISH).search("bebop") as ProviderResult.Success).value
+        assertEquals("Cowboy Bebop", items[0].title)
+        assertEquals("Un film", items[1].title)
     }
 
     @Test

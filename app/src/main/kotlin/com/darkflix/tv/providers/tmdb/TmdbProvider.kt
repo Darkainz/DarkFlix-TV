@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.tmdb
 
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -15,10 +16,13 @@ import com.darkflix.tv.provider.ProviderInfo
 import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.SynopsisSelector
 import com.darkflix.tv.provider.map
+import com.darkflix.tv.core.ContentLanguage
 import kotlinx.serialization.json.Json
 
 /**
- * TMDB (api.themoviedb.org/3) catalogue and metadata provider, in French (fr-FR, region FR).
+ * TMDB (api.themoviedb.org/3) catalogue and metadata provider, in the app language ([ProviderContext.language]:
+ * fr-FR / region FR by default, en-US / US in English). TMDB's own cache keys hold every parameter, the
+ * language included, so texts cached in one language are never served in another.
  *
  * Without a read access token every operation returns [ProviderResult.Unsupported], silently.
  * This product uses the TMDB API but is not endorsed or certified by TMDB.
@@ -38,8 +42,12 @@ class TmdbProvider internal constructor(
         metadataPriority = 100,
         description = "Catalogue et métadonnées (affiches, casting, saisons). Ce produit utilise l’API TMDB " +
             "mais n’est ni approuvé ni certifié par TMDB. Nécessite un jeton de lecture.",
+        descriptionRes = R.string.provider_tmdb_description,
         configFields = listOf(
-            ProviderConfigField("readAccessToken", "Jeton de lecture TMDB (v4)", secret = true, hint = "Saisi dans l’application, stocké chiffré"),
+            ProviderConfigField(
+                "readAccessToken", "Jeton de lecture TMDB (v4)", secret = true, hint = "Saisi dans l’application, stocké chiffré",
+                labelRes = R.string.provider_tmdb_token, hintRes = R.string.provider_tmdb_token_hint,
+            ),
         ),
     )
 
@@ -95,8 +103,10 @@ class TmdbProvider internal constructor(
         val params = base() + ("append_to_response" to "credits,external_ids")
         return when (val result = api.get("${kind.path}/$id", params, token, DETAILS_TTL, TmdbTitle.serializer())) {
             is ProviderResult.Success -> {
-                val media = TmdbMapper.toMedia(result.value, kind, includeDetails = true) ?: return notFound()
-                ProviderResult.Success(withEnglishOverviewIfMissing(media, result.value, kind, id, token))
+                val language = context.language()
+                val media = TmdbMapper.toMedia(result.value, kind, includeDetails = true, overviewLanguage = language.code)
+                    ?: return notFound()
+                ProviderResult.Success(withFallbackOverviewIfMissing(media, result.value, kind, id, token, language))
             }
             is ProviderResult.Failure -> result
             ProviderResult.Unsupported -> ProviderResult.Unsupported
@@ -104,22 +114,28 @@ class TmdbProvider internal constructor(
     }
 
     /**
-     * TMDB returns an empty overview when a title has no French translation. This is the only place
-     * that asks again: one extra request in English, details only, keeping every French field (title,
-     * genres, cast...). Any failure of the extra request keeps the French result as is.
+     * TMDB returns an empty overview when a title has no translation in the app language. This is the
+     * only place that asks again: one extra request per fallback language (English after French),
+     * details only, keeping every field of the app language (title, genres, cast...). Any failure of an
+     * extra request keeps the result as is.
      */
-    private suspend fun withEnglishOverviewIfMissing(
+    private suspend fun withFallbackOverviewIfMissing(
         media: Media,
-        french: TmdbTitle,
+        localized: TmdbTitle,
         kind: TmdbKind,
         id: Int,
         token: String,
+        language: ContentLanguage,
     ): Media {
-        if (!french.overview.isNullOrBlank()) return media
-        val english = (api.get("${kind.path}/$id", mapOf("language" to FALLBACK_LANGUAGE), token, DETAILS_TTL, TmdbTitle.serializer())
-            as? ProviderResult.Success)?.value?.overview?.trim()
-        if (!SynopsisSelector.isUsable(english)) return media
-        return media.copy(synopsis = english.orEmpty(), synopsisLanguage = TmdbMapper.LANGUAGE_ENGLISH)
+        if (!localized.overview.isNullOrBlank()) return media
+        for (fallback in language.fallbackTmdbLanguages) {
+            val overview = (api.get("${kind.path}/$id", mapOf("language" to fallback), token, DETAILS_TTL, TmdbTitle.serializer())
+                as? ProviderResult.Success)?.value?.overview?.trim()
+            if (SynopsisSelector.isUsable(overview)) {
+                return media.copy(synopsis = overview.orEmpty(), synopsisLanguage = fallback.substringBefore('-'))
+            }
+        }
+        return media
     }
 
     override suspend fun episodes(ref: ProviderRef, season: Season): ProviderResult<List<Episode>> {
@@ -156,7 +172,7 @@ class TmdbProvider internal constructor(
 
     private fun toMedia(page: TmdbPage, fallback: TmdbKind?): List<Media> =
         page.results.mapNotNull { item ->
-            TmdbMapper.kindOf(item, fallback)?.let { TmdbMapper.toMedia(item, it) }
+            TmdbMapper.kindOf(item, fallback)?.let { TmdbMapper.toMedia(item, it, overviewLanguage = context.language().code) }
         }.distinctBy { it.id }
 
     private fun parseRef(ref: ProviderRef): Pair<TmdbKind, Int>? {
@@ -168,15 +184,13 @@ class TmdbProvider internal constructor(
 
     private fun notFound() = ProviderResult.Failure(ProviderError.NotFound())
 
-    private fun base(): Map<String, String> = mapOf("language" to LANGUAGE)
+    private fun base(): Map<String, String> = mapOf("language" to context.language().tmdbLanguage)
 
-    private fun regional(page: String): Map<String, String> = base() + mapOf("region" to REGION, "page" to page)
+    private fun regional(page: String): Map<String, String> =
+        base() + mapOf("region" to context.language().region, "page" to page)
 
     private companion object {
         const val DEFAULT_BASE_URL = "https://api.themoviedb.org/3"
-        const val LANGUAGE = "fr-FR"
-        const val FALLBACK_LANGUAGE = "en-US"
-        const val REGION = "FR"
         const val SEARCH_TTL = 30 * 60_000L
         const val LIST_TTL = 6 * 3_600_000L
         const val DETAILS_TTL = 24 * 3_600_000L

@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.browse
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -43,22 +46,21 @@ fun BrowseScreen(
     ) {
         TvScreenHeader(
             title = title,
-            subtitle = (state as? UiState.Content)?.data?.size?.let { "$it titres" },
+            subtitle = (state as? UiState.Content)?.data?.size?.let { pluralStringResource(R.plurals.title_count, it, it) },
             modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
         )
         when (val current = state) {
-            UiState.Loading -> LoadingScreen("Chargement de « $title »…")
+            UiState.Loading -> LoadingScreen(stringResource(R.string.browse_loading, title))
             is UiState.Error -> FocusedMessage(
-                title = "Impossible de charger cette section",
+                title = stringResource(R.string.browse_error_title),
                 message = current.message,
-                actionLabel = "Réessayer",
+                actionLabel = stringResource(R.string.retry),
                 onAction = viewModel::retry,
             )
             UiState.Empty -> FocusedMessage(
-                title = "Aucun titre",
-                message = "Les sources activées ne proposent rien dans cette section. " +
-                    "Activez d’autres sources dans Réglages.",
-                actionLabel = "Ouvrir les réglages",
+                title = stringResource(R.string.browse_empty_title),
+                message = stringResource(R.string.browse_empty_message),
+                actionLabel = stringResource(R.string.open_settings),
                 onAction = onOpenSettings,
             )
             is UiState.Content -> MediaGrid(current.data, rememberFocusMemory()) { media ->

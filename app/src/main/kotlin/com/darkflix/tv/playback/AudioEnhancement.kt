@@ -1,12 +1,19 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+import androidx.annotation.StringRes
+
 /** Native audio effects are best-effort: their availability depends on the Android TV audio engine. */
-enum class AudioEnhancerMode(val label: String) {
-    OFF("Désactivé"),
-    CINEMA("Cinéma"),
-    MUSIC("Musique"),
-    DIALOGUE("Dialogue clair"),
-    CUSTOM("Personnalisé"),
+enum class AudioEnhancerMode(@param:StringRes private val labelRes: Int) {
+    OFF(R.string.audio_mode_off),
+    CINEMA(R.string.audio_mode_cinema),
+    MUSIC(R.string.audio_mode_music),
+    DIALOGUE(R.string.audio_mode_dialogue),
+    CUSTOM(R.string.audio_mode_custom),
+    ;
+
+    val label: String get() = AppStrings.get(labelRes)
 }
 
 data class AudioEnhancerSettings(

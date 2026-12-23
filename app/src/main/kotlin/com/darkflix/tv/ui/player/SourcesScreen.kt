@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.player
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import com.darkflix.tv.R
 import com.darkflix.tv.ui.theme.isTv
 import com.darkflix.tv.ui.theme.LocalFormFactor
 import com.darkflix.tv.ui.components.touchTap
@@ -109,17 +112,17 @@ fun SourcesScreen(
         ) {
             val target = state.target
             TitleBlock(
-                title = target?.media?.title ?: "Sources",
+                title = target?.media?.title ?: stringResource(R.string.sources),
                 headline = target?.let { PlaybackFormatting.episodeHeadline(it.season, it.episode) }.orEmpty(),
             )
             when {
-                state.loadingTarget -> CenteredLoading("Préparation…")
+                state.loadingTarget -> CenteredLoading(stringResource(R.string.preparing))
                 state.targetError != null -> MessagePanel(
-                    title = "Lecture impossible",
+                    title = stringResource(R.string.playback_impossible),
                     message = state.targetError.orEmpty(),
-                    actionLabel = "Réessayer",
+                    actionLabel = stringResource(R.string.retry),
                     onAction = viewModel::load,
-                    secondaryLabel = "Retour",
+                    secondaryLabel = stringResource(R.string.back),
                     onSecondary = onBack,
                 )
                 else -> SourcesContent(state, viewModel, userNavigated, onBack)
@@ -130,7 +133,7 @@ fun SourcesScreen(
                 Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.72f)),
                 contentAlignment = Alignment.Center,
             ) {
-                DarkFlixLoadingIndicator(label = "Préparation de la source… (Retour pour annuler)")
+                DarkFlixLoadingIndicator(label = stringResource(R.string.sources_preparing_cancel))
             }
         }
     }
@@ -158,14 +161,14 @@ private fun SourcesContent(
 
     state.progress?.let { progress ->
         ResumeChoice(
-            resumeLabel = "Reprendre à ${PlaybackFormatting.formatTime(progress.resumePositionMs)}",
+            resumeLabel = stringResource(R.string.sources_resume_at, PlaybackFormatting.formatTime(progress.resumePositionMs)),
             resume = state.resume,
             onResume = viewModel::setResume,
         )
     }
     if (hasPlayable) {
         DarkFlixButton(
-            text = "Lecture auto",
+            text = stringResource(R.string.sources_autoplay),
             onClick = viewModel::playAuto,
             modifier = Modifier.focusRequester(autoFocus),
             style = DarkFlixButtonStyle.Primary,
@@ -176,11 +179,11 @@ private fun SourcesContent(
 
     if (state.isEmpty) {
         MessagePanel(
-            title = "Aucune source disponible",
-            message = "Aucune source n’a été trouvée pour ce titre. Activez une source dans les Réglages, puis réessayez.",
-            actionLabel = "Réessayer",
+            title = stringResource(R.string.sources_none_title),
+            message = stringResource(R.string.sources_none_message),
+            actionLabel = stringResource(R.string.retry),
             onAction = viewModel::load,
-            secondaryLabel = "Retour",
+            secondaryLabel = stringResource(R.string.back),
             onSecondary = onBack,
         )
         if (state.failures.isNotEmpty()) FailureList(state.failures)
@@ -195,7 +198,7 @@ private fun SourcesContent(
         state.groups.forEach { group ->
             item(key = "header:${group.providerId}") {
                 Text(
-                    text = "${group.providerName} · ${group.sources.size} source${if (group.sources.size > 1) "s" else ""}",
+                    text = "${group.providerName} · " + pluralStringResource(R.plurals.search_source_count, group.sources.size, group.sources.size),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = DfxSecondaryText,
                     modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
@@ -225,15 +228,16 @@ private fun StatusLine(state: SourcesUiState) {
         state.searching -> {
             val pending = state.pendingProviders
             val found = if (state.allSources.isNotEmpty()) {
-                "$count disponible${if (count > 1) "s" else ""} · $unavailable indisponible${if (unavailable > 1) "s" else ""} · "
+                pluralStringResource(R.plurals.sources_available_short, count, count) + " · " +
+                    pluralStringResource(R.plurals.sources_unavailable_short, unavailable, unavailable) + " · "
             } else {
                 ""
             }
-            "${found}recherche sur $pending source${if (pending > 1) "s" else ""}…"
+            found + pluralStringResource(R.plurals.sources_searching, pending, pending)
         }
-        count > 0 -> "$count source${if (count > 1) "s" else ""} disponible${if (count > 1) "s" else ""}" +
-            if (unavailable > 0) " · $unavailable indisponible${if (unavailable > 1) "s" else ""}" else ""
-        unavailable > 0 -> "$unavailable source${if (unavailable > 1) "s" else ""} indisponible${if (unavailable > 1) "s" else ""}"
+        count > 0 -> pluralStringResource(R.plurals.sources_available, count, count) +
+            if (unavailable > 0) " · " + pluralStringResource(R.plurals.sources_unavailable_short, unavailable, unavailable) else ""
+        unavailable > 0 -> pluralStringResource(R.plurals.sources_unavailable, unavailable, unavailable)
         else -> null
     }
     if (text != null) {
@@ -247,7 +251,7 @@ private fun StatusLine(state: SourcesUiState) {
 private fun ResumeChoice(resumeLabel: String, resume: Boolean, onResume: (Boolean) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         ChoiceChip(text = resumeLabel, selected = resume, onClick = { onResume(true) })
-        ChoiceChip(text = "Recommencer", selected = !resume, onClick = { onResume(false) })
+        ChoiceChip(text = stringResource(R.string.sources_restart), selected = !resume, onClick = { onResume(false) })
     }
 }
 
@@ -329,9 +333,9 @@ private fun SourceCard(
                 }
                 Text(
                     text = when {
-                        resolving -> "Préparation…"
-                        source.isPlayable -> "Lire"
-                        else -> "Indisponible"
+                        resolving -> stringResource(R.string.preparing)
+                        source.isPlayable -> stringResource(R.string.sources_play)
+                        else -> stringResource(R.string.unavailable)
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = DfxSecondaryText,
@@ -359,9 +363,9 @@ private fun sourceVersionBadge(language: String?): String? = when (language?.tri
 @Composable
 private fun FailureList(failures: List<ProviderFailureUi>) {
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Sources en erreur", style = MaterialTheme.typography.labelLarge, color = DfxMuted)
+        Text(stringResource(R.string.sources_failed), style = MaterialTheme.typography.labelLarge, color = DfxMuted)
         failures.forEach { failure ->
-            Text("${failure.providerName} : ${failure.message}", style = MaterialTheme.typography.bodySmall, color = DfxErrorText)
+            Text(stringResource(R.string.provider_failure, failure.providerName, failure.message), style = MaterialTheme.typography.bodySmall, color = DfxErrorText)
         }
     }
 }

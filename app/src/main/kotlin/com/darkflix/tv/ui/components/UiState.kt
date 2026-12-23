@@ -1,5 +1,8 @@
 package com.darkflix.tv.ui.components
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
+
 /**
  * State of one loadable piece of a screen (a whole screen, a home row, a season...).
  * [Empty] is distinct from [Error]: "nothing to show" is never presented as a failure, and a failure
@@ -18,8 +21,8 @@ fun <T> List<T>.toUiState(): UiState<List<T>> = if (isEmpty()) UiState.Empty els
 /** The data when the state is [UiState.Content], null otherwise. */
 val <T> UiState<T>.dataOrNull: T? get() = (this as? UiState.Content<T>)?.data
 
-/** Generic French message for unexpected failures (never shows technical details to the user). */
-const val GENERIC_ERROR_MESSAGE = "Une erreur est survenue. Réessayez."
+/** Generic message for unexpected failures, in the app language (never shows technical details to the user). */
+val GENERIC_ERROR_MESSAGE: String get() = AppStrings.get(R.string.generic_error)
 
 /**
  * Runs [block] and wraps its outcome; [kotlinx.coroutines.CancellationException] always propagates so
