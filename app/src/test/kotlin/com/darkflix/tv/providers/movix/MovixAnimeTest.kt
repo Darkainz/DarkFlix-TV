@@ -27,7 +27,10 @@ import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Anime through Movix: only episodes whose place on TMDB is known are asked, and an unknown one says nothing. */
+/**
+ * Movix leaves anime episodes to Anime-Sama, whose players it embeds itself, and keeps anime films. A season
+ * that carries TMDB episode ranges is still asked by its TMDB season and episode.
+ */
 class MovixAnimeTest {
     private lateinit var server: MockWebServer
     private val paths = CopyOnWriteArrayList<String>()
@@ -66,7 +69,30 @@ class MovixAnimeTest {
         return MovixProvider(context, MovixApi(context, testApiBaseResolver = { base }))
     }
 
-    private fun anime(tmdbId: String?, film: Boolean = false) = Media(
+    private fun series(tmdbId: String) = Media(
+        id = "cinemeta:tt1",
+        title = "Series",
+        type = MediaType.SERIES,
+        externalIds = ExternalIds(tmdbId = tmdbId),
+        sources = listOf(ProviderRef("cinemeta", "tt1")),
+    )
+
+    private fun season(ranges: List<TmdbEpisodeRange>) = Season(
+        id = "cinemeta:tt1:s1",
+        number = 1,
+        title = "Saison 1",
+        episodes = emptyList(),
+        providerId = "cinemeta",
+        sourceSeasonNumber = 1,
+        tmdbEpisodeRanges = ranges,
+    )
+
+    private fun episode(number: Int) = Episode(id = "cinemeta:tt1:s1:e$number", number = number, title = "Épisode $number")
+
+    private fun sourceUrls(result: ProviderResult<List<StreamSource>>): List<String> =
+        (result as ProviderResult.Success).value.map { it.url }
+
+    private fun anime(tmdbId: String?, film: Boolean) = Media(
         id = "kitsu:12",
         title = "Anime",
         type = MediaType.ANIME,
@@ -75,92 +101,60 @@ class MovixAnimeTest {
         isFilm = film,
     )
 
-    private fun season(ranges: List<TmdbEpisodeRange>, providerId: String = "kitsu") = Season(
-        id = "kitsu:12:s1",
-        number = 1,
-        title = "Saison 1",
-        episodes = emptyList(),
-        providerId = providerId,
-        sourceSeasonNumber = 1,
-        tmdbEpisodeRanges = ranges,
-    )
-
-    private fun episode(number: Int) = Episode(id = "kitsu:12:s1:e$number", number = number, title = "Épisode $number")
-
-    private fun sourceUrls(result: ProviderResult<List<StreamSource>>): List<String> =
-        (result as ProviderResult.Success).value.map { it.url }
-
     @Test
-    fun `movix accepts anime`() {
-        assertTrue(MediaType.ANIME in provider().info.supportedTypes)
+    fun `an anime episode is left to Anime-Sama without a request`() = runTest {
+        val ranged = season(listOf(TmdbEpisodeRange(1, 61, tmdbSeason = 1)))
+
+        val result = provider().streams(StreamRequest(anime("37854", film = false), null, ranged, episode(1)))
+
+        assertEquals(emptyList<String>(), sourceUrls(result))
+        assertTrue(paths.isEmpty())
     }
 
     @Test
-    fun `a continuously numbered anime asks Movix for the TMDB season and episode`() = runTest {
-        // One Piece as Kitsu numbers it: episode 70 is episode 70 of TMDB season 2.
-        val onePiece = season(
+    fun `an anime film is asked as a TMDB movie`() = runTest {
+        assertTrue(MediaType.ANIME in provider().info.supportedTypes)
+
+        val result = provider().streams(StreamRequest(anime("129", film = true), null))
+
+        assertEquals(listOf("https://player.test/movie/129"), sourceUrls(result))
+    }
+
+    @Test
+    fun `an anime film without a TMDB id gives no source and no error`() = runTest {
+        val result = provider().streams(StreamRequest(anime(null, film = true), null))
+
+        assertEquals(emptyList<String>(), sourceUrls(result))
+        assertTrue(paths.isEmpty())
+    }
+
+    @Test
+    fun `a season with TMDB ranges asks Movix for the TMDB season and episode`() = runTest {
+        val ranged = season(
             listOf(TmdbEpisodeRange(1, 61, tmdbSeason = 1), TmdbEpisodeRange(62, 77, tmdbSeason = 2)),
         )
 
-        val result = provider().streams(StreamRequest(anime("37854"), null, onePiece, episode(70)))
+        val result = provider().streams(StreamRequest(series("37854"), null, ranged, episode(70)))
 
         assertEquals(listOf("https://player.test/tv/37854/2/70"), sourceUrls(result))
         assertTrue(paths.none { it.startsWith("/api/cpasmal/tv/37854/1/") })
     }
 
     @Test
-    fun `a later cour counted inside an earlier TMDB season is shifted`() = runTest {
-        val cour = season(listOf(TmdbEpisodeRange(1, 12, tmdbSeason = 1, episodeOffset = 47)))
-
-        val result = provider().streams(StreamRequest(anime("95479"), null, cour, episode(3)))
-
-        assertEquals(listOf("https://player.test/tv/95479/1/50"), sourceUrls(result))
-    }
-
-    @Test
-    fun `an anime without a TMDB id gives no source and no error`() = runTest {
-        val result = provider().streams(StreamRequest(anime(null), null, season(emptyList()), episode(1)))
-
-        assertEquals(emptyList<String>(), sourceUrls(result))
-        assertTrue(paths.isEmpty())
-    }
-
-    @Test
-    fun `an anime season numbered by its catalogue alone gives no source`() = runTest {
-        // A TMDB id but no known ranges: episode 70 of the catalogue is not episode 70 of season 1 on TMDB.
-        val result = provider().streams(StreamRequest(anime("37854"), null, season(emptyList()), episode(70)))
-
-        assertEquals(emptyList<String>(), sourceUrls(result))
-        assertTrue(paths.isEmpty())
-    }
-
-    @Test
     fun `an episode outside every known range gives no source`() = runTest {
         val partial = season(listOf(TmdbEpisodeRange(1, 61, tmdbSeason = 1)))
 
-        val result = provider().streams(StreamRequest(anime("37854"), null, partial, episode(62)))
+        val result = provider().streams(StreamRequest(series("37854"), null, partial, episode(62)))
 
         assertEquals(emptyList<String>(), sourceUrls(result))
         assertTrue(paths.isEmpty())
     }
 
     @Test
-    fun `an anime season from TMDB is already numbered as Movix expects`() = runTest {
-        val tmdbSeason = Season(
-            id = "tmdb:tv:95479:s2", number = 2, title = "Saison 2", episodes = emptyList(),
-            providerId = "tmdb", sourceSeasonNumber = 2,
-        )
+    fun `a season without ranges keeps its own numbering`() = runTest {
+        val result = provider().streams(StreamRequest(series("1399"), null, season(emptyList()), episode(4)))
 
-        val result = provider().streams(StreamRequest(anime("95479"), null, tmdbSeason, episode(4)))
-
-        assertEquals(listOf("https://player.test/tv/95479/2/4"), sourceUrls(result))
-    }
-
-    @Test
-    fun `an anime film is asked as a TMDB movie`() = runTest {
-        val result = provider().streams(StreamRequest(anime("129", film = true), null))
-
-        assertEquals(listOf("https://player.test/movie/129"), sourceUrls(result))
+        assertEquals(listOf("https://player.test/tv/1399/1/4"), sourceUrls(result))
     }
 
     private class MemoryCache : ProviderCache {
