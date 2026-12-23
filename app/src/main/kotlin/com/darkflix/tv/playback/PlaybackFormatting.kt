@@ -56,7 +56,8 @@ object PlaybackFormatting {
         return listOfNotNull(seasonNumber?.let { "S$it" }, "E${episode.number}", title).joinToString(" · ")
     }
 
-    private fun isGenericEpisodeTitle(title: String, number: Int): Boolean {
+    /** Whether [title] only repeats the episode number ("Épisode 5", "Episode 5", "Ep 5", "E5", "5"). */
+    fun isGenericEpisodeTitle(title: String, number: Int): Boolean {
         val normalized = title.lowercase(Locale.FRENCH).replace("é", "e").trim()
         return normalized == "episode $number" || normalized == "ep $number" || normalized == "e$number" ||
             normalized == number.toString()

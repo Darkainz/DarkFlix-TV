@@ -275,6 +275,16 @@
     <string name="replay">Rejouer</string>
     <string name="player_session_expired_message">Cette session de lecture n’existe plus (l’application a été fermée entre-temps). Choisissez à nouveau une source.</string>
     <string name="next_episode_in">Épisode suivant dans %1$d s</string>
+    <string name="animesama_unavailable">Anime-Sama est indisponible.</string>
+    <string name="animesama_page_not_found">Fiche Anime-Sama introuvable.</string>
+    <string name="movix_no_tmdb_id">Identifiant TMDB Movix introuvable.</string>
+    <string name="movix_vidzy_player_unavailable">Lecteur Vidzy indisponible.</string>
+    <string name="movix_vidzy_not_found">Flux Vidzy introuvable.</string>
+    <string name="movix_vidzy_unavailable">Flux Vidzy indisponible.</string>
+    <string name="jellyfin_unreachable">Serveur Jellyfin injoignable.</string>
+    <string name="animesama_reader_note">Source disponible dans la page Anime-Sama</string>
+    <string name="animesama_reader_label">Lecteur %1$d — %2$s</string>
+    <string name="subtitles_numbered">Sous-titres %1$d</string>
     <string name="home_loading">Chargement de l’accueil…</string>
     <string name="home_empty_title">Rien à afficher pour l’instant</string>
     <string name="home_empty_no_content">Aucune source n’a renvoyé de contenu. Vérifiez votre connexion, puis activez ou configurez des sources dans Réglages › Sources.</string>

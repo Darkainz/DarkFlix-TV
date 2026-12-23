@@ -77,4 +77,13 @@ class PlaybackFormattingTest {
         assertNull(PlaybackFormatting.languageLabel("und"))
         assertTrue(PlaybackFormatting.languageLabel("en")!!.startsWith("Anglais"))
     }
+
+    @Test
+    fun `generated episode titles are recognised in both languages`() {
+        listOf("Épisode 5", "Episode 5", "episode 5", "Ep 5", "E5", "5").forEach {
+            assertTrue(it, PlaybackFormatting.isGenericEpisodeTitle(it, 5))
+        }
+        assertFalse(PlaybackFormatting.isGenericEpisodeTitle("Episode 6", 5))
+        assertFalse(PlaybackFormatting.isGenericEpisodeTitle("Le retour", 5))
+    }
 }

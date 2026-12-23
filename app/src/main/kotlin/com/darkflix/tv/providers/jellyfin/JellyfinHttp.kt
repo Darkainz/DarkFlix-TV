@@ -40,7 +40,7 @@ internal suspend fun OkHttpClient.fetchJson(request: Request, json: Json): Provi
             ProviderResult.Failure(ProviderError.Timeout(AppStrings.get(R.string.jellyfin_timeout)))
         } catch (e: IOException) {
             coroutineContext.ensureActive()
-            ProviderResult.Failure(ProviderError.Network("Serveur Jellyfin injoignable."))
+            ProviderResult.Failure(ProviderError.Network(AppStrings.get(R.string.jellyfin_unreachable)))
         } catch (e: SerializationException) {
             ProviderResult.Failure(ProviderError.Parsing())
         } catch (e: IllegalArgumentException) {

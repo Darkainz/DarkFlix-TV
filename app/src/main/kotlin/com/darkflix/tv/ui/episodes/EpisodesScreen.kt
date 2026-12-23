@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.episodes
 
+import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.core.AppStrings
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.R
@@ -387,8 +388,7 @@ internal fun seasonLabel(season: Season): String =
 /** "5. Le retour" or "Épisode 5" when the episode has no real title. */
 internal fun episodeTitle(episode: Episode): String {
     val title = episode.title.trim()
-    val generic = title.isEmpty() || title.equals("Épisode ${episode.number}", ignoreCase = true) ||
-        title.equals("Episode ${episode.number}", ignoreCase = true)
+    val generic = title.isEmpty() || PlaybackFormatting.isGenericEpisodeTitle(title, episode.number)
     return if (generic) {
         AppStrings.get(R.string.episode_number, episode.number)
     } else {

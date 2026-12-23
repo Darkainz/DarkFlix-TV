@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.archive
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
@@ -222,9 +224,9 @@ internal fun subtitlesFromFiles(baseUrl: String, identifier: String, files: Json
         }
         val url = downloadUrl(baseUrl, identifier, name) ?: return@mapNotNull null
         val code = SUBTITLE_LANG_REGEX.find(name)?.groupValues?.get(1)?.lowercase(Locale.ROOT)
-        val label = code?.let { Locale(it).getDisplayLanguage(Locale.FRENCH) }
+        val label = code?.let { Locale(it).getDisplayLanguage(AppStrings.locale()) }
             ?.takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) }
             ?.replaceFirstChar { it.uppercase() }
-            ?: "Sous-titres"
+            ?: AppStrings.get(R.string.settings_subtitles)
         SubtitleTrack(url = url, language = code ?: "und", label = label, mimeType = mime)
     }

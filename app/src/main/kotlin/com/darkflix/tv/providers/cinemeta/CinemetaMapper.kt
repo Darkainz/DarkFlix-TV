@@ -26,9 +26,9 @@ internal object CinemetaMapper {
     private val HOURS = Regex("""(\d+)\s*h""")
     private val MINUTES = Regex("""(\d+)\s*min""")
 
-    /** Cinemeta genre names, in French. A genre missing here is kept as Cinemeta writes it. */
     private const val FRENCH = "fr"
 
+    /** Cinemeta genre names, in French. A genre missing here is kept as Cinemeta writes it. */
     private val FRENCH_GENRES = mapOf(
         "Action" to "Action",
         "Adventure" to "Aventure",

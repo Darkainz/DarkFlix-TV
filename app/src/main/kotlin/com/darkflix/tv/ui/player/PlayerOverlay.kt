@@ -121,7 +121,7 @@ private fun playerEpisodeLabel(season: Season?, episode: Episode?): String {
         seasonNumber?.let { add(AppStrings.get(R.string.season_number, it)) }
         episode?.let {
             add(AppStrings.get(R.string.episode_number, it.number))
-            if (it.title.isNotBlank() && !it.title.equals("Épisode ${it.number}", ignoreCase = true)) add(it.title)
+            if (it.title.isNotBlank() && !PlaybackFormatting.isGenericEpisodeTitle(it.title, it.number)) add(it.title.trim())
         }
     }.joinToString(" · ")
 }

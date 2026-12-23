@@ -101,7 +101,7 @@ class MovixProvider internal constructor(
         // An anime Movix cannot place says nothing: Anime-Sama and the other sources answer for it.
         val tmdbId = knownTmdbId(media)
             ?: return if (isAnime) ProviderResult.Success(emptyList())
-            else ProviderResult.Failure(ProviderError.NotFound("Identifiant TMDB Movix introuvable."))
+            else ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_no_tmdb_id)))
         val isMovie = media.isFilm || media.type == MediaType.MOVIE
         val season = request.season
         val episode = request.episode
@@ -238,16 +238,16 @@ class MovixApi internal constructor(
                 .header("Referer", "https://movix.ninja/")
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
                 .build(),
-        )?.second ?: return ProviderResult.Failure(ProviderError.NotFound("Lecteur Vidzy indisponible."))
+        )?.second ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_player_unavailable)))
         val directUrl = extractVidzyHls(page) ?: return ProviderResult.Failure(
-            ProviderError.NotFound("Flux Vidzy introuvable."),
+            ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_not_found)),
         )
         if (!isReachable(directUrl, referer = embedUrl, origin = embedOrigin)) {
             return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_refused)))
         }
         // The playlists can answer while the segment server is dead: the player would then sit on "loading".
         if (!firstSegmentResponds(directUrl, referer = embedUrl, origin = embedOrigin)) {
-            return ProviderResult.Failure(ProviderError.NotFound("Flux Vidzy indisponible."))
+            return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_unavailable)))
         }
         return ProviderResult.Success(
             source.copy(

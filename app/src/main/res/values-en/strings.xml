@@ -274,6 +274,16 @@
     <string name="replay">Replay</string>
     <string name="player_session_expired_message">This playback session no longer exists (the app was closed in the meantime). Choose a source again.</string>
     <string name="next_episode_in">Next episode in %1$d s</string>
+    <string name="animesama_unavailable">Anime-Sama is unavailable.</string>
+    <string name="animesama_page_not_found">Anime-Sama page not found.</string>
+    <string name="movix_no_tmdb_id">Movix TMDB id not found.</string>
+    <string name="movix_vidzy_player_unavailable">Vidzy player unavailable.</string>
+    <string name="movix_vidzy_not_found">Vidzy stream not found.</string>
+    <string name="movix_vidzy_unavailable">Vidzy stream unavailable.</string>
+    <string name="jellyfin_unreachable">Jellyfin server unreachable.</string>
+    <string name="animesama_reader_note">Source available on the Anime-Sama page</string>
+    <string name="animesama_reader_label">Player %1$d — %2$s</string>
+    <string name="subtitles_numbered">Subtitles %1$d</string>
     <string name="home_loading">Loading home…</string>
     <string name="home_empty_title">Nothing to show yet</string>
     <string name="home_empty_no_content">No source returned anything. Check your connection, then turn on or set up sources in Settings › Sources.</string>
