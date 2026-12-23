@@ -72,6 +72,27 @@ class EmbedHardeningTest {
     }
 
     @Test
+    fun `the focus check only reads the page and never clicks for the viewer`() {
+        val script = EmbedHardening.FOCUSED_CONTROL_SCRIPT
+        assertTrue(script.contains("document.activeElement"))
+        // The viewer's own OK press is what taps the page: the script itself must not act.
+        assertFalse(script.contains("click"))
+        assertFalse(script.contains("dispatchEvent"))
+    }
+
+    @Test
+    fun `the overlay cleaners hide the page's layers and never take them out of the page`() {
+        // A React page crashes ("removeChild ... not a child of this node") when a node it owns is removed
+        // behind its back, and then shows its own error page instead of the video.
+        listOf(EmbedHardening.OVERLAY_CLEANER_SCRIPT, EmbedHardening.FRAME_OVERLAY_SCRIPT).forEach { script ->
+            assertFalse(script.contains(".remove()"))
+            assertFalse(script.contains("removeChild"))
+            assertTrue(script.contains("setProperty('display', 'none', 'important')"))
+        }
+        assertFalse(EmbedHardening.OVERLAY_CLEANER_SCRIPT.contains("console.log"))
+    }
+
+    @Test
     fun `the frame overlay cleaner targets blank fixed iframes and robot checks, never a video holder`() {
         val script = EmbedHardening.FRAME_OVERLAY_SCRIPT
 

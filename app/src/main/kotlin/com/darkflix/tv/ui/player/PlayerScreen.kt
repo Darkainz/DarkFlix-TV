@@ -189,7 +189,10 @@ private fun EmbedContent(
         key(source.providerId, source.id, source.url) {
             val wanted = playerSettings.preferredSubtitleLanguage.takeIf { playerSettings.subtitlesEnabled }
             var language by remember { mutableStateOf(wanted) }
-            val resume = remember { WebResume() }
+            // The page's video starts where the viewer left the title (or where the previous source was).
+            val resume = remember { WebResume().apply { positionMs = viewModel.embedStartPositionMs() } }
+            // Positions are credited only to the request this page was opened for.
+            val owner = remember { state.request }
             var fallback by remember { mutableStateOf(wanted) }
             var panelOpen by remember { mutableStateOf(false) }
             // Reloading closes the player's panel, so the new language is applied once the user has left it.
@@ -233,6 +236,7 @@ private fun EmbedContent(
                     // Only "Lecture auto" moves on by itself, and not while a video that did play is reloading.
                     onSilent = if (state.request?.auto == true && !resume.reloading) viewModel::skipSilentEmbed else null,
                     onVideoPlayed = viewModel::recordEmbedSuccess,
+                    onPosition = { playback -> viewModel.reportEmbedPosition(owner, playback) },
                 )
             }
         }

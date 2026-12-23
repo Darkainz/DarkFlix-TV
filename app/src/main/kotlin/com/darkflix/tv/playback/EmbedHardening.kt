@@ -66,9 +66,23 @@ object EmbedHardening {
     """.trimIndent()
 
     /**
-     * Removes the invisible full-screen layers that turn the first click into an ad: fixed elements
+     * Whether the page has one of its own controls focused (a button, a field, a server list...): OK then
+     * goes to it as usual. Otherwise the remote's OK taps the middle of the page, where players put their
+     * play button or their "click to verify you are human" check, which a D-pad cannot reach. Only reads.
+     */
+    val FOCUSED_CONTROL_SCRIPT: String = """
+        (() => {
+          const e = document.activeElement;
+          return !!e && e !== document.body && e !== document.documentElement && e.tagName !== 'IFRAME';
+        })()
+    """.trimIndent()
+
+    /**
+     * Hides the invisible full-screen layers that turn the first click into an ad: fixed elements
      * covering most of the page, without any video, frame or canvas inside, that are transparent or
      * are a bare link. Runs a few times while the page settles; the player's own elements are kept.
+     * Layers are hidden, never taken out of the page: a React page that finds one of its nodes gone
+     * crashes ("removeChild ... not a child of this node") and shows its own error page instead.
      */
     val OVERLAY_CLEANER_SCRIPT: String = """
         (() => {
@@ -83,7 +97,7 @@ object EmbedHardening {
               if (r.width < w * 0.6 || r.height < h * 0.6) return;
               if (el.querySelector('video,iframe,canvas,audio') || /player|video|controls/i.test(el.id + ' ' + el.className)) return;
               const clear = parseFloat(cs.opacity) < 0.1 || cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent';
-              if (clear || el.tagName === 'A') el.remove();
+              if (clear || el.tagName === 'A') el.style.setProperty('display', 'none', 'important');
             });
           };
           [500, 1500, 3000, 6000, 10000].forEach(ms => setTimeout(sweep, ms));
@@ -92,7 +106,7 @@ object EmbedHardening {
 
     /**
      * Runs at document start in EVERY frame (the ad layers live inside the player's own iframe, out of
-     * reach of a script run in the top page). Removes, as they appear:
+     * reach of a script run in the top page). Hides (never takes out of the page), as they appear:
      *  - an empty (`about:blank`/no src) iframe fixed over most of the viewport with a huge z-index: the
      *    injected click-jacking layer;
      *  - a fixed/absolute layer covering most of the viewport, with no video/canvas/audio inside, whose
@@ -133,12 +147,12 @@ object EmbedHardening {
               if (el.tagName === 'IFRAME') {
                 const src = el.getAttribute('src');
                 const blank = !src || src === 'about:blank';
-                if (blank && cs.position === 'fixed' && (parseInt(cs.zIndex, 10) || 0) >= 1000000000) el.remove();
+                if (blank && cs.position === 'fixed' && (parseInt(cs.zIndex, 10) || 0) >= 1000000000) el.style.setProperty('display', 'none', 'important');
                 return;
               }
               if (el.tagName === 'VIDEO' || el.tagName === 'CANVAS' || el.querySelector('video')) return;
               if (captchaPresent()) return;
-              if (ROBOT.test(el.innerText || '')) el.remove();
+              if (ROBOT.test(el.innerText || '')) el.style.setProperty('display', 'none', 'important');
             });
           };
           const start = () => {
@@ -155,7 +169,7 @@ object EmbedHardening {
      * Starts playback in EVERY frame (embeds nest the real player in an iframe, out of reach of a script
      * run in the top page). Every second, for about a minute: a paused video with data is played; when the
      * browser still refuses, the player's own big "play" button is clicked, once. Stops as soon as a video
-     * plays. Ad layers are removed by [FRAME_OVERLAY_SCRIPT]; only well-known player play buttons are clicked.
+     * plays. Ad layers are hidden by [FRAME_OVERLAY_SCRIPT]; only well-known player play buttons are clicked.
      * A Vidstack player creates its video only once asked to play: it is asked through its own API.
      */
     val FRAME_AUTOPLAY_SCRIPT: String = """

@@ -54,10 +54,14 @@ class MovixProviderTest {
         try {
             val api = MovixApi(providerContext(server))
 
-            assertEquals("VOSTFR", api.languageFromName("PurStream | 1080p | VOSTFR"))
+            assertEquals("VOSTFR", api.languageFromName("Lecteur | 1080p | VOSTFR"))
             assertEquals("VF", api.languageFromName("Lecteur 1 - VF"))
             assertEquals("?", api.languageFromName("Voe"))
-            assertEquals("?", api.languageFromName("Bravo | HD"))
+            assertEquals("?", api.languageFromName("Lecteur | HD"))
+            assertEquals("VF", api.languageFromName("Dune.2021.TRUEFRENCH.1080p"))
+            assertEquals("VF", api.languageFromName("Interstellar 2014 FRENCH 1080p WEB"))
+            assertEquals("MULTI", api.languageFromName("Inception.2010.MULTi.VF2.AD.1080p"))
+            assertEquals("MULTI", api.languageFromName("Dune.2021.CUSTOM.MULTi.TRUEFRENCH.1080p"))
         } finally {
             server.shutdown()
         }
@@ -211,6 +215,216 @@ class MovixProviderTest {
         }
     }
 
+    @Test
+    fun `names Movix's own players and reads language and quality from the release name`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty() == "/api/links/movie/603") {
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"success":true,"type":"movie","data":{"id":"603","links":[""" +
+                            """"https://bysebuho.com/e/byse603a",""" +
+                            """{"url":"https://neocine.embedseek.com/#p55b1","added_at":"2026-06-24T13:11:30.020Z"},""" +
+                            """{"url":"https://embedorigin.cc/e/orig603b","added_at":"2026-11-21T19:56:59.073Z"},""" +
+                            """"https://vidara.to/e/Other603"]}}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        server.start()
+        try {
+            val hosterPaths = CopyOnWriteArrayList<String>()
+            val api = movixApiWithHosters(server, hosterPaths) { request ->
+                when (request.url.host) {
+                    "embedorigin.cc" -> 200 to
+                        """self.__next_f.push([1,"{\"title\":\"Stream Origin, fast upload\"}"]);""" +
+                        """self.__next_f.push([1,"{\"subtitles\":[],\"title\":\"Matrix.1999.MULTi.VF2.1080p.BluRay.x264\"}"]);"""
+                    "bysebuho.com" -> 200 to """{"id":1,"code":"byse603a","title":"The Matrix 1999 FRENCH 4K HDR"}"""
+                    else -> error("Unexpected hoster request: ${request.url}")
+                }
+            }
+            val result = MovixProvider(providerContext(server), api).streams(movieRequest())
+
+            val sources = (result as ProviderResult.Success<List<StreamSource>>).value.associateBy { it.label }
+            val origin = sources.getValue("Movix · Lecteur Movix 1")
+            assertEquals("1080p", origin.qualityLabel)
+            assertEquals("MULTI", origin.language)
+            assertEquals(StreamKind.WEB_EMBED, origin.kind)
+            val byse = sources.getValue("Movix · Lecteur Movix 2")
+            assertEquals("2160p", byse.qualityLabel)
+            assertEquals("VF", byse.language)
+            val seek = sources.getValue("Movix · SeekStreaming")
+            assertEquals(null, seek.qualityLabel)
+            assertEquals(setOf("neocine.embedseek.com", "turboembed.com"), seek.navigationAllowedHosts)
+            assertTrue(sources.containsKey("Movix · Community · vidara.to"))
+            assertEquals(
+                setOf("/e/orig603b", "/api/videos/byse603a/embed/details"),
+                hosterPaths.toSet(),
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `keeps a Movix player whose hoster does not give its release name`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty() == "/api/links/movie/603") {
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"success":true,"data":{"links":["https://embedorigin.cc/e/gone603","https://bysebuho.com/e/down603"]}}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        server.start()
+        try {
+            val api = movixApiWithHosters(server, CopyOnWriteArrayList()) { request ->
+                if (request.url.host == "bysebuho.com") throw IOException("down") else 404 to ""
+            }
+            val result = MovixProvider(providerContext(server), api).streams(movieRequest())
+
+            val sources = (result as ProviderResult.Success<List<StreamSource>>).value
+            assertEquals(
+                setOf("Movix · Lecteur Movix 1", "Movix · Lecteur Movix 2"),
+                sources.map { it.label }.toSet(),
+            )
+            assertTrue(sources.all { it.qualityLabel == null && it.language == null })
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `a hoster that names its file too late still labels the player on the next visit`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty() == "/api/links/movie/603") {
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"success":true,"data":{"links":["https://bysebuho.com/e/slow603"]}}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        server.start()
+        try {
+            val hosterPaths = CopyOnWriteArrayList<String>()
+            val api = movixApiWithHosters(server, hosterPaths) {
+                // Past the 4 s the list waits for, well within the time the call itself is allowed.
+                Thread.sleep(5_500L)
+                200 to """{"id":1,"code":"slow603","title":"The Matrix 1999 MULTi 1080p"}"""
+            }
+            val provider = MovixProvider(providerContext(server), api)
+
+            val first = (provider.streams(movieRequest()) as ProviderResult.Success<List<StreamSource>>).value.single()
+            assertEquals(null, first.qualityLabel)
+            Thread.sleep(3_000L)
+            val second = (provider.streams(movieRequest()) as ProviderResult.Success<List<StreamSource>>).value.single()
+
+            assertEquals("1080p", second.qualityLabel)
+            assertEquals("MULTI", second.language)
+            // Read once: the second visit did not ask the hoster again.
+            assertEquals(1, hosterPaths.size)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `lists only the players of the asked episode`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path.orEmpty() == "/api/links/tv/1396") {
+                    MockResponse().setResponseCode(200).setBody(
+                        """{"success":true,"type":"tv","data":[""" +
+                            """{"season_number":1,"episode_number":2,"links":["https://vidara.to/e/s1e2"]},""" +
+                            """{"season_number":1,"episode_number":3,"links":["https://neocine.embedseek.com/#ifjvj"]}]}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        server.start()
+        try {
+            val api = movixApiWithHosters(server, CopyOnWriteArrayList()) { request ->
+                error("Unexpected hoster request: ${request.url}")
+            }
+            val routes = api.routes(
+                base = server.url("/").toString().trimEnd('/'),
+                tmdbId = 1396,
+                imdbId = null,
+                isMovie = false,
+                season = 1,
+                episode = 3,
+                stats = MovixApi.CatalogStats(),
+                catalogs = listOf(MovixCatalog.LINKS),
+            )
+
+            assertEquals(
+                listOf("https://neocine.embedseek.com/#ifjvj"),
+                routes.single().sources.map { it.url },
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `reads the release name, not the site title, from a player page`() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val api = MovixApi(providerContext(server))
+            val page = """{"title":"Stream Origin, fast upload"} {\"title\":\"Dune.2021.MULTi.TRUEFRENCH.1080p\"}"""
+
+            assertEquals("Dune.2021.MULTi.TRUEFRENCH.1080p", api.releaseFromPage(page))
+            assertEquals(null, api.releaseFromPage("""{"title":"404: This page could not be found."}"""))
+            assertEquals(null, api.releaseFromPage("""{"title":"Stream Origin 2026 Partie 1"}"""))
+            assertEquals("2160p", api.releaseQuality("Film 2019 MULTi UHD BluRay"))
+            assertEquals("720p", api.releaseQuality("Film.720p.WEB"))
+            assertEquals(null, api.releaseQuality("Film.2019.MULTi.WEB.x264"))
+            assertEquals("1080p", api.releaseQuality("Harry Potter 2010 Partie 1 1080p"))
+            assertEquals(null, api.releaseQuality("The Matrix 1999 PROPER x264 PROPER"))
+            assertEquals("720p", api.releaseQuality("Film 1999 PROPER 720p"))
+            assertEquals("?", api.releaseLanguage("The.French.Dispatch.2021.1080p.BluRay.x264"))
+            assertEquals("VOSTFR", api.releaseLanguage("Film.2020.SUBFRENCH.1080p"))
+            assertEquals("VF", api.releaseLanguage("Film.2010.VF2.1080p"))
+            assertEquals("MULTI", api.releaseLanguage("Breaking Bad - S01E03 - MULTi 1080p"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    /** The Movix API is [server]; every request to another host goes to [hoster] and is logged in [paths]. */
+    private fun movixApiWithHosters(
+        server: MockWebServer,
+        paths: MutableList<String>,
+        hoster: (Request) -> Pair<Int, String>,
+    ): MovixApi {
+        val serverHost = server.url("/").host
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.url.host == serverHost) return@addInterceptor chain.proceed(request)
+            paths += request.url.encodedPath
+            val (code, body) = hoster(request)
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message("test")
+                .body(body.toResponseBody("text/html".toMediaType()))
+                .build()
+        }.build()
+        val context = providerContext(server, client)
+        return MovixApi(context, testApiBaseResolver = { server.url("/").toString().trimEnd('/') })
+    }
+
     private fun vidzySource(embedUrl: String) = StreamSource(
         providerId = MovixProvider.PROVIDER_ID,
         id = "vidzy-test",
@@ -291,7 +505,7 @@ class MovixProviderTest {
     }
 
     @Test
-    fun `uses the mock API and filters an unreachable HLS source`() = runTest {
+    fun `calls the mock API without browser headers and keeps its players`() = runTest {
         val apiServer = MockWebServer()
         val hlsServer = MockWebServer()
         val requestedPaths = CopyOnWriteArrayList<String>()
@@ -303,9 +517,9 @@ class MovixProviderTest {
                 requestedPaths += path
                 apiRequestOrigins += request.getHeader("Origin") to request.getHeader("Referer")
                 return when {
-                    path.startsWith("/api/purstream/movie/603/stream") ->
+                    path.startsWith("/api/cpasmal/movie/603") ->
                         MockResponse().setResponseCode(200).setBody(
-                            """{"sources":[{"name":"PurStream | 1080p | VOSTFR","url":"${hlsServer.url("/blocked.m3u8")}","format":"M3U8"}]}""",
+                            """{"links":{"vf":[{"url":"https://player.test/e/603","server":"Voe"}]}}""",
                         )
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -338,16 +552,10 @@ class MovixProviderTest {
                 result::class,
             )
             val sources = (result as ProviderResult.Success<List<StreamSource>>).value
-            assertFalse(
-                "paths=$requestedPaths sources=${sources.map { it.kind to it.url }}",
-                sources.any { it.kind == StreamKind.HLS },
-            )
+            assertEquals(listOf("https://player.test/e/603"), sources.map { it.url })
+            assertFalse("no PurStream route: $requestedPaths", requestedPaths.any { it.contains("purstream") })
             assertTrue(
-                "missing PurStream request: $requestedPaths",
-                requestedPaths.any { it.startsWith("/api/purstream/movie/603/stream") },
-            )
-            assertTrue(
-                "missing blocked HLS request: api=$requestedPaths hls=$hlsRequestedPaths count=${hlsServer.requestCount}",
+                "missing blocked HLS request: hls=$hlsRequestedPaths",
                 hlsRequestedPaths.any { it == "/blocked.m3u8" },
             )
             assertTrue(
@@ -426,7 +634,7 @@ class MovixProviderTest {
             val providerContext = providerContext(
                 server,
                 OkHttpClient.Builder().addInterceptor { chain ->
-                    if (!chain.request().url.encodedPath.startsWith("/api/purstream/")) {
+                    if (!chain.request().url.encodedPath.startsWith("/api/cpasmal/")) {
                         throw IOException("Simulated catalog connection failure")
                     }
                     chain.proceed(chain.request())
@@ -442,7 +650,7 @@ class MovixProviderTest {
                 "Expected a network failure, got ${(result as ProviderResult.Failure).error}; requests=$requestedPaths",
                 result.error is ProviderError.Network,
             )
-            assertEquals(listOf("/api/purstream/movie/603/stream"), requestedPaths.toList())
+            assertEquals(listOf("/api/cpasmal/movie/603"), requestedPaths.toList())
         } finally {
             server.shutdown()
         }
@@ -471,7 +679,7 @@ class MovixProviderTest {
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.path.orEmpty().startsWith("/api/purstream/")) {
+                if (request.path.orEmpty().startsWith("/api/cpasmal/")) {
                     MockResponse().setResponseCode(200).setBody("not-json")
                 } else {
                     MockResponse().setResponseCode(404)
@@ -498,7 +706,7 @@ class MovixProviderTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
-                return if (path.startsWith("/api/purstream/")) {
+                return if (path.startsWith("/api/cpasmal/")) {
                     MockResponse().setResponseCode(503)
                 } else {
                     MockResponse().setResponseCode(404)
