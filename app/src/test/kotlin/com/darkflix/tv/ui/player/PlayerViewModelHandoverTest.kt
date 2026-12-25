@@ -47,6 +47,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -250,6 +251,139 @@ class PlayerViewModelHandoverTest {
         clearAll()
     }
 
+    private fun refuse() =
+        engine.players.last().listener!!.onPlayerError(playbackError(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+
+    private fun ready() = engine.players.last().listener!!.onPlaybackStateChanged(Player.STATE_READY)
+
+    /** A started player on a resolved source, whose resolver key is gone but whose origin is kept. */
+    private fun startedViewModel(alternatives: Boolean = true): PlayerViewModel {
+        val found = source("a", "vf-1", language = "VF")
+        val key = sessions.put(
+            PlaybackRequest(
+                media,
+                season(1, episodes),
+                episode(1),
+                found.copy(url = "https://a.example/old.m3u8", resolverKey = null, unresolved = found),
+                alternatives = if (alternatives) listOf(source("a", "alt", language = "VF")) else emptyList(),
+            ),
+        )
+        return newViewModel(entryStore(), key = key, onEpisodeChanged = null)
+    }
+
+    @Test
+    fun `a refusal while playing is waited out on the same source, without a dialog`() = runTest(dispatcher) {
+        val vm = startedViewModel()
+        vm.attach()
+        runCurrent()
+        ready()
+        refuse()
+        // Media3 reports the stopped player after the error: the wheel must stay.
+        engine.players.last().listener!!.onPlaybackStateChanged(Player.STATE_IDLE)
+        runCurrent()
+
+        assertNull(vm.state.value.error)
+        assertTrue(vm.state.value.isBuffering)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals("vf-1", playing(vm))
+        assertEquals("https://a.example/old.m3u8", vm.state.value.request?.source?.url)
+        assertNull(vm.state.value.error)
+        clearAll()
+    }
+
+    @Test
+    fun `a refusal that lasts gets a new link, then moves to the next source`() = runTest(dispatcher) {
+        val vm = startedViewModel()
+        vm.attach()
+        runCurrent()
+        ready()
+        repeat(3) {
+            refuse()
+            advanceTimeBy(15_100)
+            runCurrent()
+        }
+        assertEquals("vf-1", playing(vm))
+        assertEquals("https://a.example/vf-1.m3u8?resolved", vm.state.value.request?.source?.url)
+
+        repeat(4) {
+            refuse()
+            advanceTimeBy(15_100)
+            runCurrent()
+        }
+        assertEquals("alt", playing(vm))
+        assertEquals(emptyList<String>(), memory.failures)
+        clearAll()
+    }
+
+    @Test
+    fun `with nothing else to try the dialog ends up showing`() = runTest(dispatcher) {
+        val vm = startedViewModel(alternatives = false)
+        vm.attach()
+        runCurrent()
+        ready()
+        repeat(6) {
+            refuse()
+            assertNull(vm.state.value.error)
+            advanceTimeBy(15_100)
+            runCurrent()
+        }
+        refuse()
+        runCurrent()
+        assertNotNull(vm.state.value.error)
+
+        // The viewer asks again: a new link, and a new round of tries.
+        vm.retry()
+        advanceTimeBy(100)
+        runCurrent()
+        assertNull(vm.state.value.error)
+        refuse()
+        assertNull(vm.state.value.error)
+        clearAll()
+    }
+
+    @Test
+    fun `a recovery keeps the viewer's pause`() = runTest(dispatcher) {
+        val vm = startedViewModel()
+        vm.attach()
+        runCurrent()
+        ready()
+        engine.players.last().playWhenReady = false
+        refuse()
+        advanceTimeBy(1_100)
+        runCurrent()
+
+        assertFalse(engine.players.last().playWhenReady)
+        clearAll()
+    }
+
+    @Test
+    fun `a source refused before its first picture still gives way at once`() = runTest(dispatcher) {
+        val vm = startedViewModel()
+        vm.attach()
+        runCurrent()
+        refuse()
+        runCurrent()
+
+        assertEquals("alt", playing(vm))
+        clearAll()
+    }
+
+    @Test
+    fun `leaving the player during a recovery stops it`() = runTest(dispatcher) {
+        val vm = startedViewModel()
+        vm.attach()
+        runCurrent()
+        ready()
+        refuse()
+        vm.detach()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertNull(vm.player.value)
+        clearAll()
+    }
+
     @Test
     fun `a silent embed is skipped only in lecture auto`() = runTest(dispatcher) {
         val picked = newViewModel(entryStore(), key = autoSession(auto = false, kind = StreamKind.WEB_EMBED), onEpisodeChanged = null)
@@ -416,6 +550,75 @@ class PlayerViewModelHandoverTest {
         } finally {
             clearAll()
         }
+    }
+
+    @Test
+    fun `a captured stream refused while playing is waited for, then captured again from its page`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), embedSessionKey(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        vm.playCaptured(captured)
+        runCurrent()
+        ready()
+        refuse()
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(captured.url, vm.state.value.request?.source?.url)
+
+        repeat(2) {
+            refuse()
+            advanceTimeBy(15_100)
+            runCurrent()
+        }
+        assertTrue("back on the page", vm.state.value.isEmbed)
+        assertNull(vm.state.value.error)
+        assertTrue("which may hand its stream over again", vm.canCapture(vm.state.value.request!!.source))
+        clearAll()
+    }
+
+    @Test
+    fun `a recovery after a change of episode never brings the previous episode's page back`() = runTest(dispatcher) {
+        val vm = newViewModel(entryStore(), embedSessionKey(), onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        vm.playCaptured(captured)
+        runCurrent()
+        vm.changeEpisode(EpisodeDirection.NEXT)
+        runCurrent()
+        assertEquals("vf-2", playing(vm))
+        ready()
+        repeat(3) {
+            refuse()
+            advanceTimeBy(15_100)
+            runCurrent()
+        }
+
+        assertEquals("vf-2", playing(vm))
+        assertEquals(2, vm.state.value.request?.episode?.number)
+        clearAll()
+    }
+
+    @Test
+    fun `an imposed quality gives way when it keeps being refused`() = runTest(dispatcher) {
+        val preferences = PlayerPreferences(
+            InMemoryPreferences("audio_language" to null, "subtitle_language" to null),
+        ).also { prefs -> prefs.update { it.copy(maxVideoHeight = 480) } }
+        val vm = newViewModel(entryStore(), key = autoSession(auto = false), preferences = preferences, onEpisodeChanged = null)
+        vm.attach()
+        runCurrent()
+        ready()
+        refuse()
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(480, vm.state.value.selectedQuality)
+
+        refuse()
+        advanceTimeBy(4_100)
+        runCurrent()
+        assertNull(vm.state.value.selectedQuality)
+        assertEquals(Int.MAX_VALUE, engine.players.last().trackSelectionParameters.maxVideoHeight)
+        assertEquals("the viewer's choice is kept for the next video", 480, preferences.settings.value.maxVideoHeight)
+        clearAll()
     }
 
     @Test

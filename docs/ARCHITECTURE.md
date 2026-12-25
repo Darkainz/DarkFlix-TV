@@ -290,6 +290,8 @@ sequenceDiagram
 - **Télécommande** (`PlaybackInteraction`). Sur la vidéo nue : gauche/droite avancent de 10 s, avec accélération quand la touche reste enfoncée (jusqu'à ×6), OK met en pause, haut/bas affichent les commandes. Sur la timeline, gauche/droite avancent. Retour ferme d'abord le panneau de réglages, puis quitte le lecteur. Les commandes ne se masquent que pendant la lecture.
 - **Sources `WEB_EMBED`.** WebView isolée, détruite à la sortie.
 
+**Refus du serveur en cours de lecture.** Certains hébergeurs (dont celui du premier lecteur d'Anime-Sama) répondent 404 sur quelques segments pendant environ une minute, puis les servent à nouveau sur le même lien. D'autres signent leurs liens pour une durée limitée et répondent 403 ensuite. `PlaybackRecovery` décide alors de la suite, sans dialogue : recharger la même source après une attente croissante (environ une minute en tout), en levant la qualité imposée dès le deuxième essai, ou demander un nouveau lien avec `ProviderManager.renew` (à partir de `StreamSource.unresolved`, la source avant résolution). Un flux capturé dans une page est capturé à nouveau. Le dialogue ou la source suivante n'arrivent qu'une fois ces essais épuisés. Une source refusée avant sa première image cède la place tout de suite s'il en reste une autre. Un fichier de sous-titres refusé est lu comme un fichier vide et n'arrête pas la vidéo.
+
 ## 9. Performances
 
 - Client OkHttp unique : pool de connexions partagé et cache disque de 50 Mo.

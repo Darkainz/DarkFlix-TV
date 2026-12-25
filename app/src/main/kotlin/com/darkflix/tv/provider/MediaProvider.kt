@@ -147,6 +147,8 @@ data class StreamSource(
     val unavailabilityReason: String? = null,
     /** Extra host roots permitted for this embed; empty pins navigation to the source URL host. */
     val navigationAllowedHosts: Set<String> = emptySet(),
+    /** The source as it was before being resolved, kept so its link can be asked for again. */
+    val unresolved: StreamSource? = null,
 ) {
     val isPlayable: Boolean get() = url.isNotBlank() && unavailabilityReason.isNullOrBlank()
 }

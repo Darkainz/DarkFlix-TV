@@ -227,7 +227,7 @@ class MovixApi internal constructor(
                 .header("Accept", "text/html")
                 .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
                 .header("Referer", "https://movix.ninja/")
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+                .header("User-Agent", VIDZY_USER_AGENT)
                 .build(),
         )?.second ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.movix_vidzy_player_unavailable)))
         val directUrl = extractVidzyHls(page) ?: return ProviderResult.Failure(
@@ -248,6 +248,8 @@ class MovixApi internal constructor(
                 headers = mapOf(
                     "Referer" to embedUrl,
                     "Origin" to embedOrigin,
+                    // The client the link was given to, and checked with, is the one that plays it.
+                    "User-Agent" to VIDZY_USER_AGENT,
                 ),
                 resolverKey = null,
                 navigationAllowedHosts = emptySet(),
@@ -532,7 +534,7 @@ class MovixApi internal constructor(
                 .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.8")
                 .header("Origin", requestOrigin)
                 .header("Referer", referer)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+                .header("User-Agent", VIDZY_USER_AGENT)
                 .build(),
             readBody = false,
         )
@@ -572,7 +574,7 @@ class MovixApi internal constructor(
             .header("Accept", "*/*")
             .header("Origin", origin)
             .header("Referer", referer)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36")
+            .header("User-Agent", VIDZY_USER_AGENT)
             .build()
 
     private fun firstPlaylistEntry(playlist: String): String? =
@@ -1178,6 +1180,10 @@ class MovixApi internal constructor(
     private fun JsonArray?.orEmpty(): List<JsonElement> = this?.toList().orEmpty()
 
     private companion object {
+        /** Client that reads a Vidzy page, checks its stream and plays it. */
+        const val VIDZY_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36"
+
         const val TAG = "DarkFlixMovix"
         const val DETAILS_TIMEOUT_MS = 4_000L
         const val LOOKUP_CALL_TIMEOUT_MS = 15_000L

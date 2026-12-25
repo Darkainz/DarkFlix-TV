@@ -44,6 +44,13 @@ object StreamMedia {
         }
     }
 
+    /** Content of a valid subtitle file of type [mimeType] with nothing in it. */
+    fun emptySubtitles(mimeType: String): String = when (mimeType) {
+        MIME_VTT -> "WEBVTT\n\n"
+        MIME_TTML -> "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body/></tt>"
+        else -> "\n"
+    }
+
     /**
      * Whether [url] may be loaded. Native streams accept http (a media server on the local network)
      * and https; web embeds require https. Every other scheme (file, content, javascript...) is refused.

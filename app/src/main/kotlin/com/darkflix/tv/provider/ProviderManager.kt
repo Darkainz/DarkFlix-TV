@@ -404,8 +404,14 @@ class ProviderManager(
         if (source.resolverKey == null) return ProviderResult.Success(source)
         val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
         val resolver = provider as? ResolvableStreams ?: return ProviderResult.Success(source)
-        return call(provider, STREAM_TIMEOUT_MILLIS) { resolver.resolve(source) }
+        return when (val result = call(provider, STREAM_TIMEOUT_MILLIS) { resolver.resolve(source) }) {
+            is ProviderResult.Success -> ProviderResult.Success(result.value.copy(unresolved = source))
+            else -> result
+        }
     }
+
+    /** A new link for [source], already resolved once; null when its provider has no way to give one. */
+    suspend fun renew(source: StreamSource): ProviderResult<StreamSource>? = source.unresolved?.let { resolve(it) }
 
     suspend fun clearCache() = cache.clear()
 
