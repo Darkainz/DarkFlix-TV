@@ -17,6 +17,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -31,6 +32,7 @@ import com.darkflix.tv.playback.FallbackResult
 import com.darkflix.tv.playback.Media3Tracks
 import com.darkflix.tv.playback.PlaybackErrors
 import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.playback.PlaybackRecovery
 import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
@@ -55,7 +57,9 @@ import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.VideoPictureProfiles
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -211,6 +215,10 @@ class PlayerViewModel internal constructor(
 
     /** The move to another source in progress; only one runs at a time. */
     private var fallbackJob: Job? = null
+
+    /** Recoveries in a row that did not hold, and the source they are about (see [PlaybackRecovery]). */
+    private var recoveryAttempts = 0
+    private var recoveringSource: String? = null
 
     /** The app is in the background: nothing may start playing. */
     private var stopped = false
@@ -385,7 +393,66 @@ class PlayerViewModel internal constructor(
     fun retry() {
         val request = _state.value.request ?: return
         retriedSource = startedKey(request)
-        load(request, lastPositionMs, resetTries = false)
+        recoveryAttempts = 0
+        if (handedOver || fallbackJob?.isActive == true) return
+        if (request.source.unresolved == null) {
+            load(request, lastPositionMs, resetTries = false)
+        } else {
+            reload(request, PlaybackRecovery.Step(delayMs = 0L, renewLink = true))
+        }
+    }
+
+    /**
+     * The server refused the stream being played: tries to carry on with the same source, behind the
+     * buffering wheel, before anything is said to the viewer. False when there is nothing left to try.
+     */
+    private fun recover(request: PlaybackRequest, error: PlaybackException, httpStatus: Int?): Boolean {
+        if (!attached || !PlaybackRecovery.handles(error.errorCode) || !isOnline()) return false
+        val started = hasStarted(request)
+        // Before its first picture, another source (or the page the stream came from) is the better answer.
+        val hasOtherWay = pageOf(request) != null || SourceFallback.hasNext(request, triedSources + request.source.key)
+        if (!started && hasOtherWay) return false
+        val key = startedKey(request)
+        if (recoveringSource != key) recoveryAttempts = 0
+        recoveringSource = key
+        val step = PlaybackRecovery.next(recoveryAttempts, httpStatus, started) ?: return false
+        recoveryAttempts++
+        Log.i(TAG, "Stream refused; recovery $recoveryAttempts in ${step.delayMs}ms, renewLink=${step.renewLink}")
+        reload(request, step)
+        return true
+    }
+
+    /** Loads the source of [request] again where it stopped, playing or paused as the viewer left it. */
+    private fun reload(request: PlaybackRequest, step: PlaybackRecovery.Step) {
+        _state.update { it.copy(error = null, isBuffering = true) }
+        fallbackJob = viewModelScope.launch {
+            delay(step.delayMs)
+            val captured = pageOf(request)
+            // A captured stream gets its new link from its page, which is captured again.
+            val next = if (step.renewLink && captured != null) captured else request.copy(source = linkFor(request.source, step))
+            if (handedOver) return@launch
+            // A captured stream belongs to its page: the session keeps the page.
+            if (step.renewLink || captured == null) capturedFrom = null
+            if (capturedFrom == null) sessions.replace(sessionKey, next)
+            // The stopped player still takes the viewer's seeks and pauses.
+            val stoppedPlayer = _player.value
+            val position = stoppedPlayer?.currentPosition?.takeIf { it > 0L } ?: lastPositionMs
+            val play = stoppedPlayer?.playWhenReady ?: true
+            // This job ends here: load() must not cancel it.
+            fallbackJob = null
+            // A quality the viewer imposed gives way when it is the one being refused: another often answers.
+            load(next, position, resetTries = false, play = play, anyQuality = recoveryAttempts > 1)
+        }
+    }
+
+    /** The web page the stream of [request] was captured from, if it was. */
+    private fun pageOf(request: PlaybackRequest): PlaybackRequest? =
+        capturedFrom?.takeIf { it.source.key == request.source.key && it.episode == request.episode }
+
+    /** [source] with a new link when [step] asks for one and the provider has one, or as it is. */
+    private suspend fun linkFor(source: StreamSource, step: PlaybackRecovery.Step): StreamSource {
+        if (!step.renewLink) return source
+        return (providerManager.renew(source) as? ProviderResult.Success)?.value ?: source
     }
 
     /** Resolves the next untried alternative and continues from the same position. */
@@ -578,7 +645,13 @@ class PlayerViewModel internal constructor(
 
     // ------------------------------------------------------------ loading
 
-    private fun load(request: PlaybackRequest, startPositionMs: Long, resetTries: Boolean) {
+    private fun load(
+        request: PlaybackRequest,
+        startPositionMs: Long,
+        resetTries: Boolean,
+        play: Boolean = true,
+        anyQuality: Boolean = false,
+    ) {
         if (handedOver) return
         if (resetTries) triedSources = emptySet()
         savePolicy.reset()
@@ -599,7 +672,7 @@ class PlayerViewModel internal constructor(
                 durationMs = 0L,
                 videoHeight = null,
                 qualities = emptyList(),
-                selectedQuality = preferences.settings.value.maxVideoHeight,
+                selectedQuality = preferences.settings.value.maxVideoHeight.takeUnless { anyQuality },
                 audioOptions = emptyList(),
                 subtitleOptions = emptyList(),
                 activeVideoEnhancement = VideoEnhancement.OFF,
@@ -647,13 +720,13 @@ class PlayerViewModel internal constructor(
         }
         player.trackSelectionParameters = Media3Tracks.withPlan(
             player.trackSelectionParameters,
-            TrackPreferencePlan.from(preferences.settings.value),
+            TrackPreferencePlan.from(preferences.settings.value).let { if (anyQuality) it.copy(maxVideoHeight = null) else it },
         )
         player.playbackParameters = PlaybackParameters(_state.value.speed)
         player.setMediaSource(engine.createMediaSource(request.source, streamClient), lastPositionMs)
         player.prepare()
         // A source found while the app is in the background waits for the viewer.
-        player.playWhenReady = !stopped
+        player.playWhenReady = play && !stopped
         startTicker()
         startWatchdog(request)
     }
@@ -741,6 +814,7 @@ class PlayerViewModel internal constructor(
                 val healthy = _state.value.error == null && player.playbackState != Player.STATE_IDLE
                 if (healthy && player.isPlaying) {
                     playedMs += TICK_MS
+                    if (playedMs >= PlaybackRecovery.RECOVERED_AFTER_MS) recoveryAttempts = 0
                     if (!successRecorded && playedMs >= SUCCESS_AFTER_MS) {
                         successRecorded = true
                         _state.value.request?.source?.let { source ->
@@ -771,7 +845,9 @@ class PlayerViewModel internal constructor(
             if (_player.value !== owner) return
             _state.update {
                 it.copy(
-                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    // A refused stream stops the player while the same source is being loaded again.
+                    isBuffering = playbackState == Player.STATE_BUFFERING ||
+                        (playbackState == Player.STATE_IDLE && fallbackJob?.isActive == true),
                     isEnded = playbackState == Player.STATE_ENDED,
                     durationMs = owner.duration.coerceAtLeast(0L),
                 )
@@ -815,6 +891,7 @@ class PlayerViewModel internal constructor(
                 .take(MAX_LOGGED_CAUSES)
                 .joinToString("->") { it::class.java.simpleName.ifBlank { it::class.java.name } }
                 .ifBlank { "none" }
+            val refusal = httpRefusal(error)
             val format = enhancementFormat
             Log.w(
                 TAG,
@@ -823,7 +900,8 @@ class PlayerViewModel internal constructor(
                     "effectConfigured=$enhancementPipelineConfigured; " +
                     "format=${format?.width ?: -1}x${format?.height ?: -1}; " +
                     "transfer=${format?.colorInfo?.colorTransfer ?: "unknown"}; " +
-                    "positionMs=$position; causes=$causeTypes",
+                    "positionMs=$position; http=${refusal?.responseCode ?: "none"}; " +
+                    "refused=${refusal?.let(::refusedResource) ?: "none"}; causes=$causeTypes",
             )
             if (
                 enhancementPipelineConfigured &&
@@ -845,9 +923,10 @@ class PlayerViewModel internal constructor(
             // This source is already being replaced: its late errors change nothing.
             if (fallbackJob?.isActive == true) return
             saveProgress(forced = true)
-            val embed = capturedFrom
             val current = _state.value.request
-            if (embed != null && current != null && embed.source.key == current.source.key && embed.episode == current.episode) {
+            val embed = current?.let(::pageOf)
+            if (current != null && recover(current, error, refusal?.responseCode)) return
+            if (embed != null) {
                 // The captured stream did not play (expired token, refused headers): show the page instead.
                 capturedFrom = null
                 captureDisabledKey = embed.source.key
@@ -868,6 +947,18 @@ class PlayerViewModel internal constructor(
                 if (canTryNext) nextSource()
             }
         }
+    }
+
+    private fun httpRefusal(error: PlaybackException): HttpDataSource.InvalidResponseCodeException? =
+        generateSequence<Throwable>(error.cause) { it.cause }
+            .take(MAX_LOGGED_CAUSES)
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+
+    /** Host and file type only: the full address carries the viewer's token. */
+    private fun refusedResource(refusal: HttpDataSource.InvalidResponseCodeException): String {
+        val uri = refusal.dataSpec.uri
+        return "${uri.host}/*.${uri.lastPathSegment.orEmpty().substringAfterLast('.', "")}"
     }
 
     private fun analyticsListenerFor(owner: ExoPlayer) = object : AnalyticsListener {

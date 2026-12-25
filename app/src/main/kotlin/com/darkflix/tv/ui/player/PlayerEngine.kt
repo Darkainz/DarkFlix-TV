@@ -2,12 +2,15 @@ package com.darkflix.tv.ui.player
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.darkflix.tv.playback.ImageFramingRemover
@@ -51,12 +54,19 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
         val httpFactory = OkHttpDataSource.Factory(client)
             .setDefaultRequestProperties(source.headers)
         // HLS segments stored inside image files carry marker blocks Media3 cannot parse: they are left out.
-        val dataSourceFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
+        val videoFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
             DataSource.Factory { ImageUnframingDataSource(httpFactory.createDataSource()) }
         } else {
             httpFactory
         }
-        val subtitles = StreamMedia.playableSubtitles(source).mapIndexed { index, track ->
+        val subtitleTracks = StreamMedia.playableSubtitles(source)
+        val subtitleTypes = subtitleTracks.associate { Uri.parse(it.url) to StreamMedia.subtitleMimeType(it) }
+        val dataSourceFactory: DataSource.Factory = if (subtitleTypes.isEmpty()) {
+            videoFactory
+        } else {
+            DataSource.Factory { OptionalSubtitleDataSource(videoFactory.createDataSource(), subtitleTypes) }
+        }
+        val subtitles = subtitleTracks.mapIndexed { index, track ->
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
                 .setId("${Media3Tracks.EXTERNAL_SUBTITLE_ID_PREFIX}$index")
                 .setMimeType(StreamMedia.subtitleMimeType(track))
@@ -74,6 +84,43 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
 
     override fun createMediaSession(player: ExoPlayer, id: String): MediaSession? =
         runCatching { MediaSession.Builder(appContext, player).setId(id).build() }.getOrNull()
+}
+
+/**
+ * [upstream], except that a subtitle file its server refuses reads as an empty one: Media3 would otherwise
+ * stop the whole video for it. [subtitleTypes] gives the MIME type of each subtitle file.
+ */
+@OptIn(UnstableApi::class)
+private class OptionalSubtitleDataSource(
+    private val upstream: DataSource,
+    private val subtitleTypes: Map<Uri, String>,
+) : DataSource by upstream {
+    private var empty: ByteArrayDataSource? = null
+
+    override fun open(dataSpec: DataSpec): Long = try {
+        upstream.open(dataSpec)
+    } catch (refused: HttpDataSource.InvalidResponseCodeException) {
+        val type = subtitleTypes[dataSpec.uri] ?: throw refused
+        Log.w("DarkFlixPlayer", "Subtitles left out: http=${refused.responseCode}; host=${dataSpec.uri.host}")
+        runCatching { upstream.close() }
+        val source = ByteArrayDataSource(StreamMedia.emptySubtitles(type).toByteArray())
+        empty = source
+        source.open(dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build())
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        (empty ?: upstream).read(buffer, offset, length)
+
+    override fun getUri(): Uri? = (empty ?: upstream).uri
+
+    // Java default method: delegation does not forward it.
+    override fun getResponseHeaders(): Map<String, List<String>> = (empty ?: upstream).responseHeaders
+
+    override fun close() {
+        val source = empty
+        empty = null
+        if (source != null) source.close() else upstream.close()
+    }
 }
 
 /**
