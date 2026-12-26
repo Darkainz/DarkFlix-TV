@@ -25,6 +25,16 @@ internal fun parseLienUrl(json: String): String? {
     return value.takeIf(::isHttpUrl)
 }
 
+private val READER_NAME = Regex(""""([^"\s]+\.[^"\s]+)"\s*:\s*\{\s*"nom"\s*:\s*"([^"\\]+)"""")
+
+/**
+ * Names the season page gives its readers, by host (`"ansembed.net":{"nom":"Vidmoly",...}`). Hosts change
+ * often and mean nothing to the viewer; a host the page does not name keeps its address.
+ */
+internal fun parseReaderNames(html: String): Map<String, String> =
+    READER_NAME.findAll(html).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
+        .filterValues { it.isNotEmpty() }
+
 /** True for an absolute http(s) URL with a host. */
 internal fun isHttpUrl(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
@@ -57,12 +67,7 @@ class AnimeSamaPlaybackProvider(
             ?.getOrNull(1)
             .orEmpty()
 
-        val hostNames = mutableMapOf<String, String>()
-        Regex(""""([^"]+)"\s*:\s*\["([^"]+)"""")
-            .findAll(epsMeta)
-            .forEach { match ->
-                hostNames[match.groupValues[1]] = match.groupValues[2]
-            }
+        val hostNames = parseReaderNames(html)
 
         val episodeIndex = (episodeNumber - 1).coerceAtLeast(0)
         val readers = mutableListOf<PlayerOption>()
@@ -83,7 +88,7 @@ class AnimeSamaPlaybackProvider(
             val referenceId = references.getOrNull(episodeIndex) ?: continue
             val hosts = epsMetaHostList(epsMeta, referenceId)
             val sourceHost = hosts.firstOrNull() ?: continue
-            val sourceName = hostNames[sourceHost] ?: sourceHost
+            val sourceName = hostNames[sourceHost.lowercase()] ?: sourceHost
 
             readers += PlayerOption(
                 id = "reader-$readerIndex-$referenceId",

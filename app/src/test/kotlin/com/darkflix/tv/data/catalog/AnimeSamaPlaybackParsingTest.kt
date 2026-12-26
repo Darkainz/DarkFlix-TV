@@ -20,6 +20,20 @@ class AnimeSamaPlaybackParsingTest {
     }
 
     @Test
+    fun readsTheReaderNamesOfTheSeasonPage() {
+        val html = """
+            var epsMeta = {"32908":["ansembed.net"],"32919":["voe.sx"]};
+            var hebergeursInfos = {"ansembed.net":{"nom":"Vidmoly","pub":1,"hd":true},
+              "vidhigh-play.com":{"nom":"Earnvids","pub":2,"hd":true},"voe.sx":{"nom":"VOE","pub":2,"hd":false}};
+        """
+        assertEquals(
+            mapOf("ansembed.net" to "Vidmoly", "vidhigh-play.com" to "Earnvids", "voe.sx" to "VOE"),
+            parseReaderNames(html),
+        )
+        assertTrue(parseReaderNames("""var epsMeta = {"1":["ansembed.net"]};""").isEmpty())
+    }
+
+    @Test
     fun acceptsPlainHttp() {
         assertEquals("http://cdn.example.com/a.mp4", parseLienUrl("""{"u":"http:\/\/cdn.example.com\/a.mp4"}"""))
     }

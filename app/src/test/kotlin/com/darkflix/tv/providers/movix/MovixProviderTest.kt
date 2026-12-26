@@ -813,6 +813,18 @@ class MovixProviderTest {
     }
 
     @Test
+    fun `a page that only relays may send on to its player`() = runTest {
+        val sources = movieSources { path ->
+            if (!path.startsWith("/api/fstream/movie/603")) return@movieSources null
+            """{"players":{"VFF":[{"url":"https://trakx.lol/moon2/newPlayer.php?id=1","player":"Filmoon"},
+               {"url":"https://other.example/e/abcd1234","player":"Other"}]}}"""
+        }.associateBy { it.label }
+
+        assertEquals(setOf("trakx.lol", "bysebuho.com"), sources.getValue("Movix · FStream · Filmoon").navigationAllowedHosts)
+        assertEquals(setOf("other.example"), sources.getValue("Movix · FStream · Other").navigationAllowedHosts)
+    }
+
+    @Test
     fun `Vodix sources open its own player page`() = runTest {
         val sources = movieSources { path ->
             if (!path.startsWith("/api/vodix/movie/603")) return@movieSources null

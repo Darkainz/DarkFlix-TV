@@ -27,6 +27,7 @@ import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -166,6 +167,9 @@ class SourcesViewModel(
                 attempts++
                 when (val resolved = providerManager.resolve(candidate)) {
                     is ProviderResult.Success -> {
+                        // A web page that shows nothing hands over to the next one: those must be alive too.
+                        // The checks started together and have the same short limit, so little is left to wait.
+                        if (candidate.kind == StreamKind.WEB_EMBED) checks.values.awaitAll()
                         checks.values.forEach { it.cancel() }
                         val rest = ranked.filter { !it.sameAs(candidate) && it.key !in failed && it.key !in dead }
                         openSession(target, resolved.value, rest, auto = true)

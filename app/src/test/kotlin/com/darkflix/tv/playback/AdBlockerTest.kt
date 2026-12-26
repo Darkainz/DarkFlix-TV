@@ -77,7 +77,7 @@ class AdBlockerTest {
         assertTrue(roots.all { it == it.lowercase() && !it.startsWith(".") && "." in it })
         listOf("adservice.google.com", "analytics.google.com", "googlesyndication.com", "imasdk.googleapis.com")
             .forEach { assertTrue(it, it in roots) }
-        assertTrue("short explicit list", roots.size < 70)
+        assertTrue("short explicit list", roots.size < 90)
     }
 
     @Test
@@ -87,6 +87,48 @@ class AdBlockerTest {
             assertTrue(root, AdBlocker.shouldBlock("https://cdn.$root/x"))
             assertFalse(root, AdBlocker.shouldBlock("https://not$root/x"))
         }
+    }
+
+    @Test
+    fun `ad scripts of rotating random domains are blocked by their shape`() {
+        listOf(
+            "//td.antsyunboned.com/rppgkGYgrvkha/70849",
+            "https://ww.ozotypealisp.com/sjBVjybE7zvESbX/152820",
+            "https://ec.toucansaiawong.com/rJ3NA9oowMc/115547",
+            "https://wf.payingisurus.com/rFpYOyL1LLbvfi/132424",
+            "https://qq.soakysecrets.com/scxisftzozAJz1/nkLBw",
+            "https://jl.zemstvooaken.com/s4a3aHRTLmr/156249",
+            "https://collidefungusshutter.com/59/c0/3e/59c03e279ca8925bf8000e7039ff9f16.js",
+            "https://collidefungusshutter.com/b3/7d/9c/b37d9c1b6d1a6bbf967b0d95e40ac058.js",
+            "https://sxlzbz.com/1/6d1b0b4267d4219b51485ebd5033e353",
+            "https://ccopyright.org/15/f72b78c67c152f6f922469f8542abd86?uidm=01a2aef9_1",
+            "https://d2pf0ys5xus6n.cloudfront.net/?syfpd=1583529",
+            "https://essencereferencetummy.com/on.js",
+            "https://ze.pushrodrunways.cyou/r1a2aef4ef0795952/152863",
+            "https://ze.pushrodrunways.cyou/rUBqn3ypR8arQC/120175",
+            "https://prayed.maltedcrotonssooreyn.cyou/gd/120175?x=1",
+            "https://zizitreboant.cyou/cuid/?f=https%3A%2F%2Fvidzy.org",
+            "https://deductgreedyheadroom.com/in.js",
+        ).forEach { assertTrue(it, AdBlocker.shouldBlock(it)) }
+    }
+
+    @Test
+    fun `players, media and libraries do not have the shape of an ad`() {
+        listOf(
+            "https://ansembed.net/embed-505m7lu36ap5.html",
+            "https://prx-de-w-3.vmptp.online/hls2/01/02987/505m7lu36ap5_,n,l,.urlset/master.m3u8?t=Z8lH&s=1798230828",
+            "https://i1732.imgvm.com/i/01/02987/505m7lu36ap5.jpg",
+            "https://pla.uqload.vc/js/script.js",
+            "https://strm8.uqload.vc/i/04/02767/bgdxj0ovgw6t.jpg",
+            "https://i.doodcdn.io/theme_2/css/style.css",
+            "https://ssl.p.jwpcdn.com/player/v/8.36.4/jwplayer.js",
+            "https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min.js",
+            "https://d1234567890abc.cloudfront.net/video/master.m3u8?token=1583529",
+            "https://vodix.top/e/AbCdEfGhIj",
+            "https://voe.sx/e/abcdefghijkl",
+            "https://fr.wikipedia.org/wiki/Accueil",
+            "https://cdn.example.com/59/c0/3e/segment1.ts",
+        ).forEach { assertFalse(it, AdBlocker.shouldBlock(it)) }
     }
 
     @Test

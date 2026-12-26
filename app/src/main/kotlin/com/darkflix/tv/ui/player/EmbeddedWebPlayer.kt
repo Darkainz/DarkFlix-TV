@@ -67,6 +67,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.playback.AdBlockCounter
 import com.darkflix.tv.playback.AdBlocker
+import com.darkflix.tv.playback.DeadLink
 import com.darkflix.tv.playback.CapturedStream
 import com.darkflix.tv.playback.EmbedHardening
 import com.darkflix.tv.playback.StreamCapturer
@@ -231,12 +232,16 @@ fun EmbeddedWebPlayer(
             val start = SystemClock.elapsedRealtime()
             // When a video first showed, as seen by the checks below.
             var videoAt = if (remote.sawVideo) start else 0L
+            // A page that itself says its file is gone, twice in a row, has nothing to be waited for.
+            var goneSeen = 0
             // A page showing a video may be running an advert before the film: it is given longer, and a video
             // that shows up late (even while the next source is prepared) still earns a fair wait of its own.
             val silent = {
                 val now = SystemClock.elapsedRealtime()
                 if (remote.sawVideo && videoAt == 0L) videoAt = now
-                val deadline = if (videoAt == 0L) {
+                val deadline = if (videoAt == 0L && goneSeen >= 2) {
+                    start
+                } else if (videoAt == 0L) {
                     start + SILENT_EMBED_TIMEOUT_MS
                 } else {
                     maxOf(start + HELD_EMBED_TIMEOUT_MS, videoAt + SILENT_EMBED_TIMEOUT_MS)
@@ -255,6 +260,12 @@ fun EmbeddedWebPlayer(
             var askedWithVideo: Boolean? = null
             while (askedWithVideo != true) {
                 delay(1_000L)
+                if (!remote.sawVideo) {
+                    holder.webView?.evaluateJavascript(DeadLink.SHOWN_TEXT_SCRIPT) { shown ->
+                        // Handed back as a quoted string: its line breaks are escaped.
+                        goneSeen = if (DeadLink.saysGone(shown.orEmpty().replace("\\n", " "))) goneSeen + 1 else 0
+                    }
+                }
                 val stuck = silent() // also notes when a video first shows
                 if (askedWithVideo == remote.sawVideo || !stuck) continue
                 askedWithVideo = remote.sawVideo
@@ -321,7 +332,8 @@ fun EmbeddedWebPlayer(
                         webViewClient = RestrictedClient(
                             capturer = if (currentOnStreamCaptured != null) StreamCapturer(url, settings.userAgentString) else null,
                             onStreamCaptured = { found -> currentOnStreamCaptured?.invoke(found) },
-                            allowedHosts = navigationHosts,
+                            pageUrl = url,
+                            navigationHosts = navigationHosts,
                             adBlockEnabled = { currentAdBlockEnabled },
                             onAdBlocked = { blockedCount = blockedCounter.increment() },
                             onLoaded = { pageLoaded = true },
@@ -818,7 +830,8 @@ private class FullscreenChromeClient(
 private class RestrictedClient(
     private val capturer: StreamCapturer?,
     private val onStreamCaptured: (CapturedStream) -> Unit,
-    private val allowedHosts: Set<String>,
+    private val pageUrl: String,
+    navigationHosts: Set<String>,
     private val adBlockEnabled: () -> Boolean,
     private val onAdBlocked: () -> Unit,
     private val onLoaded: () -> Unit,
@@ -827,6 +840,18 @@ private class RestrictedClient(
     private val onRendererGone: () -> Unit,
 ) : WebViewClient() {
     private var pageShown = false
+
+    /** Grows with the address the host serves its page from today. */
+    private var allowedHosts = navigationHosts
+    private var mirrors = 0
+
+    /** A host that sends from one old address to the next, a dozen times, takes longer than the page may load. */
+    private fun followMirror(target: String) {
+        val host = StreamMedia.mirrorHost(pageUrl, target) ?: return
+        if (host in allowedHosts || mirrors >= MAX_MIRRORS) return
+        mirrors++
+        allowedHosts = allowedHosts + host
+    }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
         if (url != "about:blank") pageShown = true
@@ -848,6 +873,7 @@ private class RestrictedClient(
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val target = request.url.toString()
+        if (request.isForMainFrame) followMirror(target)
         // Before Android 7 a redirect cannot be told apart from another navigation: the timeout stays in charge.
         val redirect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && request.isRedirect
         if (StreamMedia.isDeadEndRedirect(allowedHosts, target, request.isForMainFrame, redirect, pageShown) ||
@@ -903,6 +929,7 @@ private fun emptyResponse(): WebResourceResponse =
     WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
 private const val DEFAULT_TIMEOUT_MS = 15_000L
+private const val MAX_MIRRORS = 3
 
 /**
  * Long enough for a page that checks the browser, shows an advert or waits to be clicked: pages that play

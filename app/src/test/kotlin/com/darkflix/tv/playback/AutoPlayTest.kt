@@ -9,6 +9,7 @@ import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.ui.player.SourcesViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -163,6 +164,39 @@ class AutoPlayTest {
         assertEquals("alive", request.source.id)
         assertEquals(listOf("spare"), request.alternatives.map { it.id })
         assertTrue(memory.failures.isEmpty())
+    }
+
+    @Test
+    fun `lecture auto keeps no gone page among the next sources, even one slow to answer`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val manager = managerOf(
+            FakeStreamProvider(
+                "a",
+                streamsFor = {
+                    listOf("alive", "gone-slow", "spare").map {
+                        source("a", it, kind = StreamKind.WEB_EMBED).copy(resolverKey = null)
+                    }
+                },
+            ),
+        )
+        val sessions = PlaybackSessionStore()
+        val viewModel = SourcesViewModel(
+            movie.id, null, null, manager, library, sessions,
+            preferredLanguage = { null },
+            isDeadLink = {
+                if (it.id == "gone-slow") delay(2_000)
+                it.id.startsWith("gone")
+            },
+        )
+        advanceUntilIdle()
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+
+        val request = sessions.get(viewModel.state.value.playSessionKey!!)!!
+        assertEquals("alive", request.source.id)
+        assertEquals(listOf("spare"), request.alternatives.map { it.id })
     }
 
     @Test

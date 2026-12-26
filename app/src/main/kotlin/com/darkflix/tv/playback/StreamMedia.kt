@@ -3,6 +3,7 @@ package com.darkflix.tv.playback
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.provider.SubtitleTrack
+import com.darkflix.tv.core.isPrivateOrLocalHost
 import java.net.URI
 import java.util.Locale
 
@@ -99,6 +100,24 @@ object StreamMedia {
         val target = normalizeHost(uri.host) ?: return false
         return allowedHosts.mapNotNull(::normalizeHost).any { hostMatches(target, it) }
     }
+
+    /**
+     * The host [targetUrl] when it is the same video page as [pageUrl] on another address, else null. Some
+     * hosts (VOE, Mixdrop) answer on a fixed address and send on to the one in use that day, keeping the path
+     * and its video code; an ad never does.
+     */
+    fun mirrorHost(pageUrl: String, targetUrl: String): String? {
+        val page = runCatching { URI(pageUrl.trim()) }.getOrNull() ?: return null
+        val target = runCatching { URI(targetUrl.trim()) }.getOrNull() ?: return null
+        if (target.scheme?.lowercase(Locale.ROOT) != "https" || target.userInfo != null || !isDefaultHttpsPort(target.port)) {
+            return null
+        }
+        val path = target.path?.trimEnd('/') ?: return null
+        if (path != page.path?.trimEnd('/') || !VIDEO_CODE.matches(path.substringAfterLast('/').removeSuffix(".html"))) return null
+        return normalizeHost(target.host)?.takeUnless { isPrivateOrLocalHost(it) }
+    }
+
+    private val VIDEO_CODE = Regex("(embed-)?(?=[A-Za-z]*[0-9])[A-Za-z0-9]{8,64}")
 
     /**
      * Whether refusing this navigation leaves the embed with nothing to show: the server is redirecting the

@@ -1094,7 +1094,9 @@ class MovixApi internal constructor(
         val headers = if (kind != StreamKind.WEB_EMBED && host != null) {
             mapOf("Referer" to "${uri.scheme}://$host/")
         } else emptyList<Pair<String, String>>().toMap()
-        val navigationHosts = if (kind == StreamKind.WEB_EMBED && host != null) setOf(host) else emptySet()
+        val navigationHosts = if (kind == StreamKind.WEB_EMBED && host != null) {
+            setOf(host) + RELAY_HOSTS[host].orEmpty()
+        } else emptySet()
         val resolverKey = if (kind == StreamKind.WEB_EMBED &&
             host?.contains("vidzy", ignoreCase = true) == true
         ) cleanUrl else null
@@ -1183,6 +1185,9 @@ class MovixApi internal constructor(
         /** Client that reads a Vidzy page, checks its stream and plays it. */
         const val VIDZY_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36"
+
+        /** Pages that only send on to the player of another host, which the embed must be let through to. */
+        val RELAY_HOSTS = mapOf("trakx.lol" to setOf("bysebuho.com"))
 
         const val TAG = "DarkFlixMovix"
         const val DETAILS_TIMEOUT_MS = 4_000L
