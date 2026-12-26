@@ -12,6 +12,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * ("stats.g.doubleclick.net" matches "doubleclick.net", "notdoubleclick.net" does not). Matching is
  * case-insensitive and tolerates a trailing dot, a port, user info and any path or query.
  *
+ * Networks that rotate random domains are recognised by the shape of their script addresses instead
+ * (see [AD_SHAPES]).
+ *
  * The list is deliberately small, explicit and compiled in: no remote list is downloaded. It is only
  * applied to the sub-resources and navigations of the embed WebView, never to native playback or to
  * the content providers' own API calls. Blocked URLs are never logged.
@@ -87,6 +90,30 @@ object AdBlocker {
         // Push-notification bait and fake browser prompts injected over some embed players.
         "wriestgarrick.com",
         "exflectsulpha.com",
+        // Ad scripts of the free video hosts, some of them pornographic.
+        "llvpn.com",
+        "uqcdn-ad.com",
+        "fastchunk.net",
+        "acscdn.com",
+        "fozekikikiminu.com",
+        "runative-syndicate.com",
+        "rtmark.net",
+        "usrpubtrck.com",
+        "uuidksinc.net",
+        "pxltag.com",
+        "nresystems.com",
+        "yamaexchange.com",
+        "cruzswim.org",
+        "luugy.com",
+        "flushpersist.com",
+        "portalfluently.com",
+        "protrafficinspector.com",
+        "realizationnewestfangs.com",
+        "adsco.re",
+        "blockadsnot.com",
+        "xadsmart.com",
+        "ntwkbc21.com",
+        "ntwkbc42.com",
         // Measurement and analytics.
         "scorecardresearch.com",
         "moatads.com",
@@ -95,8 +122,39 @@ object AdBlocker {
         "chartbeat.net",
     )
 
-    /** Whether [url] (absolute or protocol-relative) points to a blocked host. Relative or invalid URLs are never blocked. */
-    fun shouldBlock(url: String): Boolean = hostOf(url)?.let(::isBlockedHost) ?: false
+    /**
+     * Shapes of the script addresses of ad networks that change their random domain every few days, which
+     * no list of hosts can follow. Each is strict enough to leave players, media and libraries alone: the
+     * whole address after the scheme has to match.
+     */
+    private val AD_SHAPES = listOf(
+        // xx.randomword.com/AbCdEfGhIjKl/123456
+        Regex("[a-z]{2}\\.[a-z]{8,}\\.[a-z]{2,6}/(?=[a-zA-Z0-9]*[A-Z0-9])[a-zA-Z0-9]{10,24}/(\\d{4,7}|[a-zA-Z]{5})/?"),
+        // word.randomword.cyou/gd/123456 and randomword.cyou/cuid/?...
+        Regex("([a-z]+\\.)?[a-z]{8,}\\.cyou/(gd/\\d{4,7}|cuid/).*"),
+        // randomword.com/ab/cd/ef/abcdef<26 more hexadecimal digits>.js
+        Regex("[a-z0-9.-]+/([0-9a-f]{2})/([0-9a-f]{2})/([0-9a-f]{2})/\\1\\2\\3[0-9a-f]{26}\\.js"),
+        // randomword.com/1/<32 hexadecimal digits>
+        Regex("[a-z]+\\.[a-z]{2,6}/\\d{1,2}/[0-9a-f]{32}(\\?.*)?"),
+        // dxxxxxxxxxxxxx.cloudfront.net/?abcde=1234567
+        Regex("d[a-z0-9]{10,16}\\.cloudfront\\.net/\\?[a-z]{4,6}=\\d{5,8}"),
+        // threerandomwords.com/on.js
+        Regex("[a-z]{16,}\\.com/(on|in)\\.js"),
+    )
+
+    /**
+     * Whether [url] (absolute or protocol-relative) points to a blocked host or has the shape of an ad
+     * script. Relative or invalid URLs are never blocked.
+     */
+    fun shouldBlock(url: String): Boolean = hostOf(url)?.let(::isBlockedHost) == true || hasAdShape(url)
+
+    private fun hasAdShape(url: String): Boolean {
+        val address = url.trim().substringAfter("//", "")
+        return address.length in 1..MAX_AD_ADDRESS && AD_SHAPES.any { it.matches(address) }
+    }
+
+    /** Ad script addresses are short; the long ones of video segments are not worth looking at. */
+    private const val MAX_AD_ADDRESS = 400
 
     /** Whether [host] is a blocked root or one of its subdomains. */
     fun isBlockedHost(host: String): Boolean {

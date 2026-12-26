@@ -2,6 +2,8 @@ package com.darkflix.tv.ui.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -13,11 +15,15 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.darkflix.tv.playback.ConnectionSpeed
 import com.darkflix.tv.playback.ImageFramingRemover
 import com.darkflix.tv.provider.StreamKind
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.playback.Media3Tracks
 import com.darkflix.tv.playback.VideoEnhancementCapability
@@ -46,7 +52,10 @@ internal interface PlayerEngine {
 @OptIn(UnstableApi::class)
 internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngine {
 
-    override fun createPlayer(): ExoPlayer = ExoPlayer.Builder(appContext).build()
+    override fun createPlayer(): ExoPlayer = ExoPlayer.Builder(appContext)
+        .setBandwidthMeter(sharedMeter(appContext))
+        .setTrackSelector(DefaultTrackSelector(appContext, adaptiveSelection()))
+        .build()
 
     override fun supportsVideoEffects(): Boolean = VideoEnhancementCapability.isSupported(appContext)
 
@@ -84,6 +93,39 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
 
     override fun createMediaSession(player: ExoPlayer, id: String): MediaSession? =
         runCatching { MediaSession.Builder(appContext, player).setId(id).build() }.getOrNull()
+
+    private companion object {
+        const val SPEED_PREFS = "darkflix_connection"
+        const val KEY_SPEED = "speed_bps"
+        private var meter: DefaultBandwidthMeter? = null
+
+        /** Media3's own choice of quality, less wary of the speed (see [ConnectionSpeed.BANDWIDTH_FRACTION]). */
+        fun adaptiveSelection() = AdaptiveTrackSelection.Factory(
+            AdaptiveTrackSelection.DEFAULT_MIN_DURATION_FOR_QUALITY_INCREASE_MS,
+            AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+            AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
+            ConnectionSpeed.BANDWIDTH_FRACTION,
+        )
+
+        /** One meter for every player, as Media3 does by default, but starting from the speed last measured. */
+        @Synchronized
+        fun sharedMeter(context: Context): DefaultBandwidthMeter = meter ?: run {
+            val prefs = context.getSharedPreferences(SPEED_PREFS, Context.MODE_PRIVATE)
+            val speed = ConnectionSpeed(
+                load = { prefs.getLong(KEY_SPEED, 0L) },
+                save = { prefs.edit().putLong(KEY_SPEED, it).apply() },
+            )
+            DefaultBandwidthMeter.Builder(context)
+                .apply { speed.initial()?.let { setInitialBitrateEstimate(it) } }
+                .build()
+                .also { created ->
+                    created.addEventListener(Handler(Looper.getMainLooper())) { _, bytes, estimate ->
+                        speed.onMeasured(bytes, estimate)
+                    }
+                    meter = created
+                }
+        }
+    }
 }
 
 /**

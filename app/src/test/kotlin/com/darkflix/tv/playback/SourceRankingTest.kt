@@ -4,6 +4,7 @@ import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.SubtitleTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -142,6 +143,24 @@ class SourceRankingTest {
         assertFalse(deadEnd(elsewhere, mainFrame = false))
         assertFalse(deadEnd(elsewhere, redirect = false))
         assertFalse(deadEnd(elsewhere, shown = true))
+    }
+
+    @Test
+    fun `the same video on another address of its host is followed, nothing else is`() {
+        val page = "https://voe.example/e/tras9z1vspqn"
+        assertEquals("mirror.example", StreamMedia.mirrorHost(page, "https://mirror.example/e/tras9z1vspqn"))
+        assertEquals("mirror.example", StreamMedia.mirrorHost(page, "https://www.mirror.example/e/tras9z1vspqn/?a=1"))
+        assertEquals(
+            "b.example",
+            StreamMedia.mirrorHost("https://a.example/embed-lasa4b4tc6jl.html", "https://b.example/embed-lasa4b4tc6jl.html"),
+        )
+        // An ad, another video, a page without a code, a clear or local address.
+        assertNull(StreamMedia.mirrorHost(page, "https://ads.example/win?v=tras9z1vspqn"))
+        assertNull(StreamMedia.mirrorHost(page, "https://mirror.example/e/zzzz9z1vspqn"))
+        assertNull(StreamMedia.mirrorHost("https://a.example/premium", "https://b.example/premium"))
+        assertNull(StreamMedia.mirrorHost("https://a.example/", "https://b.example/"))
+        assertNull(StreamMedia.mirrorHost(page, "http://mirror.example/e/tras9z1vspqn"))
+        assertNull(StreamMedia.mirrorHost(page, "https://192.168.1.10/e/tras9z1vspqn"))
     }
 
     @Test
