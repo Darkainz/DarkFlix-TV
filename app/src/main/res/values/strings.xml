@@ -8,7 +8,6 @@
     <string name="season_number">Saison %1$d</string>
     <string name="episode_number">Épisode %1$d</string>
     <string name="film">Film</string>
-    <string name="tmdb_attribution">Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB.</string>
     <string name="error_network">Connexion impossible.</string>
     <string name="error_http">Erreur serveur (%1$d).</string>
     <string name="error_parsing">Réponse illisible.</string>
@@ -418,7 +417,6 @@
     <string name="settings_version">Version</string>
     <string name="settings_updates">Mises à jour</string>
     <string name="settings_updates_hint">Appuie pour vérifier si une nouvelle version est publiée.</string>
-    <string name="settings_movie_data">Données de films et séries</string>
     <string name="confirm_clear_cache_title">Vider le cache ?</string>
     <string name="confirm_clear_cache_message">Les données mises en cache seront supprimées et récupérées lors de leur prochaine consultation.</string>
     <string name="confirm_clear">Vider</string>
@@ -468,7 +466,7 @@
     <string name="provider_disabled">Désactivée</string>
     <string name="provider_enabled">Activée</string>
     <string name="provider_enabled_missing">Activée · non renseigné : %1$s</string>
-    <string name="provider_tmdb_description">Catalogue et métadonnées (affiches, casting, saisons). Ce produit utilise l’API TMDB mais n’est ni approuvé ni certifié par TMDB. Nécessite un jeton de lecture.</string>
+    <string name="provider_tmdb_description">Catalogue et métadonnées (affiches, casting, saisons). Nécessite un jeton de lecture.</string>
     <string name="provider_tmdb_token">Jeton de lecture TMDB (v4)</string>
     <string name="provider_tmdb_token_hint">Saisi dans l’application, stocké chiffré</string>
     <string name="provider_kitsu_description">Catalogue et métadonnées d’animes (kitsu.io). Aucune clé requise.</string>

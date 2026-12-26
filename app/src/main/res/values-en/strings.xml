@@ -7,7 +7,6 @@
     <string name="season_number">Season %1$d</string>
     <string name="episode_number">Episode %1$d</string>
     <string name="film">Movie</string>
-    <string name="tmdb_attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
     <string name="error_network">Cannot connect.</string>
     <string name="error_http">Server error (%1$d).</string>
     <string name="error_parsing">Unreadable response.</string>
@@ -417,7 +416,6 @@
     <string name="settings_version">Version</string>
     <string name="settings_updates">Updates</string>
     <string name="settings_updates_hint">Press to check whether a new version is out.</string>
-    <string name="settings_movie_data">Movie and series data</string>
     <string name="confirm_clear_cache_title">Clear the cache?</string>
     <string name="confirm_clear_cache_message">Cached data will be deleted and fetched again the next time it is viewed.</string>
     <string name="confirm_clear">Clear</string>
@@ -467,7 +465,7 @@
     <string name="provider_disabled">Off</string>
     <string name="provider_enabled">On</string>
     <string name="provider_enabled_missing">On · not filled in: %1$s</string>
-    <string name="provider_tmdb_description">Catalogue and metadata (posters, cast, seasons). This product uses the TMDB API but is not endorsed or certified by TMDB. Needs a read token.</string>
+    <string name="provider_tmdb_description">Catalogue and metadata (posters, cast, seasons). Needs a read token.</string>
     <string name="provider_tmdb_token">TMDB read token (v4)</string>
     <string name="provider_tmdb_token_hint">Entered in the app, stored encrypted</string>
     <string name="provider_kitsu_description">Anime catalogue and metadata (kitsu.io). No key needed.</string>

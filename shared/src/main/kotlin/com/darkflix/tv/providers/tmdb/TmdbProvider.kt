@@ -40,8 +40,7 @@ class TmdbProvider internal constructor(
         capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.CATALOG, ProviderCapability.METADATA),
         supportedTypes = MediaType.entries.toSet(),
         metadataPriority = 100,
-        description = "Catalogue et métadonnées (affiches, casting, saisons). Ce produit utilise l’API TMDB " +
-            "mais n’est ni approuvé ni certifié par TMDB. Nécessite un jeton de lecture.",
+        description = "Catalogue et métadonnées (affiches, casting, saisons). Nécessite un jeton de lecture.",
         descriptionKey = Texts.provider_tmdb_description,
         configFields = listOf(
             ProviderConfigField(
