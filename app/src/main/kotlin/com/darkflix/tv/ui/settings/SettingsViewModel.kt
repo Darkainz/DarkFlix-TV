@@ -2,9 +2,9 @@ package com.darkflix.tv.ui.settings
 
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.AppLanguage
-import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.playback.PlayerSettings
 import com.darkflix.tv.playback.VideoEnhancement
@@ -133,14 +133,14 @@ class SettingsViewModel(
 
     fun updatePlayerSettings(transform: (PlayerSettings) -> PlayerSettings) = updatePlayer(transform)
 
-    fun clearCache() = launchWithMessage(AppStrings.get(R.string.settings_cache_cleared)) { providerManager.clearCache() }
+    fun clearCache() = launchWithMessage(AppStrings.get(Texts.settings_cache_cleared)) { providerManager.clearCache() }
 
-    fun clearHistory() = launchWithMessage(AppStrings.get(R.string.settings_history_cleared)) {
+    fun clearHistory() = launchWithMessage(AppStrings.get(Texts.settings_history_cleared)) {
         library.clearHistory()
         library.clearRecentlyViewed()
     }
 
-    fun clearSearchHistory() = launchWithMessage(AppStrings.get(R.string.settings_searches_cleared)) {
+    fun clearSearchHistory() = launchWithMessage(AppStrings.get(Texts.settings_searches_cleared)) {
         library.clearSearchHistory()
     }
 
@@ -150,20 +150,20 @@ class SettingsViewModel(
 
     private fun launchWithMessage(success: String, action: suspend () -> Unit) {
         viewModelScope.launch {
-            message.value = if (attempt { action() }.isSuccess) success else AppStrings.get(R.string.settings_action_failed)
+            message.value = if (attempt { action() }.isSuccess) success else AppStrings.get(Texts.settings_action_failed)
         }
     }
 
     companion object {
         private const val STOP_TIMEOUT_MILLIS = 5_000L
-        val TOKEN_SAVED_MESSAGE: String get() = AppStrings.get(R.string.settings_token_saved)
-        val TOKEN_REMOVED_MESSAGE: String get() = AppStrings.get(R.string.settings_token_removed)
-        val STORE_ERROR_MESSAGE: String get() = AppStrings.get(R.string.settings_store_error)
-        val TMDB_TOKEN_SET: String get() = AppStrings.get(R.string.settings_token_set)
-        val TMDB_TOKEN_HINT: String get() = AppStrings.get(R.string.settings_token_hint)
+        val TOKEN_SAVED_MESSAGE: String get() = AppStrings.get(Texts.settings_token_saved)
+        val TOKEN_REMOVED_MESSAGE: String get() = AppStrings.get(Texts.settings_token_removed)
+        val STORE_ERROR_MESSAGE: String get() = AppStrings.get(Texts.settings_store_error)
+        val TMDB_TOKEN_SET: String get() = AppStrings.get(Texts.settings_token_set)
+        val TMDB_TOKEN_HINT: String get() = AppStrings.get(Texts.settings_token_hint)
 
-        val AD_BLOCK_TITLE: String get() = AppStrings.get(R.string.settings_ad_block)
-        val AD_BLOCK_HINT: String get() = AppStrings.get(R.string.settings_ad_block_hint)
+        val AD_BLOCK_TITLE: String get() = AppStrings.get(Texts.settings_ad_block)
+        val AD_BLOCK_HINT: String get() = AppStrings.get(Texts.settings_ad_block_hint)
 
         /** The "Langue" tab, in order: each language named in itself, then the device language. */
         val APP_LANGUAGES: List<AppLanguage> = listOf(AppLanguage.FRENCH, AppLanguage.ENGLISH, AppLanguage.SYSTEM)
@@ -172,18 +172,18 @@ class SettingsViewModel(
         fun toggleAdBlock(settings: PlayerSettings): PlayerSettings = settings.copy(adBlockEnabled = !settings.adBlockEnabled)
 
         val LANGUAGE_CHOICES: List<Choice<String?>> get() = listOf(
-            Choice(AppStrings.get(R.string.choice_default), null),
-            Choice(AppStrings.get(R.string.lang_french), "fr"),
-            Choice(AppStrings.get(R.string.lang_english), "en"),
-            Choice(AppStrings.get(R.string.lang_spanish), "es"),
-            Choice(AppStrings.get(R.string.lang_german), "de"),
-            Choice(AppStrings.get(R.string.lang_italian), "it"),
-            Choice(AppStrings.get(R.string.lang_portuguese), "pt"),
-            Choice(AppStrings.get(R.string.lang_japanese), "ja"),
+            Choice(AppStrings.get(Texts.choice_default), null),
+            Choice(AppStrings.get(Texts.lang_french), "fr"),
+            Choice(AppStrings.get(Texts.lang_english), "en"),
+            Choice(AppStrings.get(Texts.lang_spanish), "es"),
+            Choice(AppStrings.get(Texts.lang_german), "de"),
+            Choice(AppStrings.get(Texts.lang_italian), "it"),
+            Choice(AppStrings.get(Texts.lang_portuguese), "pt"),
+            Choice(AppStrings.get(Texts.lang_japanese), "ja"),
         )
 
         val QUALITY_CHOICES: List<Choice<Int?>> get() = listOf(
-            Choice(AppStrings.get(R.string.quality_auto), null),
+            Choice(AppStrings.get(Texts.quality_auto), null),
             Choice("1080p", 1080),
             Choice("720p", 720),
             Choice("480p", 480),
@@ -223,7 +223,7 @@ class SettingsViewModel(
             return ProviderSettingsUi(
                 id = status.info.id,
                 name = status.info.displayName,
-                description = status.info.descriptionRes.takeIf { it != 0 }?.let { AppStrings.get(it) }
+                description = status.info.descriptionKey?.let { AppStrings.get(it) }
                     ?: status.info.description,
                 enabled = status.enabled,
                 fields = fields,
@@ -232,19 +232,19 @@ class SettingsViewModel(
         }
 
         private fun statusLine(enabled: Boolean, fields: List<ConfigFieldUi>): String {
-            if (!enabled) return AppStrings.get(R.string.provider_disabled)
+            if (!enabled) return AppStrings.get(Texts.provider_disabled)
             val missing = fields.filterNot { it.isSet }.map { it.field.label }
             return if (missing.isEmpty()) {
-                AppStrings.get(R.string.provider_enabled)
+                AppStrings.get(Texts.provider_enabled)
             } else {
-                AppStrings.get(R.string.provider_enabled_missing, missing.joinToString(", "))
+                AppStrings.get(Texts.provider_enabled_missing, missing.joinToString(", "))
             }
         }
 
         /** Label and hint in the app language when the source gives resources for them. */
         private fun ProviderConfigField.localized(): ProviderConfigField = copy(
-            label = labelRes.takeIf { it != 0 }?.let { AppStrings.get(it) } ?: label,
-            hint = hintRes.takeIf { it != 0 }?.let { AppStrings.get(it) } ?: hint,
+            label = labelKey?.let { AppStrings.get(it) } ?: label,
+            hint = hintKey?.let { AppStrings.get(it) } ?: hint,
         )
     }
 }

@@ -1,7 +1,7 @@
 package com.darkflix.tv.playback
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
@@ -41,7 +41,7 @@ class PlaybackTargetLoader(
         if (season == null) {
             media = providerManager.details(known, enrich = false).getOrNull()?.let { mergeSeasons(known, it) } ?: known
             season = findSeason(media, seasonId, episodeId)
-                ?: return PlaybackTargetResult.EpisodeNotFound(AppStrings.get(R.string.season_not_found))
+                ?: return PlaybackTargetResult.EpisodeNotFound(AppStrings.get(Texts.season_not_found))
         }
         if (episodeId == null) return PlaybackTargetResult.Found(PlaybackTarget(media, season, null))
 
@@ -54,7 +54,7 @@ class PlaybackTargetLoader(
             }
         }
         val episode = episodes.firstOrNull { it.id == episodeId }
-            ?: return PlaybackTargetResult.EpisodeNotFound(AppStrings.get(R.string.episode_not_found))
+            ?: return PlaybackTargetResult.EpisodeNotFound(AppStrings.get(Texts.episode_not_found))
         val completeSeason = season.copy(episodes = episodes)
         val completeMedia = media.copy(seasons = media.seasons.map { if (it.id == completeSeason.id) completeSeason else it })
         return PlaybackTargetResult.Found(PlaybackTarget(completeMedia, completeSeason, episode))

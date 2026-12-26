@@ -1,7 +1,7 @@
 package com.darkflix.tv.data.search
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.catalog.AnimeSamaCatalogSearchSource
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaDetails
@@ -149,7 +149,7 @@ class AnimeSearchRepository(
         emit(
             AnimeSearchState(
                 AnimeSearchPhase.SEARCHING_KITSU,
-                message = AppStrings.get(R.string.animesearch_searching),
+                message = AppStrings.get(Texts.animesearch_searching),
             ),
         )
 
@@ -166,7 +166,7 @@ class AnimeSearchRepository(
                 if (catalogFailed != null) {
                     AnimeSearchState(
                         phase = AnimeSearchPhase.ERROR,
-                        message = AppStrings.get(R.string.animesearch_no_answer),
+                        message = AppStrings.get(Texts.animesearch_no_answer),
                         failure = catalogFailed.error.toAnimeSamaFailure(),
                     )
                 } else {
@@ -209,7 +209,7 @@ class AnimeSearchRepository(
             emit(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.COMPLETE,
-                    message = AppStrings.get(R.string.animesearch_no_match),
+                    message = AppStrings.get(Texts.animesearch_no_match),
                 ),
             )
             return@flow
@@ -225,7 +225,7 @@ class AnimeSearchRepository(
             AnimeSearchState(
                 phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
                 candidates = candidateStates.values.toList(),
-                message = AppStrings.get(R.string.animesearch_identified),
+                message = AppStrings.get(Texts.animesearch_identified),
             ),
         )
 
@@ -272,7 +272,7 @@ class AnimeSearchRepository(
             AnimeSearchState(
                 phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
                 candidates = candidateStates.values.toList(),
-                message = AppStrings.get(R.string.animesearch_checking_matches),
+                message = AppStrings.get(Texts.animesearch_checking_matches),
             ),
         )
 
@@ -311,7 +311,7 @@ class AnimeSearchRepository(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.ERROR,
                     candidates = failed.values.toList(),
-                    message = AppStrings.get(R.string.animesearch_check_failed),
+                    message = AppStrings.get(Texts.animesearch_check_failed),
                     failure = catalogError.toAnimeSamaFailure(),
                 ),
             )
@@ -333,9 +333,9 @@ class AnimeSearchRepository(
                     phase = AnimeSearchPhase.COMPLETE,
                     candidates = candidateStates.values.toList(),
                     message = if (catalogEntries.isEmpty()) {
-                        AppStrings.get(R.string.animesearch_not_on_animesama)
+                        AppStrings.get(Texts.animesearch_not_on_animesama)
                     } else {
-                        AppStrings.get(R.string.animesearch_not_reliable)
+                        AppStrings.get(Texts.animesearch_not_reliable)
                     },
                 ),
             )
@@ -367,7 +367,7 @@ class AnimeSearchRepository(
                         AnimeSearchState(
                             phase = AnimeSearchPhase.ERROR,
                             candidates = candidateStates.values.toList(),
-                            message = AppStrings.get(R.string.animesearch_page_unverified),
+                            message = AppStrings.get(Texts.animesearch_page_unverified),
                             failure = notFound.toAnimeSamaFailure(),
                         ),
                     )
@@ -383,7 +383,7 @@ class AnimeSearchRepository(
                     AnimeSearchState(
                         phase = AnimeSearchPhase.ERROR,
                         candidates = candidateStates.values.toList(),
-                        message = AppStrings.get(R.string.animesearch_check_failed),
+                        message = AppStrings.get(Texts.animesearch_check_failed),
                         failure = failure.toAnimeSamaFailure(),
                     ),
                 )
@@ -411,7 +411,7 @@ class AnimeSearchRepository(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
                     candidates = candidateStates.values.toList(),
-                    message = AppStrings.get(R.string.animesearch_in_progress),
+                    message = AppStrings.get(Texts.animesearch_in_progress),
                 ),
             )
         }
@@ -455,7 +455,7 @@ class AnimeSearchRepository(
             AnimeSearchState(
                 phase = AnimeSearchPhase.COMPLETE,
                 candidates = candidateStates.values.distinctBy(::candidateKey),
-                message = AppStrings.get(R.string.animesearch_done),
+                message = AppStrings.get(Texts.animesearch_done),
             ),
         )
     }
@@ -492,7 +492,7 @@ class AnimeSearchRepository(
     private fun directMatchOnlyState(match: AnimeSamaSlugMatch) = AnimeSearchState(
         phase = AnimeSearchPhase.COMPLETE,
         candidates = listOf(match.toCandidate()),
-        message = AppStrings.get(R.string.animesearch_confirmed),
+        message = AppStrings.get(Texts.animesearch_confirmed),
     )
 
     private suspend fun loadKitsuResults(query: String): List<KitsuMetadata> {

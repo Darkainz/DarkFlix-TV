@@ -1,7 +1,7 @@
 package com.darkflix.tv.data.catalog
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.core.isPrivateOrLocalHost
 import com.darkflix.tv.domain.model.PlayerAvailability
 import com.darkflix.tv.domain.model.PlayerMode
@@ -92,10 +92,10 @@ class AnimeSamaPlaybackProvider(
 
             readers += PlayerOption(
                 id = "reader-$readerIndex-$referenceId",
-                label = AppStrings.get(R.string.animesama_reader_label, readerIndex, sourceName),
+                label = AppStrings.get(Texts.animesama_reader_label, readerIndex, sourceName),
                 availability = PlayerAvailability.AVAILABLE,
                 mode = PlayerMode.EMBEDDED_WEB,
-                statusNote = AppStrings.get(R.string.animesama_reader_note),
+                statusNote = AppStrings.get(Texts.animesama_reader_note),
                 sourceName = sourceName,
                 referenceId = referenceId,
                 language = seasonLanguage(seasonUrl),

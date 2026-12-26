@@ -1,7 +1,7 @@
 package com.darkflix.tv.ui.components
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 
 /**
  * State of one loadable piece of a screen (a whole screen, a home row, a season...).
@@ -22,7 +22,7 @@ fun <T> List<T>.toUiState(): UiState<List<T>> = if (isEmpty()) UiState.Empty els
 val <T> UiState<T>.dataOrNull: T? get() = (this as? UiState.Content<T>)?.data
 
 /** Generic message for unexpected failures, in the app language (never shows technical details to the user). */
-val GENERIC_ERROR_MESSAGE: String get() = AppStrings.get(R.string.generic_error)
+val GENERIC_ERROR_MESSAGE: String get() = AppStrings.get(Texts.generic_error)
 
 /**
  * Runs [block] and wraps its outcome; [kotlinx.coroutines.CancellationException] always propagates so

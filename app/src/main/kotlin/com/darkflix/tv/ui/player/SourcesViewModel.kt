@@ -1,13 +1,13 @@
 package com.darkflix.tv.ui.player
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.darkflix.tv.core.AppContainer
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.playback.HttpDeadLinkChecker
@@ -105,7 +105,7 @@ class SourcesViewModel(
         searchJob = viewModelScope.launch {
             when (val result = loader.load(mediaId, seasonId, episodeId)) {
                 PlaybackTargetResult.MediaNotFound -> _state.update {
-                    it.copy(loadingTarget = false, targetError = AppStrings.get(R.string.sources_title_not_found))
+                    it.copy(loadingTarget = false, targetError = AppStrings.get(Texts.sources_title_not_found))
                 }
                 is PlaybackTargetResult.EpisodeNotFound -> _state.update {
                     it.copy(loadingTarget = false, targetError = result.message)
@@ -177,12 +177,12 @@ class SourcesViewModel(
                     }
                     is ProviderResult.Failure -> {
                         if (!isOnline()) {
-                            _state.update { it.copy(resolvingKey = null, resolveError = AppStrings.get(R.string.no_internet)) }
+                            _state.update { it.copy(resolvingKey = null, resolveError = AppStrings.get(Texts.no_internet)) }
                             return@launch
                         }
                         if (isValidated()) memory.recordFailure(candidate)
                         failed += candidate.key
-                        lastError = AppStrings.get(R.string.provider_failure, candidate.label, resolved.error.message)
+                        lastError = AppStrings.get(Texts.provider_failure, candidate.label, resolved.error.message)
                     }
                     ProviderResult.Unsupported -> failed += candidate.key
                 }
@@ -191,7 +191,7 @@ class SourcesViewModel(
             _state.update {
                 it.copy(
                     resolvingKey = null,
-                    resolveError = lastError ?: AppStrings.get(R.string.sources_none_prepared),
+                    resolveError = lastError ?: AppStrings.get(Texts.sources_none_prepared),
                 )
             }
         }
@@ -239,10 +239,10 @@ class SourcesViewModel(
                     auto = false,
                 )
                 is ProviderResult.Failure -> _state.update {
-                    it.copy(resolvingKey = null, resolveError = AppStrings.get(R.string.provider_failure, source.label, resolved.error.message))
+                    it.copy(resolvingKey = null, resolveError = AppStrings.get(Texts.provider_failure, source.label, resolved.error.message))
                 }
                 ProviderResult.Unsupported -> _state.update {
-                    it.copy(resolvingKey = null, resolveError = AppStrings.get(R.string.source_not_supported, source.label))
+                    it.copy(resolvingKey = null, resolveError = AppStrings.get(Texts.source_not_supported, source.label))
                 }
             }
         }

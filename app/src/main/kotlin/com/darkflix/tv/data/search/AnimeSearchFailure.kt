@@ -1,7 +1,7 @@
 package com.darkflix.tv.data.search
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import kotlinx.serialization.SerializationException
 import java.io.InterruptedIOException
@@ -26,27 +26,27 @@ fun Throwable.toAnimeSamaFailure(): AnimeSearchFailure = when (this) {
     is AnimeSamaHttpException -> AnimeSearchFailure(
         kind = AnimeSearchFailureKind.HTTP,
         message = when {
-            statusCode == 429 -> AppStrings.get(R.string.animesama_too_many)
-            statusCode >= 500 -> AppStrings.get(R.string.animesama_server_error, statusCode)
-            else -> AppStrings.get(R.string.animesama_refused, statusCode)
+            statusCode == 429 -> AppStrings.get(Texts.animesama_too_many)
+            statusCode >= 500 -> AppStrings.get(Texts.animesama_server_error, statusCode)
+            else -> AppStrings.get(Texts.animesama_refused, statusCode)
         },
         httpStatus = statusCode,
     )
     is InterruptedIOException -> AnimeSearchFailure(
         AnimeSearchFailureKind.TIMEOUT,
-        AppStrings.get(R.string.animesama_timeout),
+        AppStrings.get(Texts.animesama_timeout),
     )
     is UnknownHostException -> AnimeSearchFailure(
         AnimeSearchFailureKind.NETWORK,
-        AppStrings.get(R.string.animesama_unknown_host),
+        AppStrings.get(Texts.animesama_unknown_host),
     )
     is SerializationException -> AnimeSearchFailure(
         AnimeSearchFailureKind.PARSING,
-        AppStrings.get(R.string.animesama_parsing),
+        AppStrings.get(Texts.animesama_parsing),
     )
     else -> AnimeSearchFailure(
         AnimeSearchFailureKind.NETWORK,
-        AppStrings.get(R.string.animesama_network),
+        AppStrings.get(Texts.animesama_network),
     )
 }
 
@@ -60,4 +60,4 @@ internal fun Throwable.toKitsuFailure(): AnimeSearchFailure {
     return AnimeSearchFailure(kind, KITSU_UNAVAILABLE)
 }
 
-internal val KITSU_UNAVAILABLE: String get() = AppStrings.get(R.string.kitsu_unavailable)
+internal val KITSU_UNAVAILABLE: String get() = AppStrings.get(Texts.kitsu_unavailable)

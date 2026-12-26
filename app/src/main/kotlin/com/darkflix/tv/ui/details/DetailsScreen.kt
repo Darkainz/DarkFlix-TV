@@ -6,6 +6,7 @@ import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.ui.components.alignToViewportTop
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.offset
@@ -612,9 +613,9 @@ private fun SourcesLine(names: List<String>) {
 private fun mediaEyebrow(media: Media): String {
     return when {
         media.type == MediaType.ANIME ->
-            AppStrings.get(if (media.isPlayableDirectly) R.string.eyebrow_film_anime else R.string.eyebrow_series_anime)
-        media.isPlayableDirectly -> AppStrings.get(R.string.eyebrow_film)
-        else -> AppStrings.get(R.string.eyebrow_type, media.type.label.uppercase())
+            AppStrings.get(if (media.isPlayableDirectly) Texts.eyebrow_film_anime else Texts.eyebrow_series_anime)
+        media.isPlayableDirectly -> AppStrings.get(Texts.eyebrow_film)
+        else -> AppStrings.get(Texts.eyebrow_type, media.type.label.uppercase())
     }
 }
 

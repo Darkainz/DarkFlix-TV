@@ -1,7 +1,7 @@
 package com.darkflix.tv.ui.components
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
@@ -58,12 +58,12 @@ fun resolvePlayAction(media: Media, progress: List<WatchProgress>): PlayAction {
     if (media.isPlayableDirectly) {
         val movieProgress = progress.firstOrNull { it.episodeNumber == null } ?: progress.maxByOrNull { it.updatedAt }
         val resumable = movieProgress != null && !movieProgress.completed && movieProgress.resumePositionMs > 0
-        return PlayAction(AppStrings.get(if (resumable) R.string.play_resume else R.string.play_start), PlayTarget.Sources(media.id), isResume = resumable)
+        return PlayAction(AppStrings.get(if (resumable) Texts.play_resume else Texts.play_start), PlayTarget.Sources(media.id), isResume = resumable)
     }
     val latest = progress.filter { it.episodeNumber != null }.maxByOrNull { it.updatedAt }
     if (latest != null && !latest.completed) {
         val code = MediaFormat.episodeCode(latest.seasonNumber, latest.episodeNumber)
-        val label = code?.let { AppStrings.get(R.string.play_resume_episode, it) } ?: AppStrings.get(R.string.play_resume)
+        val label = code?.let { AppStrings.get(Texts.play_resume_episode, it) } ?: AppStrings.get(Texts.play_resume)
         val target = if (latest.episodeId != null) {
             PlayTarget.Sources(media.id, latest.seasonId, latest.episodeId)
         } else {
@@ -77,18 +77,18 @@ fun resolvePlayAction(media: Media, progress: List<WatchProgress>): PlayAction {
             val (season, episode) = next
             PlayAction(
                 MediaFormat.episodeCode(season.number, episode.number)
-                    ?.let { AppStrings.get(R.string.play_episode, it) } ?: AppStrings.get(R.string.play_start),
+                    ?.let { AppStrings.get(Texts.play_episode, it) } ?: AppStrings.get(Texts.play_start),
                 PlayTarget.Sources(media.id, season.id, episode.id),
             )
         } else {
-            PlayAction(AppStrings.get(R.string.play_continue), PlayTarget.Episodes(media.id, latest.seasonId))
+            PlayAction(AppStrings.get(Texts.play_continue), PlayTarget.Episodes(media.id, latest.seasonId))
         }
     }
     val firstSeason = media.seasons.firstOrNull { it.number > 0 } ?: media.seasons.firstOrNull()
-        ?: return PlayAction(AppStrings.get(R.string.play_start), PlayTarget.Episodes(media.id))
+        ?: return PlayAction(AppStrings.get(Texts.play_start), PlayTarget.Episodes(media.id))
     val firstEpisode = firstSeason.episodes.firstOrNull()
-        ?: return PlayAction(AppStrings.get(R.string.play_start), PlayTarget.Episodes(media.id, firstSeason.id))
-    return PlayAction(AppStrings.get(R.string.play_start), PlayTarget.Sources(media.id, firstSeason.id, firstEpisode.id))
+        ?: return PlayAction(AppStrings.get(Texts.play_start), PlayTarget.Episodes(media.id, firstSeason.id))
+    return PlayAction(AppStrings.get(Texts.play_start), PlayTarget.Sources(media.id, firstSeason.id, firstEpisode.id))
 }
 
 /** The loaded episode following [progress], possibly in the next season, or null when unknown. */

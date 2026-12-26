@@ -3,6 +3,7 @@ package com.darkflix.tv.ui.player
 import com.darkflix.tv.core.AppStrings
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.ui.theme.isTv
 import com.darkflix.tv.ui.theme.LocalFormFactor
 import androidx.compose.runtime.rememberUpdatedState
@@ -118,9 +119,9 @@ internal fun PlayerTopBar(onBack: () -> Unit, sourceLabel: String? = null) {
 private fun playerEpisodeLabel(season: Season?, episode: Episode?): String {
     val seasonNumber = season?.number ?: episode?.seasonNumber
     return buildList {
-        seasonNumber?.let { add(AppStrings.get(R.string.season_number, it)) }
+        seasonNumber?.let { add(AppStrings.get(Texts.season_number, it)) }
         episode?.let {
-            add(AppStrings.get(R.string.episode_number, it.number))
+            add(AppStrings.get(Texts.episode_number, it.number))
             if (it.title.isNotBlank() && !PlaybackFormatting.isGenericEpisodeTitle(it.title, it.number)) add(it.title.trim())
         }
     }.joinToString(" · ")
@@ -534,7 +535,7 @@ internal fun NoticeBanner(message: String, modifier: Modifier = Modifier) {
     )
 }
 
-internal val CONTROLS_HINT: String get() = AppStrings.get(R.string.player_controls_hint)
+internal val CONTROLS_HINT: String get() = AppStrings.get(Texts.player_controls_hint)
 
 /** Where a touch at [x] falls on a timeline of [width] pixels with [inset] pixels of margin, from 0 to 1. */
 internal fun touchFraction(x: Float, width: Float, inset: Float): Float {

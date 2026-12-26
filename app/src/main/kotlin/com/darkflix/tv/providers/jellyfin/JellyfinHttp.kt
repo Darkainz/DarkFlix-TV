@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.jellyfin
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderResult
 import java.io.IOException
@@ -37,10 +37,10 @@ internal suspend fun OkHttpClient.fetchJson(request: Request, json: Json): Provi
             throw e
         } catch (e: SocketTimeoutException) {
             coroutineContext.ensureActive()
-            ProviderResult.Failure(ProviderError.Timeout(AppStrings.get(R.string.jellyfin_timeout)))
+            ProviderResult.Failure(ProviderError.Timeout(AppStrings.get(Texts.jellyfin_timeout)))
         } catch (e: IOException) {
             coroutineContext.ensureActive()
-            ProviderResult.Failure(ProviderError.Network(AppStrings.get(R.string.jellyfin_unreachable)))
+            ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.jellyfin_unreachable)))
         } catch (e: SerializationException) {
             ProviderResult.Failure(ProviderError.Parsing())
         } catch (e: IllegalArgumentException) {
@@ -51,7 +51,7 @@ internal suspend fun OkHttpClient.fetchJson(request: Request, json: Json): Provi
     }
 
 internal fun httpError(code: Int): ProviderError = when (code) {
-    401, 403 -> ProviderError.Unauthorized(AppStrings.get(R.string.jellyfin_unauthorized))
+    401, 403 -> ProviderError.Unauthorized(AppStrings.get(Texts.jellyfin_unauthorized))
     404 -> ProviderError.NotFound()
     else -> ProviderError.Http(code)
 }

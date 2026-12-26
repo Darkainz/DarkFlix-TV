@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.tmdb
 
-import com.darkflix.tv.R
 import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.CastMember
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.ExternalIds
@@ -104,7 +104,7 @@ internal object TmdbMapper {
             Season(
                 id = "$mediaId:s${it.seasonNumber}",
                 number = it.seasonNumber,
-                title = it.name?.takeIf(String::isNotBlank) ?: AppStrings.get(R.string.season_number, it.seasonNumber),
+                title = it.name?.takeIf(String::isNotBlank) ?: AppStrings.get(Texts.season_number, it.seasonNumber),
                 episodes = emptyList(),
                 providerId = PROVIDER_ID,
                 sourceSeasonNumber = it.seasonNumber,
@@ -117,7 +117,7 @@ internal object TmdbMapper {
     fun toEpisode(episode: TmdbEpisode, season: Season): Episode = Episode(
         id = "${season.id}:e${episode.episodeNumber}",
         number = episode.episodeNumber,
-        title = episode.name?.takeIf(String::isNotBlank) ?: AppStrings.get(R.string.episode_number, episode.episodeNumber),
+        title = episode.name?.takeIf(String::isNotBlank) ?: AppStrings.get(Texts.episode_number, episode.episodeNumber),
         durationMinutes = episode.runtime?.takeIf { it > 0 },
         summary = episode.overview.orEmpty(),
         posterUrl = stillUrl(episode.stillPath),

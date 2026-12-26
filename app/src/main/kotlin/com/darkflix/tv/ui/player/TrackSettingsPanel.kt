@@ -3,6 +3,7 @@ package com.darkflix.tv.ui.player
 import com.darkflix.tv.core.AppStrings
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.playback.AudioEnhancerSettings
 import com.darkflix.tv.playback.VideoFit
 import com.darkflix.tv.playback.VOLUME_BOOSTS_DB
@@ -227,9 +228,9 @@ private fun ImageTab(
         {
             AppStrings.get(
                 when (it) {
-                    VideoEnhancement.OFF -> R.string.video_enhancement_off
-                    VideoEnhancement.STANDARD -> R.string.player_standard
-                    VideoEnhancement.AUTO -> R.string.quality_auto
+                    VideoEnhancement.OFF -> Texts.video_enhancement_off
+                    VideoEnhancement.STANDARD -> Texts.player_standard
+                    VideoEnhancement.AUTO -> Texts.quality_auto
                 },
             )
         },
@@ -261,7 +262,7 @@ private fun AudioTab(
         stringResource(R.string.player_volume_boost),
         VOLUME_BOOSTS_DB,
         settings.volumeBoostDb,
-        { if (it == 0) AppStrings.get(R.string.no) else "+$it dB" },
+        { if (it == 0) AppStrings.get(Texts.no) else "+$it dB" },
     ) { boost ->
         actions.onSettings { it.copy(volumeBoostDb = boost) }
     }
@@ -336,7 +337,7 @@ private fun PlaybackTab(state: PlayerUiState, actions: TrackSettingsActions, set
             }
         }
     }
-    ChoiceSection(stringResource(R.string.player_step), SEEK_STEPS_SECONDS, settings.seekStepSeconds, { AppStrings.get(R.string.seconds_short, it) }) { step ->
+    ChoiceSection(stringResource(R.string.player_step), SEEK_STEPS_SECONDS, settings.seekStepSeconds, { AppStrings.get(Texts.seconds_short, it) }) { step ->
         actions.onSettings { it.copy(seekStepSeconds = step) }
     }
 }

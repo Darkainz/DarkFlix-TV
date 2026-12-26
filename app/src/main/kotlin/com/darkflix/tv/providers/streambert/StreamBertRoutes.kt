@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.streambert
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.MediaType
 import java.net.URI
 import java.net.URLEncoder
@@ -167,26 +167,26 @@ internal fun unavailableStreamBertReason(
     tmdbConfigured: Boolean,
 ): String = when {
     source == StreamBertSource.HIANIME && identity.type != StreamBertMediaKind.ANIME ->
-        AppStrings.get(R.string.streambert_hianime_anime_only)
+        AppStrings.get(Texts.streambert_hianime_anime_only)
     source == StreamBertSource.KINOHUB && identity.type != StreamBertMediaKind.MOVIE ->
-        AppStrings.get(R.string.streambert_kinohub_movie_only)
+        AppStrings.get(Texts.streambert_kinohub_movie_only)
     source == StreamBertSource.VIDNEST && identity.type == StreamBertMediaKind.MOVIE ->
-        AppStrings.get(R.string.streambert_vidnest_no_movie)
+        AppStrings.get(Texts.streambert_vidnest_no_movie)
     source == StreamBertSource.HIANIME ->
-        AppStrings.get(R.string.streambert_no_route)
+        AppStrings.get(Texts.streambert_no_route)
     identity.type != StreamBertMediaKind.MOVIE && source != StreamBertSource.VIDNEST &&
         (identity.season == null || identity.episode == null || identity.season <= 0 || identity.episode <= 0) ->
-        AppStrings.get(R.string.streambert_no_episode_ids)
+        AppStrings.get(Texts.streambert_no_episode_ids)
     source == StreamBertSource.VIDNEST && identity.type == StreamBertMediaKind.ANIME &&
         (identity.episode == null || identity.episode <= 0) ->
-        AppStrings.get(R.string.streambert_no_episode_id)
+        AppStrings.get(Texts.streambert_no_episode_id)
     source == StreamBertSource.VIDNEST && identity.type == StreamBertMediaKind.ANIME &&
         identity.anilistId.positiveId() == null ->
-        AppStrings.get(R.string.streambert_no_anilist)
+        AppStrings.get(Texts.streambert_no_anilist)
     source == StreamBertSource.DEVIDEOSRC && identity.imdbId.validImdbId() == null ->
-        AppStrings.get(R.string.streambert_no_imdb)
+        AppStrings.get(Texts.streambert_no_imdb)
     source == StreamBertSource.KINOHUB && identity.kinopoiskId.validNumericId() == null ->
-        AppStrings.get(R.string.streambert_no_kinopoisk)
+        AppStrings.get(Texts.streambert_no_kinopoisk)
     identity.tmdbId.positiveId() == null && !tmdbConfigured &&
         source in setOf(
             StreamBertSource.VIDSRC,
@@ -197,7 +197,7 @@ internal fun unavailableStreamBertReason(
             StreamBertSource.FREMBED,
             StreamBertSource.VIDNEST,
         ) ->
-        AppStrings.get(R.string.streambert_needs_tmdb)
+        AppStrings.get(Texts.streambert_needs_tmdb)
     identity.tmdbId.positiveId() == null &&
         source in setOf(
             StreamBertSource.VIDSRC,
@@ -208,8 +208,8 @@ internal fun unavailableStreamBertReason(
             StreamBertSource.FREMBED,
             StreamBertSource.VIDNEST,
         ) ->
-        AppStrings.get(R.string.streambert_no_tmdb_match)
-    else -> AppStrings.get(R.string.streambert_no_route)
+        AppStrings.get(Texts.streambert_no_tmdb_match)
+    else -> AppStrings.get(Texts.streambert_no_route)
 }
 
 private fun Long?.positiveId(): Long? = this?.takeIf { it > 0L }

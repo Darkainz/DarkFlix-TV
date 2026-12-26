@@ -1,7 +1,7 @@
 package com.darkflix.tv.playback
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.provider.SubtitleTrack
 import java.net.URI
 import java.util.Locale
@@ -39,7 +39,7 @@ class StreamCapturer(private val embedUrl: String, private val userAgent: String
                     url = url,
                     headers = headersFor(embedUrl, requestHeaders, userAgent),
                     subtitles = subtitleUrls.mapIndexed { index, subtitle ->
-                        SubtitleTrack(url = subtitle, language = "", label = AppStrings.get(R.string.subtitles_numbered, index + 1))
+                        SubtitleTrack(url = subtitle, language = "", label = AppStrings.get(Texts.subtitles_numbered, index + 1))
                     },
                 )
             }

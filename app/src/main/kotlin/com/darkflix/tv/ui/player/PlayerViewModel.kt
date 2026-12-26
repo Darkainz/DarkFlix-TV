@@ -1,7 +1,6 @@
 package com.darkflix.tv.ui.player
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
 import android.content.Context
 import android.util.Log
 import androidx.annotation.OptIn
@@ -23,6 +22,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.MediaSession
 import com.darkflix.tv.core.AppContainer
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.playback.CapturedStream
 import com.darkflix.tv.playback.ContinuationResult
@@ -483,10 +483,10 @@ class PlayerViewModel internal constructor(
                 is FallbackResult.Exhausted -> {
                     triedSources = result.tried
                     if (keepPage) {
-                        showNotice(AppStrings.get(R.string.player_no_other_source))
+                        showNotice(AppStrings.get(Texts.player_no_other_source))
                         return@launch
                     }
-                    val message = AppStrings.get(R.string.player_no_other_source) +
+                    val message = AppStrings.get(Texts.player_no_other_source) +
                         (result.lastError?.let { " ($it)" } ?: "")
                     _state.update { it.copy(error = PlayerErrorUi(message, canTryNextSource = false)) }
                 }
@@ -503,7 +503,7 @@ class PlayerViewModel internal constructor(
         _state.update { it.copy(error = PlayerErrorUi(message, hasNext)) }
         // A dead embed is skipped on its own: the viewer should not have to press "Source suivante" ten times.
         if (hasNext && online) {
-            showNotice(AppStrings.get(R.string.player_source_unavailable_next))
+            showNotice(AppStrings.get(Texts.player_source_unavailable_next))
             nextSource()
         }
     }
@@ -523,7 +523,7 @@ class PlayerViewModel internal constructor(
             stillSilent().also { silent ->
                 if (silent) {
                     if (isValidated()) sourceMemory.recordFailure(request.source)
-                    showNotice(AppStrings.get(R.string.player_source_wont_start))
+                    showNotice(AppStrings.get(Texts.player_source_wont_start))
                 }
             }
         }
@@ -568,7 +568,7 @@ class PlayerViewModel internal constructor(
             Media3Tracks.withVideoHeight(player.trackSelectionParameters, player.currentTracks, height)
         }
         if (params == null) {
-            showNotice(AppStrings.get(R.string.player_resolution_gone))
+            showNotice(AppStrings.get(Texts.player_resolution_gone))
             return
         }
         player.trackSelectionParameters = params
@@ -580,7 +580,7 @@ class PlayerViewModel internal constructor(
         val player = _player.value ?: return
         val params = Media3Tracks.withTrack(player.trackSelectionParameters, player.currentTracks, TrackKind.AUDIO, key)
         if (params == null) {
-            showNotice(AppStrings.get(R.string.player_audio_gone))
+            showNotice(AppStrings.get(Texts.player_audio_gone))
             return
         }
         player.trackSelectionParameters = params
@@ -598,7 +598,7 @@ class PlayerViewModel internal constructor(
         }
         val params = Media3Tracks.withTrack(player.trackSelectionParameters, player.currentTracks, TrackKind.TEXT, key)
         if (params == null) {
-            showNotice(AppStrings.get(R.string.player_subtitles_gone))
+            showNotice(AppStrings.get(Texts.player_subtitles_gone))
             return
         }
         player.trackSelectionParameters = params
@@ -630,7 +630,7 @@ class PlayerViewModel internal constructor(
                     }
                 }
                 ContinuationResult.NoEpisode -> showNotice(
-                    if (direction == EpisodeDirection.NEXT) AppStrings.get(R.string.player_no_next_episode) else AppStrings.get(R.string.player_no_previous_episode),
+                    if (direction == EpisodeDirection.NEXT) AppStrings.get(Texts.player_no_next_episode) else AppStrings.get(Texts.player_no_previous_episode),
                 )
                 is ContinuationResult.Unavailable -> showNotice(result.message)
             }
@@ -695,7 +695,7 @@ class PlayerViewModel internal constructor(
         }
         if (!StreamMedia.isAllowedUrl(request.source.url, request.source.kind)) {
             releasePlayer()
-            showError(AppStrings.get(R.string.player_stream_refused))
+            showError(AppStrings.get(Texts.player_stream_refused))
             return
         }
         enhancementFormat = null
@@ -753,7 +753,7 @@ class PlayerViewModel internal constructor(
             if (state.request?.source?.key != request.source.key) return@launch
             if (!SourceFallback.hasNext(request, triedSources + request.source.key)) return@launch
             if (isValidated()) sourceMemory.recordFailure(request.source)
-            showNotice(AppStrings.get(R.string.player_source_wont_start))
+            showNotice(AppStrings.get(Texts.player_source_wont_start))
             // Given up: it must neither start late over the next one nor raise errors of its own.
             tickerJob?.cancel()
             releasePlayer()
@@ -916,7 +916,7 @@ class PlayerViewModel internal constructor(
                     preferences.suppressAutomaticEnhancement()
                 }
                 Log.w(TAG, "Experimental video processing failed; retrying without the effect (${error.errorCodeName})")
-                showNotice(AppStrings.get(R.string.player_effect_unavailable_resume))
+                showNotice(AppStrings.get(Texts.player_effect_unavailable_resume))
                 restartNativePlayer(withEnhancement = false)
                 return
             }
@@ -930,7 +930,7 @@ class PlayerViewModel internal constructor(
                 // The captured stream did not play (expired token, refused headers): show the page instead.
                 capturedFrom = null
                 captureDisabledKey = embed.source.key
-                showNotice(AppStrings.get(R.string.player_native_failed))
+                showNotice(AppStrings.get(Texts.player_native_failed))
                 load(embed, lastPositionMs, resetTries = false)
                 return
             }
@@ -1007,7 +1007,7 @@ class PlayerViewModel internal constructor(
             // suspension lasts for this playback, whereas a processing error (above) is remembered for AUTO.
             setEnhancementActive(false, false)
             Log.w(TAG, "Video processing suspended after repeated dropped frames while active; mode=$mode")
-            showNotice(AppStrings.get(R.string.player_enhancement_paused))
+            showNotice(AppStrings.get(Texts.player_enhancement_paused))
             viewModelScope.launch {
                 if (_player.value === owner && enhancementPipelineConfigured) {
                     restartNativePlayer(withEnhancement = false)
@@ -1087,7 +1087,7 @@ class PlayerViewModel internal constructor(
                 preferences.suppressAutomaticEnhancement()
             }
             Log.w(TAG, "Could not configure experimental video processing; continuing without it", error)
-            showNotice(AppStrings.get(R.string.player_effect_unavailable))
+            showNotice(AppStrings.get(Texts.player_effect_unavailable))
             false
         }
     }

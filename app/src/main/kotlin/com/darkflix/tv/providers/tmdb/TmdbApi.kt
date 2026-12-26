@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.tmdb
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.provider.ProviderCache
 import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderResult
@@ -47,7 +47,7 @@ internal class TmdbApi(
             ProviderResult.Unsupported -> return ProviderResult.Unsupported
         }
         val value = decode(body, serializer)
-            ?: return ProviderResult.Failure(ProviderError.Parsing(AppStrings.get(R.string.tmdb_unreadable)))
+            ?: return ProviderResult.Failure(ProviderError.Parsing(AppStrings.get(Texts.tmdb_unreadable)))
         cache.put(key, body, ttlMillis)
         return ProviderResult.Success(value)
     }
