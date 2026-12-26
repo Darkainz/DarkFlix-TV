@@ -417,7 +417,7 @@ private fun StatusLine(state: DetailsUiState) {
             Text(stringResource(R.string.details_updating), style = MaterialTheme.typography.labelMedium, color = Mist)
         }
         state.metadataNote != null ->
-            Text(state.metadataNote, style = MaterialTheme.typography.labelMedium, color = Mist)
+            Text(state.metadataNote.orEmpty(), style = MaterialTheme.typography.labelMedium, color = Mist)
     }
 }
 

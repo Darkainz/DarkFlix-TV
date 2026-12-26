@@ -5,7 +5,7 @@ import com.darkflix.tv.core.Plurals
 import com.darkflix.tv.core.Texts
 
 /** "Recherche sur 3 sources… (12 résultats)". */
-internal fun searchingLabel(phase: SearchPhase.Searching, resultCount: Int): String {
+fun searchingLabel(phase: SearchPhase.Searching, resultCount: Int): String {
     val sources = AppStrings.plural(Plurals.search_source_count, phase.total, phase.total)
     val answered = phase.total - phase.pending
     val progress = if (answered > 0) {

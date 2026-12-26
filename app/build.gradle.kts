@@ -73,10 +73,9 @@ kotlin {
 }
 
 /**
- * Lists the texts of `strings.xml` as Kotlin keys, so code meant to be shared with the desktop app can
- * name a text without Android's `R`. The second file gives each key its Android resource.
+ * Gives each text key of the shared module (`Texts`, `Plurals`) its Android resource.
  */
-abstract class GenerateTextKeys : DefaultTask() {
+abstract class GenerateTextIds : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val strings: RegularFileProperty
@@ -87,37 +86,27 @@ abstract class GenerateTextKeys : DefaultTask() {
     @TaskAction
     fun generate() {
         val root = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(strings.get().asFile).documentElement
-        fun names(tag: String): List<String> {
+        fun ids(map: String, key: String, holder: String, resources: String, tag: String): String {
             val nodes = root.getElementsByTagName(tag)
-            return (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }
+            val names = (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }
+            return "internal val $map: Map<$key, Int> = mapOf(\n" +
+                names.joinToString("") { "    $holder.`$it` to R.$resources.`$it`,\n" } + ")\n"
         }
-        val texts = names("string")
-        val plurals = names("plurals")
         val folder = outputDir.get().asFile.resolve("com/darkflix/tv/core").apply { mkdirs() }
-
-        fun keys(holder: String, type: String, all: List<String>) =
-            "object $holder {\n" + all.joinToString("") { "    val `$it` = $type(\"$it\")\n" } + "}\n"
-        folder.resolve("Texts.kt").writeText(
-            "package com.darkflix.tv.core\n\n" + keys("Texts", "TextKey", texts) + "\n" + keys("Plurals", "PluralKey", plurals),
-        )
-
-        fun ids(name: String, key: String, holder: String, resources: String, all: List<String>) =
-            "internal val $name: Map<$key, Int> = mapOf(\n" +
-                all.joinToString("") { "    $holder.`$it` to R.$resources.`$it`,\n" } + ")\n"
         folder.resolve("AndroidTextIds.kt").writeText(
             "package com.darkflix.tv.core\n\nimport com.darkflix.tv.R\n\n" +
-                ids("androidTextIds", "TextKey", "Texts", "string", texts) + "\n" +
-                ids("androidPluralIds", "PluralKey", "Plurals", "plurals", plurals),
+                ids("androidTextIds", "TextKey", "Texts", "string", "string") + "\n" +
+                ids("androidPluralIds", "PluralKey", "Plurals", "plurals", "plurals"),
         )
     }
 }
 
 androidComponents {
     onVariants { variant ->
-        val textKeys = tasks.register<GenerateTextKeys>("generate${variant.name.replaceFirstChar(Char::uppercase)}TextKeys") {
+        val textIds = tasks.register<GenerateTextIds>("generate${variant.name.replaceFirstChar(Char::uppercase)}TextIds") {
             strings.set(layout.projectDirectory.file("src/main/res/values/strings.xml"))
         }
-        variant.sources.kotlin!!.addGeneratedSourceDirectory(textKeys, GenerateTextKeys::outputDir)
+        variant.sources.kotlin!!.addGeneratedSourceDirectory(textIds, GenerateTextIds::outputDir)
     }
 }
 
@@ -127,6 +116,9 @@ ksp {
 }
 
 dependencies {
+    implementation(project(":shared"))
+    testImplementation(testFixtures(project(":shared")))
+
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
 

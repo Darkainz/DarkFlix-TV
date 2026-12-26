@@ -1,5 +1,14 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.data.local.FavoriteEntity
+import com.darkflix.tv.data.local.LibraryDao
+import com.darkflix.tv.data.local.MediaSnapshotEntity
+import com.darkflix.tv.data.local.RecentlyViewedEntity
+import com.darkflix.tv.data.local.SearchHistoryEntity
+import com.darkflix.tv.data.local.WatchProgressEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -20,7 +29,7 @@ import com.darkflix.tv.provider.TwoLevelProviderCache
 import kotlinx.coroutines.delay
 
 /** Configurable provider for the playback tests. */
-internal class FakeStreamProvider(
+class FakeStreamProvider(
     id: String,
     private val streamDelay: Long = 0,
     private val streamsFor: (StreamRequest) -> List<StreamSource> = { emptyList() },
@@ -60,20 +69,20 @@ internal class FakeStreamProvider(
         }
 }
 
-internal fun managerOf(vararg providers: MediaProvider) = ProviderManager(
+fun managerOf(vararg providers: MediaProvider) = ProviderManager(
     providers = providers.toList(),
     settings = InMemoryProviderSettings(),
     cache = TwoLevelProviderCache(store = null),
     timeoutMillis = 5_000,
 )
 
-internal fun episode(number: Int, season: Int = 1) =
+fun episode(number: Int, season: Int = 1) =
     Episode(id = "s${season}e$number", number = number, title = "Épisode $number", seasonNumber = season)
 
-internal fun season(number: Int = 1, episodes: List<Episode> = emptyList(), providerId: String = "a") =
+fun season(number: Int = 1, episodes: List<Episode> = emptyList(), providerId: String = "a") =
     Season(id = "season-$number", number = number, title = "Saison $number", episodes = episodes, providerId = providerId)
 
-internal fun series(vararg providerIds: String, seasons: List<Season> = emptyList()) = Media(
+fun series(vararg providerIds: String, seasons: List<Season> = emptyList()) = Media(
     id = "tmdb:tv:1",
     title = "Série",
     type = MediaType.SERIES,
@@ -81,7 +90,7 @@ internal fun series(vararg providerIds: String, seasons: List<Season> = emptyLis
     sources = providerIds.map { ProviderRef(it, "item-$it") },
 )
 
-internal fun source(
+fun source(
     providerId: String,
     id: String,
     language: String? = null,
@@ -98,3 +107,42 @@ internal fun source(
     language = language,
     resolverKey = "key-$id",
 )
+
+/** In-memory [LibraryDao] covering what the source picker uses. */
+class FakeLibraryDao : LibraryDao {
+    private val snapshots = mutableMapOf<String, String>()
+    private val progressRows = MutableStateFlow<Map<String, WatchProgressEntity>>(emptyMap())
+    val viewed = mutableListOf<String>()
+
+    override suspend fun upsertSnapshot(item: MediaSnapshotEntity) {
+        snapshots[item.mediaId] = item.payload
+    }
+
+    override suspend fun snapshot(mediaId: String): String? = snapshots[mediaId]
+    override suspend fun snapshots(mediaIds: List<String>): List<String> = mediaIds.mapNotNull(snapshots::get)
+    override fun favoritePayloads(): Flow<List<String>> = flowOf(emptyList())
+    override fun favoriteIds(): Flow<List<String>> = flowOf(emptyList())
+    override suspend fun setFavorite(item: FavoriteEntity) = Unit
+    override suspend fun removeFavorite(mediaId: String) = Unit
+    override suspend fun isFavorite(mediaId: String): Boolean = false
+
+    override suspend fun markViewed(item: RecentlyViewedEntity) {
+        viewed += item.mediaId
+    }
+
+    override fun recentlyViewedPayloads(limit: Int): Flow<List<String>> = flowOf(emptyList())
+    override suspend fun clearRecentlyViewed() = Unit
+
+    override suspend fun upsertProgress(item: WatchProgressEntity) {
+        progressRows.value = progressRows.value + (item.key to item)
+    }
+
+    override suspend fun progress(key: String): WatchProgressEntity? = progressRows.value[key]
+    override fun progressForMedia(mediaId: String): Flow<List<WatchProgressEntity>> = flowOf(emptyList())
+    override fun latestProgressPerMedia(limit: Int): Flow<List<WatchProgressEntity>> = flowOf(emptyList())
+    override suspend fun clearProgressForMedia(mediaId: String) = Unit
+    override suspend fun clearProgress() = Unit
+    override suspend fun recordSearch(item: SearchHistoryEntity) = Unit
+    override fun recentSearches(limit: Int): Flow<List<String>> = flowOf(emptyList())
+    override suspend fun clearSearchHistory() = Unit
+}

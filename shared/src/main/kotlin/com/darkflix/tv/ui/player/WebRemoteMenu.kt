@@ -4,16 +4,16 @@ package com.darkflix.tv.ui.player
  * Remote navigation of the web player's bar. The focus stays on the page (the WebView needs it), so the
  * selection drawn on DarkFlix's buttons is this state, not the Compose focus.
  */
-internal enum class WebButton { PLAY, MUTE, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS }
+enum class WebButton { PLAY, MUTE, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS }
 
-internal enum class WebRow { SUBTITLES, LANGUAGE, AUDIO, SPEED, FIT, STEP, SOURCE }
+enum class WebRow { SUBTITLES, LANGUAGE, AUDIO, SPEED, FIT, STEP, SOURCE }
 
-internal enum class WebKey { UP, DOWN, LEFT, RIGHT, OK, BACK }
+enum class WebKey { UP, DOWN, LEFT, RIGHT, OK, BACK }
 
 /** [button] is the selected button, [row] the selected line of the open settings panel; both null when idle. */
-internal data class WebMenu(val button: WebButton? = null, val row: WebRow? = null)
+data class WebMenu(val button: WebButton? = null, val row: WebRow? = null)
 
-internal sealed interface WebAction {
+sealed interface WebAction {
     data object None : WebAction
     data object Toggle : WebAction
     data object ToggleMute : WebAction
@@ -22,10 +22,10 @@ internal sealed interface WebAction {
     data object ChooseSource : WebAction
 }
 
-internal data class WebStep(val menu: WebMenu, val action: WebAction = WebAction.None)
+data class WebStep(val menu: WebMenu, val action: WebAction = WebAction.None)
 
 /** Null when the key is not the bar's business (Back with nothing open leaves the player). */
-internal fun webMenuKey(menu: WebMenu, key: WebKey, rows: List<WebRow>): WebStep? {
+fun webMenuKey(menu: WebMenu, key: WebKey, rows: List<WebRow>): WebStep? {
     val row = menu.row
     val button = menu.button
     return when {

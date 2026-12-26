@@ -305,14 +305,6 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, appUpdates: AppUpdateM
                                 },
                                 onClick = { appUpdates.checkForUpdates(forcePrompt = true) },
                             )
-                            SettingsRow(
-                                title = stringResource(R.string.settings_movie_data),
-                                description = stringResource(R.string.tmdb_attribution),
-                                modifier = Modifier.onFocusChanged {
-                                    if (it.isFocused) focusedPane = SettingsFocusPane.SETTINGS
-                                },
-                                onClick = {},
-                            )
                         }
                     }
 

@@ -88,6 +88,6 @@ class StoredSourceMemory(
     companion object {
         /** Name of the saved file on every platform. */
         const val FILE_NAME = "darkflix_source_memory"
-        internal const val MAX_ENTRIES = 400
+        const val MAX_ENTRIES = 400
     }
 }
