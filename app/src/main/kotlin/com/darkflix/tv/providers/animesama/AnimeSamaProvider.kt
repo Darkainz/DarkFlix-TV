@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.animesama
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.catalog.AnimeSamaHttpException
 import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
@@ -67,7 +67,7 @@ class AnimeSamaProvider internal constructor(
         // Search chains Kitsu then up to four site requests spaced by 3 s: a cold search needs ~20-30 s.
         timeoutMillis = 60_000L,
         description = "Catalogue d’animes (VOSTFR / VF) : recherche, saisons, épisodes et lecteurs.",
-        descriptionRes = R.string.provider_animesama_description,
+        descriptionKey = Texts.provider_animesama_description,
     )
 
     // ------------------------------------------------------------------ search
@@ -88,7 +88,7 @@ class AnimeSamaProvider internal constructor(
                 // A typed error (Network, Timeout, Http, Parsing) with a French message the search screen shows.
                 ProviderResult.Failure(
                     finalState.failure?.toProviderError()
-                        ?: ProviderError.Network(finalState.message ?: AppStrings.get(R.string.animesama_unavailable)),
+                        ?: ProviderError.Network(finalState.message ?: AppStrings.get(Texts.animesama_unavailable)),
                 )
             } else {
                 ProviderResult.Success(available)
@@ -108,7 +108,7 @@ class AnimeSamaProvider internal constructor(
         return guarded {
             deps.domain?.ensureLoaded()
             loadMedia(ref)?.let { ProviderResult.Success(it) }
-                ?: ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_page_failed)))
+                ?: ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.animesama_page_failed)))
         }
     }
 
@@ -207,7 +207,7 @@ class AnimeSamaProvider internal constructor(
         // A cached season URL may be on a former host: the persisted domain must be known before it is checked.
         deps.domain?.ensureLoaded()
         val seasonUrl = season.sourceUrl?.takeIf(::isAnimeSamaCatalogUrl)
-            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_season_no_source)))
+            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.animesama_season_no_source)))
         if (season.episodes.isNotEmpty()) return ProviderResult.Success(season.episodes)
         return guarded {
             val cacheKey = "$EPISODES_CACHE_PREFIX${context.language().code}:$seasonUrl"
@@ -250,7 +250,7 @@ class AnimeSamaProvider internal constructor(
         return guarded {
             deps.domain?.ensureLoaded()
             val media = loadMedia(ref)
-                ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_page_not_found)))
+                ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.animesama_page_not_found)))
             val wantsFilm = media.isFilm || request.media.isFilm || request.media.type == MediaType.MOVIE
             var season = matchSeasonForRequest(media.seasons, request.season, wantsFilm)
             var episodeNumber = request.episode?.number ?: 1
@@ -349,11 +349,11 @@ class AnimeSamaProvider internal constructor(
     override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
         val rawKey = source.resolverKey ?: return ProviderResult.Success(source)
         val key = ResolverKey.decode(rawKey)
-            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_bad_player)))
+            ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.animesama_bad_player)))
         return guarded {
             val resolved = withContext(Dispatchers.IO) {
                 deps.playback.resolvePlaybackDetailed(key.seasonUrl, key.episodeNumber, key.referenceId)
-            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.animesama_player_unavailable)))
+            } ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.animesama_player_unavailable)))
             val origin = resolved.embedUrl?.let(::originOf)
             val headers = if (origin != null) mapOf("Referer" to "$origin/", "Origin" to origin) else emptyMap()
             ProviderResult.Success(

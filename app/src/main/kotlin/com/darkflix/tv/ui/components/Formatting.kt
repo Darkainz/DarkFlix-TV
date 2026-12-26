@@ -1,7 +1,7 @@
 package com.darkflix.tv.ui.components
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
@@ -18,16 +18,16 @@ object MediaFormat {
         val hours = minutes / 60
         val rest = minutes % 60
         return when {
-            hours == 0 -> AppStrings.get(R.string.runtime_minutes, rest)
-            rest == 0 -> AppStrings.get(R.string.runtime_hours, hours)
-            else -> AppStrings.get(R.string.runtime_hours_minutes, hours, rest.toString().padStart(2, '0'))
+            hours == 0 -> AppStrings.get(Texts.runtime_minutes, rest)
+            rest == 0 -> AppStrings.get(Texts.runtime_hours, hours)
+            else -> AppStrings.get(Texts.runtime_hours_minutes, hours, rest.toString().padStart(2, '0'))
         }
     }
 
     /** "★ 8,4" (French decimal comma), or null when unknown. */
     fun rating(value: Double?): String? {
         if (value == null || value <= 0.0) return null
-        return AppStrings.get(R.string.rating, value)
+        return AppStrings.get(Texts.rating, value)
     }
 
     /** "2021 · Série · 2 h 15 min · ★ 8,4 · Action, Drame": only the known facts. */
@@ -50,25 +50,25 @@ object MediaFormat {
     fun remaining(remainingMs: Long): String {
         val minutes = remainingMs / 60_000
         return when {
-            minutes < 1 -> AppStrings.get(R.string.remaining_less_than_minute)
-            minutes < 60 -> AppStrings.get(R.string.remaining_minutes, minutes.toInt())
-            else -> AppStrings.get(R.string.remaining_hours, (minutes / 60).toInt(), (minutes % 60).toString().padStart(2, '0'))
+            minutes < 1 -> AppStrings.get(Texts.remaining_less_than_minute)
+            minutes < 60 -> AppStrings.get(Texts.remaining_minutes, minutes.toInt())
+            else -> AppStrings.get(Texts.remaining_hours, (minutes / 60).toInt(), (minutes % 60).toString().padStart(2, '0'))
         }
     }
 
     /** "S2 E5 · 12 min restantes" for an episode, "12 min restantes" for a movie, "Terminé" when done. */
     fun progressLabel(progress: WatchProgress): String {
         val code = episodeCode(progress.seasonNumber, progress.episodeNumber)
-        val tail = if (progress.completed) AppStrings.get(R.string.progress_finished) else remaining(progress.remainingMs)
+        val tail = if (progress.completed) AppStrings.get(Texts.progress_finished) else remaining(progress.remainingMs)
         return listOfNotNull(code, tail).joinToString(SEPARATOR)
     }
 
     /** Masked form of a secret setting: never shows the value, only that one is set. */
-    fun maskSecret(value: String?): String = if (value.isNullOrEmpty()) AppStrings.get(R.string.value_not_set) else "••••••••"
+    fun maskSecret(value: String?): String = if (value.isNullOrEmpty()) AppStrings.get(Texts.value_not_set) else "••••••••"
 
     /** Value shown in Settings for a config field. */
     fun configDisplay(value: String?, secret: Boolean): String =
-        if (secret) maskSecret(value) else value?.takeIf { it.isNotBlank() } ?: AppStrings.get(R.string.value_not_set)
+        if (secret) maskSecret(value) else value?.takeIf { it.isNotBlank() } ?: AppStrings.get(Texts.value_not_set)
 
     private const val MAX_GENRES = 3
 }

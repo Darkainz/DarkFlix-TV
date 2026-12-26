@@ -1,6 +1,6 @@
 package com.darkflix.tv.providers.tmdb
 
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -42,11 +42,11 @@ class TmdbProvider internal constructor(
         metadataPriority = 100,
         description = "Catalogue et métadonnées (affiches, casting, saisons). Ce produit utilise l’API TMDB " +
             "mais n’est ni approuvé ni certifié par TMDB. Nécessite un jeton de lecture.",
-        descriptionRes = R.string.provider_tmdb_description,
+        descriptionKey = Texts.provider_tmdb_description,
         configFields = listOf(
             ProviderConfigField(
                 "readAccessToken", "Jeton de lecture TMDB (v4)", secret = true, hint = "Saisi dans l’application, stocké chiffré",
-                labelRes = R.string.provider_tmdb_token, hintRes = R.string.provider_tmdb_token_hint,
+                labelKey = Texts.provider_tmdb_token, hintKey = Texts.provider_tmdb_token_hint,
             ),
         ),
     )

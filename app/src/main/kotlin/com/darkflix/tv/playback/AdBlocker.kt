@@ -1,7 +1,7 @@
 package com.darkflix.tv.playback
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Plurals
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -194,6 +194,6 @@ class AdBlockCounter {
     companion object {
         /** Discreet status line for [count] blocked requests, or null when nothing was blocked. */
         fun hint(count: Int): String? =
-            if (count <= 0) null else AppStrings.plural(R.plurals.ads_blocked, count, count)
+            if (count <= 0) null else AppStrings.plural(Plurals.ads_blocked, count, count)
     }
 }

@@ -1,7 +1,7 @@
 package com.darkflix.tv.playback
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
@@ -54,7 +54,7 @@ class EpisodeContinuation(
             seasons = current.media.seasons.map { if (it.id == season.id) season else it },
         )
         val found = searchSources(providerManager.streams(media, season, target), current.source)
-            ?: return ContinuationResult.Unavailable(AppStrings.get(R.string.no_source_for_episode, target.number))
+            ?: return ContinuationResult.Unavailable(AppStrings.get(Texts.no_source_for_episode, target.number))
         val (chosen, others) = found
         val rest = others.filterNot { it.sameAs(chosen) }
         val candidates = listOf(chosen) + if (current.auto) rankForAuto(rest) else rest
@@ -77,7 +77,7 @@ class EpisodeContinuation(
             }
         }
         return ContinuationResult.Unavailable(
-            lastError?.message ?: AppStrings.get(R.string.no_source_for_episode, target.number),
+            lastError?.message ?: AppStrings.get(Texts.no_source_for_episode, target.number),
         )
     }
 

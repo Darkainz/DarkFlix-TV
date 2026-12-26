@@ -1,10 +1,10 @@
 package com.darkflix.tv.ui.setup
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.core.SetupState
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.provider.ProviderSettingsStore
 import com.darkflix.tv.providers.tmdb.TmdbMapper
 import kotlinx.coroutines.CancellationException
@@ -114,8 +114,8 @@ class TmdbSetupViewModel(
     }
 
     companion object {
-        val SAVED_MESSAGE: String get() = AppStrings.get(R.string.settings_token_saved)
-        val SAVE_ERROR: String get() = AppStrings.get(R.string.setup_save_error)
-        val SKIP_ERROR: String get() = AppStrings.get(R.string.setup_skip_error)
+        val SAVED_MESSAGE: String get() = AppStrings.get(Texts.settings_token_saved)
+        val SAVE_ERROR: String get() = AppStrings.get(Texts.setup_save_error)
+        val SKIP_ERROR: String get() = AppStrings.get(Texts.setup_skip_error)
     }
 }

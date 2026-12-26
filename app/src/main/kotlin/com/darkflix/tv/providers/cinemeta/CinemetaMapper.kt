@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.cinemeta
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.CastMember
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.ExternalIds
@@ -138,7 +138,7 @@ internal object CinemetaMapper {
             Season(
                 id = seasonId,
                 number = number,
-                title = if (number == 0) AppStrings.get(R.string.season_specials) else AppStrings.get(R.string.season_number, number),
+                title = if (number == 0) AppStrings.get(Texts.season_specials) else AppStrings.get(Texts.season_number, number),
                 episodes = episodes,
                 providerId = PROVIDER_ID,
                 sourceSeasonNumber = number,
@@ -152,7 +152,7 @@ internal object CinemetaMapper {
         return Episode(
             id = "$seasonId:e$number",
             number = number,
-            title = sequenceOf(video.name, video.title).firstOrNull { !it.isNullOrBlank() }?.trim() ?: AppStrings.get(R.string.episode_number, number),
+            title = sequenceOf(video.name, video.title).firstOrNull { !it.isNullOrBlank() }?.trim() ?: AppStrings.get(Texts.episode_number, number),
             summary = sequenceOf(video.overview, video.description).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty(),
             posterUrl = video.thumbnail?.takeIf { it.startsWith("https://") },
             seasonNumber = season,

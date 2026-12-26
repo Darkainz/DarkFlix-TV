@@ -1,9 +1,9 @@
 package com.darkflix.tv.ui.episodes
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Episode
@@ -166,8 +166,8 @@ class EpisodesViewModel(
     }
 
     companion object {
-        val MISSING_MESSAGE: String get() = AppStrings.get(R.string.title_missing)
-        val SEASONS_ERROR_MESSAGE: String get() = AppStrings.get(R.string.seasons_error)
+        val MISSING_MESSAGE: String get() = AppStrings.get(Texts.title_missing)
+        val SEASONS_ERROR_MESSAGE: String get() = AppStrings.get(Texts.seasons_error)
         private const val STOP_TIMEOUT_MILLIS = 5_000L
 
         /** First regular season (number > 0), specials only when nothing else exists. */

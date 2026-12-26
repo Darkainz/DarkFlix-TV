@@ -1,20 +1,20 @@
 package com.darkflix.tv.ui.player
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
-import androidx.annotation.StringRes
+import com.darkflix.tv.core.TextKey
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.provider.StreamSource
 
 /** Tabs of the player settings panel, in display order. */
-internal enum class SettingsTab(@param:StringRes private val labelRes: Int) {
-    SOURCE(R.string.player_tab_source),
-    IMAGE(R.string.player_tab_image),
-    AUDIO(R.string.player_tab_audio),
-    SUBTITLES(R.string.player_tab_subtitles),
-    PLAYBACK(R.string.player_tab_playback),
+internal enum class SettingsTab(private val labelKey: TextKey) {
+    SOURCE(Texts.player_tab_source),
+    IMAGE(Texts.player_tab_image),
+    AUDIO(Texts.player_tab_audio),
+    SUBTITLES(Texts.player_tab_subtitles),
+    PLAYBACK(Texts.player_tab_playback),
     ;
 
-    val label: String get() = AppStrings.get(labelRes)
+    val label: String get() = AppStrings.get(labelKey)
 }
 
 /**

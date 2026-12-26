@@ -131,11 +131,13 @@ class AppLanguageStore(context: Context) : StringLookup {
         }
     }
 
-    override fun get(id: Int, args: Array<out Any>): String =
-        if (args.isEmpty()) resources().getString(id) else resources().getString(id, *args)
+    override fun get(key: TextKey, args: Array<out Any>): String {
+        val id = androidTextIds.getValue(key)
+        return if (args.isEmpty()) resources().getString(id) else resources().getString(id, *args)
+    }
 
-    override fun plural(id: Int, count: Int, args: Array<out Any>): String =
-        resources().getQuantityString(id, count, *args)
+    override fun plural(key: PluralKey, count: Int, args: Array<out Any>): String =
+        resources().getQuantityString(androidPluralIds.getValue(key), count, *args)
 
     override fun locale(): Locale =
         Locale.forLanguageTag(LanguageRules.effective(state.value, deviceTags()).tag ?: AppLanguage.DEFAULT.tag!!)

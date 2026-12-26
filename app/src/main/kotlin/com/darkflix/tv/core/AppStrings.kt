@@ -1,13 +1,11 @@
 package com.darkflix.tv.core
 
 import java.util.Locale
-import androidx.annotation.PluralsRes
-import androidx.annotation.StringRes
 
-/** Reads string resources in the app language. */
+/** Reads the texts of `strings.xml` in the app language. */
 interface StringLookup {
-    fun get(@StringRes id: Int, args: Array<out Any>): String
-    fun plural(@PluralsRes id: Int, count: Int, args: Array<out Any>): String
+    fun get(key: TextKey, args: Array<out Any>): String
+    fun plural(key: PluralKey, count: Int, args: Array<out Any>): String
 
     /** Locale of the texts, for names of languages and numbers. */
     fun locale(): Locale = Locale.FRENCH
@@ -26,9 +24,9 @@ object AppStrings {
         this.lookup = lookup
     }
 
-    fun get(@StringRes id: Int, vararg args: Any): String = current().get(id, args)
+    fun get(key: TextKey, vararg args: Any): String = current().get(key, args)
 
-    fun plural(@PluralsRes id: Int, count: Int, vararg args: Any): String = current().plural(id, count, args)
+    fun plural(key: PluralKey, count: Int, vararg args: Any): String = current().plural(key, count, args)
 
     /** Locale of the app language ("fr" or "en"). */
     fun locale(): Locale = current().locale()

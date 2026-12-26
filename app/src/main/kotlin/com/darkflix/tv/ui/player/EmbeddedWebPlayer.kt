@@ -3,7 +3,6 @@ package com.darkflix.tv.ui.player
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.R
 import com.darkflix.tv.core.AppStrings
-import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import android.annotation.SuppressLint
 import android.os.Build
@@ -12,6 +11,8 @@ import android.content.Context
 import android.net.http.SslError
 import android.os.Message
 import android.webkit.SslErrorHandler
+import com.darkflix.tv.core.TextKey
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.playback.EmbedRemote
 import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.EmbedLanguage
@@ -79,15 +80,15 @@ import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
 
 /** Why an embedded page could not be shown. */
-enum class EmbedFailure(@param:StringRes private val messageRes: Int) {
-    TIMEOUT(R.string.embed_timeout),
-    RENDERER_GONE(R.string.embed_renderer_gone),
-    REFUSED(R.string.embed_refused),
-    LOAD_ERROR(R.string.embed_load_error),
-    REDIRECTED(R.string.embed_redirected),
+enum class EmbedFailure(private val messageKey: TextKey) {
+    TIMEOUT(Texts.embed_timeout),
+    RENDERER_GONE(Texts.embed_renderer_gone),
+    REFUSED(Texts.embed_refused),
+    LOAD_ERROR(Texts.embed_load_error),
+    REDIRECTED(Texts.embed_redirected),
     ;
 
-    val message: String get() = AppStrings.get(messageRes)
+    val message: String get() = AppStrings.get(messageKey)
 }
 
 /**
@@ -719,17 +720,17 @@ private fun WebRemoteBar(
                     WebRow.SUBTITLES -> if (remote.tracks.labels.isEmpty()) {
                         null
                     } else {
-                        remote.tracks.labels.getOrNull(remote.tracks.active) ?: AppStrings.get(R.string.player_subtitles_off)
+                        remote.tracks.labels.getOrNull(remote.tracks.active) ?: AppStrings.get(Texts.player_subtitles_off)
                     }
                     WebRow.LANGUAGE -> when {
                         !remote.languageSupported -> null
-                        !remote.settings.subtitlesEnabled -> AppStrings.get(R.string.player_subtitles_off)
-                        else -> PlaybackFormatting.languageLabel(remote.settings.preferredSubtitleLanguage) ?: AppStrings.get(R.string.choice_default)
+                        !remote.settings.subtitlesEnabled -> AppStrings.get(Texts.player_subtitles_off)
+                        else -> PlaybackFormatting.languageLabel(remote.settings.preferredSubtitleLanguage) ?: AppStrings.get(Texts.choice_default)
                     }
                     WebRow.AUDIO -> remote.audios.labels.takeIf { it.size > 1 }?.getOrNull(remote.audios.active)
                     WebRow.SPEED -> speedLabel(remote.speed)
                     WebRow.FIT -> remote.settings.videoFit.label
-                    WebRow.STEP -> AppStrings.get(R.string.seconds_short, remote.settings.seekStepSeconds)
+                    WebRow.STEP -> AppStrings.get(Texts.seconds_short, remote.settings.seekStepSeconds)
                     WebRow.SOURCE -> ""
                 }
             },

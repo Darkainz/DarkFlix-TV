@@ -1,6 +1,5 @@
 package com.darkflix.tv.core
 
-import com.darkflix.tv.R
 import org.w3c.dom.Element
 import java.io.File
 import java.util.Locale
@@ -27,22 +26,17 @@ class ResourceFileStringLookup(
         }
     }
 
-    override fun get(id: Int, args: Array<out Any>): String {
-        val name = nameOf(R.string::class.java, id)
-        val text = strings[name] ?: error("Missing string resource $name")
+    override fun get(key: TextKey, args: Array<out Any>): String {
+        val text = strings[key.name] ?: error("Missing string resource ${key.name}")
         return if (args.isEmpty()) text else String.format(Locale.FRENCH, text, *args)
     }
 
-    override fun plural(id: Int, count: Int, args: Array<out Any>): String {
-        val name = nameOf(R.plurals::class.java, id)
-        val items = plurals[name] ?: error("Missing plurals resource $name")
+    override fun plural(key: PluralKey, count: Int, args: Array<out Any>): String {
+        val items = plurals[key.name] ?: error("Missing plurals resource ${key.name}")
         // French: 0 and 1 are "one".
         val text = items[if (count <= 1) "one" else "other"] ?: items.getValue("other")
         return String.format(Locale.FRENCH, text, *args)
     }
-
-    private fun nameOf(type: Class<*>, id: Int): String =
-        type.fields.firstOrNull { it.getInt(null) == id }?.name ?: error("Unknown resource id $id")
 
     private fun Element.childElements(tag: String): List<Element> {
         val nodes = getElementsByTagName(tag)

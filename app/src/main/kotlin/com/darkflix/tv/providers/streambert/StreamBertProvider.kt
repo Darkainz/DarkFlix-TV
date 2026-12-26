@@ -1,6 +1,6 @@
 package com.darkflix.tv.providers.streambert
 
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.provider.MediaProvider
@@ -38,15 +38,15 @@ class StreamBertProvider internal constructor(
         ),
         description = "Lecteurs web externes; certaines sources nécessitent des identifiants IMDb, " +
             "Kinopoisk ou AniList. Un jeton TMDB sert uniquement aux correspondances absentes.",
-        descriptionRes = R.string.provider_streambert_description,
+        descriptionKey = Texts.provider_streambert_description,
         configFields = listOf(
             ProviderConfigField(
                 key = TMDB_TOKEN_KEY,
                 label = "Jeton de lecture TMDB (v4)",
                 secret = true,
                 hint = "Optionnel si les identifiants TMDB sont déjà connus",
-                labelRes = R.string.provider_tmdb_token,
-                hintRes = R.string.provider_streambert_token_hint,
+                labelKey = Texts.provider_tmdb_token,
+                hintKey = Texts.provider_streambert_token_hint,
             ),
         ),
     )

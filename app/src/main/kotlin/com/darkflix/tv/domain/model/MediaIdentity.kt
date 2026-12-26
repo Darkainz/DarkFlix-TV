@@ -1,21 +1,21 @@
 package com.darkflix.tv.domain.model
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
-import androidx.annotation.StringRes
+import com.darkflix.tv.core.TextKey
+import com.darkflix.tv.core.Texts
 import kotlinx.serialization.Serializable
 
 /** Kind of title. [label] is the French UI label. */
 @Serializable
-enum class MediaType(@param:StringRes private val labelRes: Int) {
-    MOVIE(R.string.media_type_movie),
-    SERIES(R.string.media_type_series),
-    ANIME(R.string.media_type_anime),
-    DOCUMENTARY(R.string.media_type_documentary),
-    CARTOON(R.string.media_type_cartoon),
+enum class MediaType(private val labelKey: TextKey) {
+    MOVIE(Texts.media_type_movie),
+    SERIES(Texts.media_type_series),
+    ANIME(Texts.media_type_anime),
+    DOCUMENTARY(Texts.media_type_documentary),
+    CARTOON(Texts.media_type_cartoon),
     ;
 
-    val label: String get() = AppStrings.get(labelRes)
+    val label: String get() = AppStrings.get(labelKey)
 }
 
 /** Where a title can be found: the provider that returned it and that provider's own identifier. */

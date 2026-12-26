@@ -1,3 +1,6 @@
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -67,6 +70,55 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+/**
+ * Lists the texts of `strings.xml` as Kotlin keys, so code meant to be shared with the desktop app can
+ * name a text without Android's `R`. The second file gives each key its Android resource.
+ */
+abstract class GenerateTextKeys : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val strings: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val root = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(strings.get().asFile).documentElement
+        fun names(tag: String): List<String> {
+            val nodes = root.getElementsByTagName(tag)
+            return (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }
+        }
+        val texts = names("string")
+        val plurals = names("plurals")
+        val folder = outputDir.get().asFile.resolve("com/darkflix/tv/core").apply { mkdirs() }
+
+        fun keys(holder: String, type: String, all: List<String>) =
+            "object $holder {\n" + all.joinToString("") { "    val `$it` = $type(\"$it\")\n" } + "}\n"
+        folder.resolve("Texts.kt").writeText(
+            "package com.darkflix.tv.core\n\n" + keys("Texts", "TextKey", texts) + "\n" + keys("Plurals", "PluralKey", plurals),
+        )
+
+        fun ids(name: String, key: String, holder: String, resources: String, all: List<String>) =
+            "internal val $name: Map<$key, Int> = mapOf(\n" +
+                all.joinToString("") { "    $holder.`$it` to R.$resources.`$it`,\n" } + ")\n"
+        folder.resolve("AndroidTextIds.kt").writeText(
+            "package com.darkflix.tv.core\n\nimport com.darkflix.tv.R\n\n" +
+                ids("androidTextIds", "TextKey", "Texts", "string", texts) + "\n" +
+                ids("androidPluralIds", "PluralKey", "Plurals", "plurals", plurals),
+        )
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val textKeys = tasks.register<GenerateTextKeys>("generate${variant.name.replaceFirstChar(Char::uppercase)}TextKeys") {
+            strings.set(layout.projectDirectory.file("src/main/res/values/strings.xml"))
+        }
+        variant.sources.kotlin!!.addGeneratedSourceDirectory(textKeys, GenerateTextKeys::outputDir)
+    }
 }
 
 ksp {

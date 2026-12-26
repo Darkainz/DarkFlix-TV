@@ -1,9 +1,9 @@
 package com.darkflix.tv.ui.home
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.ContinueWatchingItem
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.library.WatchProgress
@@ -260,16 +260,16 @@ class HomeViewModel(
         /** Title of a home section, in the app language. */
         fun sectionTitle(section: CatalogSection): String = AppStrings.get(
             when (section) {
-                CatalogSection.TRENDING -> R.string.section_trending
-                CatalogSection.NEW_RELEASES -> R.string.section_new_releases
-                CatalogSection.MOVIES -> R.string.section_movies
-                CatalogSection.SERIES -> R.string.section_series
-                CatalogSection.ANIME -> R.string.section_anime
-                CatalogSection.DOCUMENTARIES -> R.string.section_documentaries
-                CatalogSection.CARTOONS -> R.string.section_cartoons
+                CatalogSection.TRENDING -> Texts.section_trending
+                CatalogSection.NEW_RELEASES -> Texts.section_new_releases
+                CatalogSection.MOVIES -> Texts.section_movies
+                CatalogSection.SERIES -> Texts.section_series
+                CatalogSection.ANIME -> Texts.section_anime
+                CatalogSection.DOCUMENTARIES -> Texts.section_documentaries
+                CatalogSection.CARTOONS -> Texts.section_cartoons
             },
         )
 
-        private fun failureMessage(providerMessage: String) = AppStrings.get(R.string.row_failed, providerMessage)
+        private fun failureMessage(providerMessage: String) = AppStrings.get(Texts.row_failed, providerMessage)
     }
 }

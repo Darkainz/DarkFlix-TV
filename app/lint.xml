@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+      Code names texts through the generated `Texts` keys, which lint does not read, so it would report
+      nearly every text as unused. TextUsageTest looks for unused ones instead.
+    -->
+    <issue id="UnusedResources">
+        <ignore path="src/main/res/values/strings.xml" />
+        <ignore path="src/main/res/values-en/strings.xml" />
+    </issue>
+</lint>

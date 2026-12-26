@@ -1,8 +1,8 @@
 package com.darkflix.tv.providers.cinemeta
 
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.providers.wikidata.NoFrenchTitles
 import com.darkflix.tv.core.ContentLanguage
-import com.darkflix.tv.R
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -48,7 +48,7 @@ class CinemetaProvider internal constructor(
         metadataPriority = 60,
         description = "Catalogue de films et séries utilisé sans jeton TMDB. Aucune clé requise. Titres en " +
             "français quand Wikidata les connaît ; résumés et titres d’épisodes en anglais.",
-        descriptionRes = R.string.provider_cinemeta_description,
+        descriptionKey = Texts.provider_cinemeta_description,
         standsInFor = TmdbMapper.PROVIDER_ID,
     )
 

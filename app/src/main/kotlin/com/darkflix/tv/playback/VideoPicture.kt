@@ -1,19 +1,19 @@
 package com.darkflix.tv.playback
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
-import androidx.annotation.StringRes
+import com.darkflix.tv.core.TextKey
+import com.darkflix.tv.core.Texts
 
 /** SDR color looks applied by the native player's GPU shader, not display hardware. */
-enum class VideoPictureMode(@param:StringRes private val labelRes: Int) {
-    OFF(R.string.picture_mode_off),
-    NATURAL(R.string.picture_mode_natural),
-    CINEMA(R.string.picture_mode_cinema),
-    VIVID(R.string.picture_mode_vivid),
-    CUSTOM(R.string.picture_mode_custom),
+enum class VideoPictureMode(private val labelKey: TextKey) {
+    OFF(Texts.picture_mode_off),
+    NATURAL(Texts.picture_mode_natural),
+    CINEMA(Texts.picture_mode_cinema),
+    VIVID(Texts.picture_mode_vivid),
+    CUSTOM(Texts.picture_mode_custom),
     ;
 
-    val label: String get() = AppStrings.get(labelRes)
+    val label: String get() = AppStrings.get(labelKey)
 }
 
 data class VideoPictureAdjustment(

@@ -1,10 +1,10 @@
 package com.darkflix.tv.ui.search
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
-import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.darkflix.tv.core.TextKey
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -29,16 +29,16 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Type filter chips of the search screen. */
-enum class SearchFilter(@param:StringRes private val labelRes: Int, val types: Set<MediaType>) {
-    ALL(R.string.search_filter_all, MediaType.entries.toSet()),
-    MOVIES(R.string.search_filter_movies, setOf(MediaType.MOVIE)),
-    SERIES(R.string.search_filter_series, setOf(MediaType.SERIES)),
-    ANIME(R.string.search_filter_anime, setOf(MediaType.ANIME)),
-    DOCUMENTARIES(R.string.search_filter_documentaries, setOf(MediaType.DOCUMENTARY)),
-    CARTOONS(R.string.search_filter_cartoons, setOf(MediaType.CARTOON)),
+enum class SearchFilter(private val labelKey: TextKey, val types: Set<MediaType>) {
+    ALL(Texts.search_filter_all, MediaType.entries.toSet()),
+    MOVIES(Texts.search_filter_movies, setOf(MediaType.MOVIE)),
+    SERIES(Texts.search_filter_series, setOf(MediaType.SERIES)),
+    ANIME(Texts.search_filter_anime, setOf(MediaType.ANIME)),
+    DOCUMENTARIES(Texts.search_filter_documentaries, setOf(MediaType.DOCUMENTARY)),
+    CARTOONS(Texts.search_filter_cartoons, setOf(MediaType.CARTOON)),
     ;
 
-    val label: String get() = AppStrings.get(labelRes)
+    val label: String get() = AppStrings.get(labelKey)
 }
 
 /** Phase of the result area. */
@@ -82,7 +82,7 @@ data class SearchUiState(
  */
 internal fun unauthorizedNote(providerName: String, error: ProviderError): String {
     val reason = error.message.trim().trimEnd('.').replaceFirstChar { it.lowercase() }
-    return AppStrings.get(R.string.search_unauthorized, providerName, reason)
+    return AppStrings.get(Texts.search_unauthorized, providerName, reason)
 }
 
 private data class ResultsState(
@@ -173,7 +173,7 @@ class SearchViewModel(
             if (total == 0) total = progress.pendingProviders.size
             emit(progress.toResults(total))
         }
-    }.catch { emit(ResultsState(SearchPhase.Done, failureNotes = listOf(AppStrings.get(R.string.search_failed)))) }
+    }.catch { emit(ResultsState(SearchPhase.Done, failureNotes = listOf(AppStrings.get(Texts.search_failed)))) }
 
     private fun SearchProgress.toResults(total: Int): ResultsState = ResultsState(
         phase = when {
@@ -185,7 +185,7 @@ class SearchViewModel(
             SearchResultUi(media, media.sources.mapNotNull { providerNames[it.providerId] }.distinct())
         },
         failureNotes = failures.filterValues { it !is ProviderError.Unauthorized }
-            .map { (id, error) -> AppStrings.get(R.string.provider_failure, providerNames[id] ?: id, error.message) },
+            .map { (id, error) -> AppStrings.get(Texts.provider_failure, providerNames[id] ?: id, error.message) },
         authNotes = failures.filterValues { it is ProviderError.Unauthorized }
             .map { (id, error) -> unauthorizedNote(providerNames[id] ?: id, error) },
     )

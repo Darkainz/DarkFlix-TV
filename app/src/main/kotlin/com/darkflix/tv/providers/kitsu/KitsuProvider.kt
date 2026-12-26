@@ -1,6 +1,6 @@
 package com.darkflix.tv.providers.kitsu
 
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -41,7 +41,7 @@ class KitsuProvider internal constructor(
         supportedTypes = setOf(MediaType.ANIME),
         metadataPriority = 80,
         description = "Catalogue et métadonnées d’animes (kitsu.io). Aucune clé requise.",
-        descriptionRes = R.string.provider_kitsu_description,
+        descriptionKey = Texts.provider_kitsu_description,
     )
 
     private val lenientJson = Json {

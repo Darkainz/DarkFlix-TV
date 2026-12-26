@@ -3,7 +3,6 @@ package com.darkflix.tv.ui.components
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.R
-import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
@@ -61,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.darkflix.tv.core.TextKey
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.FormFactor
 import com.darkflix.tv.ui.theme.LocalFormFactor
@@ -74,17 +75,17 @@ import com.darkflix.tv.ui.theme.Void
 import kotlinx.coroutines.launch
 
 /** Destinations of the top-level navigation, in display order. */
-enum class TopLevelDestination(@param:StringRes private val labelRes: Int, val icon: ImageVector) {
-    HOME(R.string.nav_home, Icons.Filled.Home),
-    ANIME(R.string.nav_anime, Icons.Filled.Face),
-    MOVIES(R.string.nav_movies, Icons.Filled.Star),
-    SERIES(R.string.nav_series, Icons.Filled.DateRange),
-    LIBRARY(R.string.nav_library, Icons.Filled.Favorite),
-    SEARCH(R.string.nav_search, Icons.Filled.Search),
-    SETTINGS(R.string.nav_settings, Icons.Filled.Settings),
+enum class TopLevelDestination(private val labelKey: TextKey, val icon: ImageVector) {
+    HOME(Texts.nav_home, Icons.Filled.Home),
+    ANIME(Texts.nav_anime, Icons.Filled.Face),
+    MOVIES(Texts.nav_movies, Icons.Filled.Star),
+    SERIES(Texts.nav_series, Icons.Filled.DateRange),
+    LIBRARY(Texts.nav_library, Icons.Filled.Favorite),
+    SEARCH(Texts.nav_search, Icons.Filled.Search),
+    SETTINGS(Texts.nav_settings, Icons.Filled.Settings),
     ;
 
-    val label: String get() = AppStrings.get(labelRes)
+    val label: String get() = AppStrings.get(labelKey)
 }
 
 private val topBarTabs = listOf(

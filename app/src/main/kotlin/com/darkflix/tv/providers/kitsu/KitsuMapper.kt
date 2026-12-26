@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.kitsu
 
-import com.darkflix.tv.R
 import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.ExternalIds
 import com.darkflix.tv.domain.model.Media
@@ -65,7 +65,7 @@ internal object KitsuMapper {
         return Season(
             id = "$mediaId:s1",
             number = 1,
-            title = if (film) AppStrings.get(R.string.film) else AppStrings.get(R.string.season_number, 1),
+            title = if (film) AppStrings.get(Texts.film) else AppStrings.get(Texts.season_number, 1),
             episodes = emptyList(),
             providerId = PROVIDER_ID,
             contentType = if (film) "Film" else "Série",
@@ -85,7 +85,7 @@ internal object KitsuMapper {
             title = when (language) {
                 ENGLISH -> listOf(a.titles["en_us"], a.titles["en"], a.canonicalTitle, a.titles["en_jp"])
                 else -> listOf(a.titles["fr_fr"], a.canonicalTitle, a.titles["en_us"], a.titles["en"], a.titles["en_jp"])
-            }.firstOrNull { !it.isNullOrBlank() } ?: AppStrings.get(R.string.episode_number, number),
+            }.firstOrNull { !it.isNullOrBlank() } ?: AppStrings.get(Texts.episode_number, number),
             durationMinutes = (a.length ?: a.episodeLength)?.takeIf { it > 0 },
             summary = (a.synopsis ?: a.description).orEmpty(),
             posterUrl = secure(a.thumbnail?.let { it.original ?: it.large ?: it.medium }),

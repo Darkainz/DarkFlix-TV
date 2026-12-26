@@ -1,7 +1,7 @@
 package com.darkflix.tv.provider
 
 import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -350,10 +350,10 @@ class ProviderManager(
 
     /** Episodes of [season], from the provider that owns it. */
     suspend fun episodes(media: Media, season: Season): ProviderResult<List<Episode>> {
-        val providerId = season.providerId ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.season_without_source)))
-        val provider = provider(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(R.string.unknown_source)))
+        val providerId = season.providerId ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.season_without_source)))
+        val provider = provider(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.unknown_source)))
         if (!settings.isEnabled(provider.info)) {
-            return ProviderResult.Failure(ProviderError.NotConfigured(AppStrings.get(R.string.source_disabled, provider.info.displayName)))
+            return ProviderResult.Failure(ProviderError.NotConfigured(AppStrings.get(Texts.source_disabled, provider.info.displayName)))
         }
         val ref = media.refFor(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
         return call(provider) { episodes(ref, season) }
@@ -398,7 +398,7 @@ class ProviderManager(
     suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
         if (!source.isPlayable) {
             return ProviderResult.Failure(
-                ProviderError.NotConfigured(source.unavailabilityReason ?: AppStrings.get(R.string.source_unavailable)),
+                ProviderError.NotConfigured(source.unavailabilityReason ?: AppStrings.get(Texts.source_unavailable)),
             )
         }
         if (source.resolverKey == null) return ProviderResult.Success(source)
