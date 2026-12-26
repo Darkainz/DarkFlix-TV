@@ -1,9 +1,7 @@
 package com.darkflix.tv
 
-import com.darkflix.tv.core.AppStrings
-import com.darkflix.tv.R
-import androidx.annotation.StringRes
 import androidx.navigation3.runtime.NavKey
+import com.darkflix.tv.ui.library.LibraryTab
 import kotlinx.serialization.Serializable
 
 // Routes carry ids only. Titles are looked up in LibraryRepository (memory, then Room snapshot), so a
@@ -58,13 +56,3 @@ data class LibraryRoute(val tab: String = LibraryTab.FAVORITES.name) : NavKey
 
 @Serializable
 data object SettingsRoute : NavKey
-
-enum class LibraryTab(@param:StringRes private val labelRes: Int) {
-    FAVORITES(R.string.library_tab_favorites),
-    CONTINUE(R.string.library_tab_continue),
-    HISTORY(R.string.library_tab_history),
-    RECENT(R.string.library_tab_recent),
-    ;
-
-    val label: String get() = AppStrings.get(labelRes)
-}

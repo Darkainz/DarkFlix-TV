@@ -1,6 +1,5 @@
 package com.darkflix.tv.ui.library
 
-import com.darkflix.tv.LibraryTab
 import com.darkflix.tv.ui.MainDispatcherRule
 import com.darkflix.tv.ui.components.UiState
 import com.darkflix.tv.ui.media

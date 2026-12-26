@@ -12,6 +12,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import com.darkflix.tv.core.AndroidAppContainer
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.core.appContainer
 import com.darkflix.tv.provider.CatalogSection
@@ -26,6 +27,7 @@ import com.darkflix.tv.ui.episodes.EpisodesScreen
 import com.darkflix.tv.ui.episodes.EpisodesViewModel
 import com.darkflix.tv.ui.home.HomeScreen
 import com.darkflix.tv.ui.home.HomeViewModel
+import com.darkflix.tv.ui.library.LibraryTab
 import com.darkflix.tv.ui.library.LibraryScreen
 import com.darkflix.tv.ui.library.LibraryViewModel
 import com.darkflix.tv.ui.player.PlayerScreen
@@ -235,7 +237,7 @@ private fun LibraryEntry(route: LibraryRoute, container: AppContainer, navigator
 }
 
 @Composable
-private fun SettingsEntry(container: AppContainer, navigator: Navigator) {
+private fun SettingsEntry(container: AndroidAppContainer, navigator: Navigator) {
     val viewModel: SettingsViewModel = viewModel(
         key = "settings",
         factory = viewModelFactory {

@@ -3,6 +3,7 @@ package com.darkflix.tv.provider
 import android.content.SharedPreferences
 import com.darkflix.tv.core.KeySecretBox
 import com.darkflix.tv.core.SecretBox
+import com.darkflix.tv.core.SharedPreferencesFile
 import com.darkflix.tv.domain.model.MediaType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +26,7 @@ class ProviderSettingsEncryptionTest {
     }
     private var box: SecretBox = KeySecretBox { key }
 
-    private fun store() = SharedPreferencesProviderSettings(prefs, box, fields)
+    private fun store() = StoredProviderSettings(SharedPreferencesFile(prefs), box, fields)
 
     private fun info(id: String, vararg config: ProviderConfigField) = ProviderInfo(
         id = id,
