@@ -1,9 +1,7 @@
 package com.darkflix.tv.playback
 
 import com.darkflix.tv.core.AppStrings
-import android.content.Context
-import android.content.SharedPreferences
-import androidx.core.content.edit
+import com.darkflix.tv.core.SettingsFile
 import com.darkflix.tv.core.TextKey
 import com.darkflix.tv.core.Texts
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,15 +56,11 @@ data class PlayerSettings(
     val customVideoPicture: VideoPictureAdjustment = VideoPictureAdjustment(),
 )
 
-class PlayerPreferences internal constructor(private val prefs: SharedPreferences) {
-    constructor(context: Context) : this(
-        context.applicationContext.getSharedPreferences("darkflix_player", Context.MODE_PRIVATE),
-    )
-
+class PlayerPreferences(private val file: SettingsFile) {
     private val state = MutableStateFlow(read())
     val settings: StateFlow<PlayerSettings> = state.asStateFlow()
     val automaticEnhancementSuppressed: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
+        get() = file.getBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
 
     fun update(transform: (PlayerSettings) -> PlayerSettings) {
         val proposed = transform(state.value)
@@ -74,104 +68,106 @@ class PlayerPreferences internal constructor(private val prefs: SharedPreference
             customAudioEnhancer = proposed.customAudioEnhancer.bounded(),
             customVideoPicture = proposed.customVideoPicture.bounded(),
         )
-        val editor = prefs.edit()
-            .putString(KEY_AUDIO, next.preferredAudioLanguage)
-            .putString(KEY_SUBTITLE, next.preferredSubtitleLanguage)
-            .putBoolean(KEY_SUBTITLES_ENABLED, next.subtitlesEnabled)
-            .putInt(KEY_MAX_HEIGHT, next.maxVideoHeight ?: 0)
-            .putBoolean(KEY_AUTOPLAY, next.autoplayNextEpisode)
-            .putBoolean(KEY_AD_BLOCK, next.adBlockEnabled)
-            .putString(KEY_FIT, next.videoFit.name)
-            .putInt(KEY_SEEK_STEP, next.seekStepSeconds)
-            .putInt(KEY_BOOST, next.volumeBoostDb)
-            .putString(KEY_VIDEO_ENHANCEMENT, next.videoEnhancement.name)
-            .putString(KEY_AUDIO_ENHANCER, next.audioEnhancerMode.name)
-            .putFloat(KEY_AUDIO_BASS, next.customAudioEnhancer.bassDb)
-            .putFloat(KEY_AUDIO_MID, next.customAudioEnhancer.midDb)
-            .putFloat(KEY_AUDIO_TREBLE, next.customAudioEnhancer.trebleDb)
-            .putFloat(KEY_AUDIO_THRESHOLD, next.customAudioEnhancer.compressorThresholdDb)
-            .putFloat(KEY_AUDIO_RATIO, next.customAudioEnhancer.compressorRatio)
-            .putString(KEY_VIDEO_PICTURE, next.videoPictureMode.name)
-            .putFloat(KEY_PICTURE_CONTRAST, next.customVideoPicture.contrast)
-            .putFloat(KEY_PICTURE_SATURATION, next.customVideoPicture.saturation)
-            .putFloat(KEY_PICTURE_BRIGHTNESS, next.customVideoPicture.brightness)
-            .putFloat(KEY_PICTURE_SEPIA, next.customVideoPicture.sepia)
-        if (next.videoEnhancement != state.value.videoEnhancement) {
-            editor.putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
+        val enhancementChanged = next.videoEnhancement != state.value.videoEnhancement
+        file.edit {
+            // A language left to the stream default is not stored.
+            fun putOrRemove(key: String, value: String?) = if (value == null) remove(key) else putString(key, value)
+            putOrRemove(KEY_AUDIO, next.preferredAudioLanguage)
+            putOrRemove(KEY_SUBTITLE, next.preferredSubtitleLanguage)
+            putBoolean(KEY_SUBTITLES_ENABLED, next.subtitlesEnabled)
+            putInt(KEY_MAX_HEIGHT, next.maxVideoHeight ?: 0)
+            putBoolean(KEY_AUTOPLAY, next.autoplayNextEpisode)
+            putBoolean(KEY_AD_BLOCK, next.adBlockEnabled)
+            putString(KEY_FIT, next.videoFit.name)
+            putInt(KEY_SEEK_STEP, next.seekStepSeconds)
+            putInt(KEY_BOOST, next.volumeBoostDb)
+            putString(KEY_VIDEO_ENHANCEMENT, next.videoEnhancement.name)
+            putString(KEY_AUDIO_ENHANCER, next.audioEnhancerMode.name)
+            putFloat(KEY_AUDIO_BASS, next.customAudioEnhancer.bassDb)
+            putFloat(KEY_AUDIO_MID, next.customAudioEnhancer.midDb)
+            putFloat(KEY_AUDIO_TREBLE, next.customAudioEnhancer.trebleDb)
+            putFloat(KEY_AUDIO_THRESHOLD, next.customAudioEnhancer.compressorThresholdDb)
+            putFloat(KEY_AUDIO_RATIO, next.customAudioEnhancer.compressorRatio)
+            putString(KEY_VIDEO_PICTURE, next.videoPictureMode.name)
+            putFloat(KEY_PICTURE_CONTRAST, next.customVideoPicture.contrast)
+            putFloat(KEY_PICTURE_SATURATION, next.customVideoPicture.saturation)
+            putFloat(KEY_PICTURE_BRIGHTNESS, next.customVideoPicture.brightness)
+            putFloat(KEY_PICTURE_SEPIA, next.customVideoPicture.sepia)
+            if (enhancementChanged) putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, false)
         }
-        editor.apply()
         state.value = next
     }
 
     /** Prevents AUTO from retrying a failed effect until the user explicitly changes modes. */
     fun suppressAutomaticEnhancement() {
         if (state.value.videoEnhancement == VideoEnhancement.AUTO) {
-            prefs.edit {
-                putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, true)
-            }
+            file.edit { putBoolean(KEY_AUTO_ENHANCEMENT_SUPPRESSED, true) }
         }
     }
 
     private fun read(): PlayerSettings {
         val defaults = PlayerSettings()
         return PlayerSettings(
-            preferredAudioLanguage = prefs.getString(KEY_AUDIO, defaults.preferredAudioLanguage),
-            preferredSubtitleLanguage = prefs.getString(KEY_SUBTITLE, defaults.preferredSubtitleLanguage),
-            subtitlesEnabled = prefs.getBoolean(KEY_SUBTITLES_ENABLED, defaults.subtitlesEnabled),
-            maxVideoHeight = prefs.getInt(KEY_MAX_HEIGHT, 0).takeIf { it > 0 },
-            autoplayNextEpisode = prefs.getBoolean(KEY_AUTOPLAY, defaults.autoplayNextEpisode),
-            adBlockEnabled = prefs.getBoolean(KEY_AD_BLOCK, defaults.adBlockEnabled),
-            videoFit = VideoFit.entries.firstOrNull { it.name == prefs.getString(KEY_FIT, null) } ?: defaults.videoFit,
-            seekStepSeconds = prefs.getInt(KEY_SEEK_STEP, defaults.seekStepSeconds)
+            preferredAudioLanguage = file.getString(KEY_AUDIO, defaults.preferredAudioLanguage),
+            preferredSubtitleLanguage = file.getString(KEY_SUBTITLE, defaults.preferredSubtitleLanguage),
+            subtitlesEnabled = file.getBoolean(KEY_SUBTITLES_ENABLED, defaults.subtitlesEnabled),
+            maxVideoHeight = file.getInt(KEY_MAX_HEIGHT, 0).takeIf { it > 0 },
+            autoplayNextEpisode = file.getBoolean(KEY_AUTOPLAY, defaults.autoplayNextEpisode),
+            adBlockEnabled = file.getBoolean(KEY_AD_BLOCK, defaults.adBlockEnabled),
+            videoFit = VideoFit.entries.firstOrNull { it.name == file.getString(KEY_FIT, null) } ?: defaults.videoFit,
+            seekStepSeconds = file.getInt(KEY_SEEK_STEP, defaults.seekStepSeconds)
                 .takeIf { it in SEEK_STEPS_SECONDS } ?: defaults.seekStepSeconds,
-            volumeBoostDb = prefs.getInt(KEY_BOOST, 0).takeIf { it in VOLUME_BOOSTS_DB } ?: 0,
+            volumeBoostDb = file.getInt(KEY_BOOST, 0).takeIf { it in VOLUME_BOOSTS_DB } ?: 0,
             videoEnhancement = VideoEnhancement.entries.firstOrNull {
-                it.name == prefs.getString(KEY_VIDEO_ENHANCEMENT, null)
+                it.name == file.getString(KEY_VIDEO_ENHANCEMENT, null)
             } ?: defaults.videoEnhancement,
             audioEnhancerMode = AudioEnhancerMode.entries.firstOrNull {
-                it.name == prefs.getString(KEY_AUDIO_ENHANCER, null)
+                it.name == file.getString(KEY_AUDIO_ENHANCER, null)
             } ?: defaults.audioEnhancerMode,
             customAudioEnhancer = AudioEnhancerSettings(
-                bassDb = prefs.getFloat(KEY_AUDIO_BASS, 0f),
-                midDb = prefs.getFloat(KEY_AUDIO_MID, 0f),
-                trebleDb = prefs.getFloat(KEY_AUDIO_TREBLE, 0f),
-                compressorThresholdDb = prefs.getFloat(KEY_AUDIO_THRESHOLD, -20f),
-                compressorRatio = prefs.getFloat(KEY_AUDIO_RATIO, 1f),
+                bassDb = file.getFloat(KEY_AUDIO_BASS, 0f),
+                midDb = file.getFloat(KEY_AUDIO_MID, 0f),
+                trebleDb = file.getFloat(KEY_AUDIO_TREBLE, 0f),
+                compressorThresholdDb = file.getFloat(KEY_AUDIO_THRESHOLD, -20f),
+                compressorRatio = file.getFloat(KEY_AUDIO_RATIO, 1f),
             ).bounded(),
             videoPictureMode = VideoPictureMode.entries.firstOrNull {
-                it.name == prefs.getString(KEY_VIDEO_PICTURE, null)
+                it.name == file.getString(KEY_VIDEO_PICTURE, null)
             } ?: defaults.videoPictureMode,
             customVideoPicture = VideoPictureAdjustment(
-                contrast = prefs.getFloat(KEY_PICTURE_CONTRAST, 1f),
-                saturation = prefs.getFloat(KEY_PICTURE_SATURATION, 1f),
-                brightness = prefs.getFloat(KEY_PICTURE_BRIGHTNESS, 1f),
-                sepia = prefs.getFloat(KEY_PICTURE_SEPIA, 0f),
+                contrast = file.getFloat(KEY_PICTURE_CONTRAST, 1f),
+                saturation = file.getFloat(KEY_PICTURE_SATURATION, 1f),
+                brightness = file.getFloat(KEY_PICTURE_BRIGHTNESS, 1f),
+                sepia = file.getFloat(KEY_PICTURE_SEPIA, 0f),
             ).bounded(),
         )
     }
 
-    private companion object {
-        const val KEY_AUDIO = "audio_language"
-        const val KEY_SUBTITLE = "subtitle_language"
-        const val KEY_SUBTITLES_ENABLED = "subtitles_enabled"
-        const val KEY_MAX_HEIGHT = "max_video_height"
-        const val KEY_AUTOPLAY = "autoplay_next"
-        const val KEY_AD_BLOCK = "ad_block_enabled"
-        const val KEY_FIT = "video_fit"
-        const val KEY_SEEK_STEP = "seek_step_seconds"
-        const val KEY_BOOST = "volume_boost_db"
-        const val KEY_VIDEO_ENHANCEMENT = "video_enhancement"
-        const val KEY_AUTO_ENHANCEMENT_SUPPRESSED = "video_enhancement_auto_suppressed"
-        const val KEY_AUDIO_ENHANCER = "audio_enhancer_mode"
-        const val KEY_AUDIO_BASS = "audio_enhancer_bass_db"
-        const val KEY_AUDIO_MID = "audio_enhancer_mid_db"
-        const val KEY_AUDIO_TREBLE = "audio_enhancer_treble_db"
-        const val KEY_AUDIO_THRESHOLD = "audio_enhancer_threshold_db"
-        const val KEY_AUDIO_RATIO = "audio_enhancer_ratio"
-        const val KEY_VIDEO_PICTURE = "video_picture_mode"
-        const val KEY_PICTURE_CONTRAST = "video_picture_contrast"
-        const val KEY_PICTURE_SATURATION = "video_picture_saturation"
-        const val KEY_PICTURE_BRIGHTNESS = "video_picture_brightness"
-        const val KEY_PICTURE_SEPIA = "video_picture_sepia"
+    companion object {
+        /** Name of the saved file on every platform. */
+        const val FILE_NAME = "darkflix_player"
+
+        private const val KEY_AUDIO = "audio_language"
+        private const val KEY_SUBTITLE = "subtitle_language"
+        private const val KEY_SUBTITLES_ENABLED = "subtitles_enabled"
+        private const val KEY_MAX_HEIGHT = "max_video_height"
+        private const val KEY_AUTOPLAY = "autoplay_next"
+        private const val KEY_AD_BLOCK = "ad_block_enabled"
+        private const val KEY_FIT = "video_fit"
+        private const val KEY_SEEK_STEP = "seek_step_seconds"
+        private const val KEY_BOOST = "volume_boost_db"
+        private const val KEY_VIDEO_ENHANCEMENT = "video_enhancement"
+        private const val KEY_AUTO_ENHANCEMENT_SUPPRESSED = "video_enhancement_auto_suppressed"
+        private const val KEY_AUDIO_ENHANCER = "audio_enhancer_mode"
+        private const val KEY_AUDIO_BASS = "audio_enhancer_bass_db"
+        private const val KEY_AUDIO_MID = "audio_enhancer_mid_db"
+        private const val KEY_AUDIO_TREBLE = "audio_enhancer_treble_db"
+        private const val KEY_AUDIO_THRESHOLD = "audio_enhancer_threshold_db"
+        private const val KEY_AUDIO_RATIO = "audio_enhancer_ratio"
+        private const val KEY_VIDEO_PICTURE = "video_picture_mode"
+        private const val KEY_PICTURE_CONTRAST = "video_picture_contrast"
+        private const val KEY_PICTURE_SATURATION = "video_picture_saturation"
+        private const val KEY_PICTURE_BRIGHTNESS = "video_picture_brightness"
+        private const val KEY_PICTURE_SEPIA = "video_picture_sepia"
     }
 }

@@ -109,7 +109,7 @@ class AndroidAppContainer(context: Context) : AppContainer {
 
     override val library = LibraryRepository(database.libraryDao(), json)
 
-    override val playerPreferences = PlayerPreferences(appContext)
+    override val playerPreferences = PlayerPreferences(SharedPreferencesFile(appContext, PlayerPreferences.FILE_NAME))
 
     override fun isOnline(): Boolean = hasNetwork(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
 
@@ -122,7 +122,9 @@ class AndroidAppContainer(context: Context) : AppContainer {
     }
 
     override val sourceMemory: com.darkflix.tv.playback.SourceMemory =
-        com.darkflix.tv.playback.SharedPreferencesSourceMemory(appContext)
+        com.darkflix.tv.playback.StoredSourceMemory(
+            SharedPreferencesFile(appContext, com.darkflix.tv.playback.StoredSourceMemory.FILE_NAME),
+        )
 
     internal val appUpdates = AppUpdateManager(
         context = appContext,
@@ -149,6 +151,7 @@ class DarkFlixApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         val startedAt = SystemClock.elapsedRealtime()
+        AppLog.install(LogcatSink)
         container = AndroidAppContainer(this)
         container.appUpdates.start()
         Log.d(AndroidAppContainer.TIMING_TAG, "container ${SystemClock.elapsedRealtime() - startedAt}ms")
@@ -165,6 +168,16 @@ class DarkFlixApplication : Application(), ImageLoaderFactory {
         .respectCacheHeaders(false)
         .crossfade(false)
         .build()
+}
+
+private object LogcatSink : AppLog.Sink {
+    override fun info(tag: String, message: String) {
+        Log.i(tag, message)
+    }
+
+    override fun warn(tag: String, message: String) {
+        Log.w(tag, message)
+    }
 }
 
 /** The app container, from any composable. */

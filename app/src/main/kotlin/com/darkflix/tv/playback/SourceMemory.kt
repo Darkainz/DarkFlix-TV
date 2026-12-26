@@ -1,8 +1,6 @@
 package com.darkflix.tv.playback
 
-import android.content.Context
-import android.content.SharedPreferences
-import androidx.core.content.edit
+import com.darkflix.tv.core.SettingsFile
 import com.darkflix.tv.provider.StreamSource
 import kotlin.math.max
 import kotlin.math.min
@@ -48,17 +46,13 @@ interface SourceMemory {
     }
 }
 
-/** [SourceMemory] kept in a private [SharedPreferences] file, one "score:time[:height]" entry per source kind. */
-class SharedPreferencesSourceMemory internal constructor(
-    private val prefs: SharedPreferences,
+/** [SourceMemory] kept in a small settings file, one "score:time[:height]" entry per source kind. */
+class StoredSourceMemory(
+    private val file: SettingsFile,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SourceMemory {
-    constructor(context: Context) : this(
-        context.applicationContext.getSharedPreferences("darkflix_source_memory", Context.MODE_PRIVATE),
-    )
-
     override fun score(source: StreamSource): Int {
-        val entry = prefs.getString(key(source), null) ?: return 0
+        val entry = file.getString(key(source), null) ?: return 0
         val score = entry.substringBefore(':').toIntOrNull() ?: return 0
         if (score >= 0) return score
         val time = entry.split(':').getOrNull(1)?.toLongOrNull() ?: return 0
@@ -66,7 +60,7 @@ class SharedPreferencesSourceMemory internal constructor(
     }
 
     override fun height(source: StreamSource): Int =
-        prefs.getString(key(source), null)?.split(':')?.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        file.getString(key(source), null)?.split(':')?.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
     // One success clears past failures and one failure clears past successes: the latest news wins.
     override fun recordSuccess(source: StreamSource) =
@@ -81,16 +75,19 @@ class SharedPreferencesSourceMemory internal constructor(
 
     private fun store(source: StreamSource, score: Int, height: Int) {
         val key = key(source)
-        prefs.edit {
+        val keys = file.keys()
+        file.edit {
             // A label that changes every season would otherwise grow the file for ever.
-            if (prefs.all.size >= MAX_ENTRIES && !prefs.contains(key)) clear()
+            if (keys.size >= MAX_ENTRIES && key !in keys) clear()
             putString(key, if (height > 0) "$score:${clock()}:$height" else "$score:${clock()}")
         }
     }
 
     private fun key(source: StreamSource) = SourceMemory.familyOf(source)
 
-    private companion object {
-        const val MAX_ENTRIES = 400
+    companion object {
+        /** Name of the saved file on every platform. */
+        const val FILE_NAME = "darkflix_source_memory"
+        internal const val MAX_ENTRIES = 400
     }
 }

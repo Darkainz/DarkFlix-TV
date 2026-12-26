@@ -1,5 +1,6 @@
 package com.darkflix.tv.data.catalog
 
+import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.catalogVersionOption
 import org.jsoup.Jsoup
@@ -9,7 +10,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.net.URI
-import android.util.Log
 import java.io.IOException
 import java.util.Locale
 
@@ -94,7 +94,7 @@ class AnimeSamaHtmlConnector(
             mapOf("query" to query.trim()),
         ) ?: throw IOException("Anime-Sama returned no search response.")
         if (html.isBlank()) {
-            Log.w("AnimeSama", "Empty search response")
+            AppLog.warn("AnimeSama", "Empty search response")
             throw IOException("Anime-Sama returned an empty search response.")
         }
         return parseAnimeSamaSearchResults(html, baseUrl)

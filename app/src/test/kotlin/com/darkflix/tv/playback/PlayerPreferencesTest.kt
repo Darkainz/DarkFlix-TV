@@ -1,6 +1,7 @@
 package com.darkflix.tv.playback
 
 import android.content.SharedPreferences
+import com.darkflix.tv.core.SharedPreferencesFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,43 +12,43 @@ class PlayerPreferencesTest {
     @Test
     fun `ad blocking is on by default`() {
         assertTrue(PlayerSettings().adBlockEnabled)
-        assertTrue(PlayerPreferences(MapPreferences()).settings.value.adBlockEnabled)
-        assertEquals(VideoEnhancement.OFF, PlayerPreferences(MapPreferences()).settings.value.videoEnhancement)
+        assertTrue(PlayerPreferences(SharedPreferencesFile(MapPreferences())).settings.value.adBlockEnabled)
+        assertEquals(VideoEnhancement.OFF, PlayerPreferences(SharedPreferencesFile(MapPreferences())).settings.value.videoEnhancement)
     }
 
     @Test
     fun `video enhancement is persisted and invalid stored modes default to off`() {
         val store = MapPreferences()
-        val preferences = PlayerPreferences(store)
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
 
         preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
 
         assertEquals("STANDARD", store.values["video_enhancement"])
-        assertEquals(VideoEnhancement.STANDARD, PlayerPreferences(store).settings.value.videoEnhancement)
+        assertEquals(VideoEnhancement.STANDARD, PlayerPreferences(SharedPreferencesFile(store)).settings.value.videoEnhancement)
 
         store.values["video_enhancement"] = "ANIME"
-        assertEquals(VideoEnhancement.OFF, PlayerPreferences(store).settings.value.videoEnhancement)
+        assertEquals(VideoEnhancement.OFF, PlayerPreferences(SharedPreferencesFile(store)).settings.value.videoEnhancement)
     }
 
     @Test
     fun `the ad blocking choice is persisted and read back`() {
         val store = MapPreferences()
-        val preferences = PlayerPreferences(store)
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
 
         preferences.update { it.copy(adBlockEnabled = false) }
 
         assertFalse(preferences.settings.value.adBlockEnabled)
         assertEquals(false, store.values["ad_block_enabled"])
-        assertFalse(PlayerPreferences(store).settings.value.adBlockEnabled)
+        assertFalse(PlayerPreferences(SharedPreferencesFile(store)).settings.value.adBlockEnabled)
 
         preferences.update { it.copy(adBlockEnabled = true) }
-        assertTrue(PlayerPreferences(store).settings.value.adBlockEnabled)
+        assertTrue(PlayerPreferences(SharedPreferencesFile(store)).settings.value.adBlockEnabled)
     }
 
     @Test
     fun `existing keys and defaults are unchanged`() {
         val store = MapPreferences()
-        val preferences = PlayerPreferences(store)
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
         assertEquals("fr", preferences.settings.value.preferredAudioLanguage)
         assertEquals("fr", preferences.settings.value.preferredSubtitleLanguage)
         assertTrue(preferences.settings.value.subtitlesEnabled)
@@ -61,7 +62,7 @@ class PlayerPreferencesTest {
                 adBlockEnabled = false,
             )
         }
-        val reread = PlayerPreferences(store).settings.value
+        val reread = PlayerPreferences(SharedPreferencesFile(store)).settings.value
         assertEquals(720, reread.maxVideoHeight)
         assertFalse(reread.autoplayNextEpisode)
         assertFalse(reread.adBlockEnabled)
@@ -80,25 +81,38 @@ class PlayerPreferencesTest {
     }
 
     @Test
+    fun `a language left to the stream default is removed from the file`() {
+        val store = MapPreferences()
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
+        preferences.update { it.copy(preferredAudioLanguage = "ja") }
+        assertEquals("ja", store.values["audio_language"])
+
+        preferences.update { it.copy(preferredAudioLanguage = null) }
+
+        assertNull(store.values["audio_language"])
+        assertNull(preferences.settings.value.preferredAudioLanguage)
+    }
+
+    @Test
     fun `explicit off choice is persisted for a future player session`() {
         val store = MapPreferences()
-        val preferences = PlayerPreferences(store)
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
         preferences.update { it.copy(videoEnhancement = VideoEnhancement.STANDARD) }
         preferences.update { it.copy(videoEnhancement = VideoEnhancement.OFF) }
 
         assertEquals("OFF", store.values["video_enhancement"])
-        assertEquals(VideoEnhancement.OFF, PlayerPreferences(store).settings.value.videoEnhancement)
+        assertEquals(VideoEnhancement.OFF, PlayerPreferences(SharedPreferencesFile(store)).settings.value.videoEnhancement)
     }
 
     @Test
     fun `auto mode is persisted and a detected failure stays suppressed until mode changes`() {
         val store = MapPreferences()
-        val preferences = PlayerPreferences(store)
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
         preferences.update { it.copy(videoEnhancement = VideoEnhancement.AUTO) }
         preferences.suppressAutomaticEnhancement()
 
         assertTrue(preferences.automaticEnhancementSuppressed)
-        val reopened = PlayerPreferences(store)
+        val reopened = PlayerPreferences(SharedPreferencesFile(store))
         assertEquals(VideoEnhancement.AUTO, reopened.settings.value.videoEnhancement)
         assertTrue(reopened.automaticEnhancementSuppressed)
 
@@ -110,7 +124,7 @@ class PlayerPreferencesTest {
 
     @Test
     fun `automatic failure suppression never overrides an explicit off choice`() {
-        val preferences = PlayerPreferences(MapPreferences())
+        val preferences = PlayerPreferences(SharedPreferencesFile(MapPreferences()))
 
         preferences.suppressAutomaticEnhancement()
 
@@ -121,7 +135,7 @@ class PlayerPreferencesTest {
     @Test
     fun `audio and picture profiles and bounded custom values persist`() {
         val store = MapPreferences()
-        val preferences = PlayerPreferences(store)
+        val preferences = PlayerPreferences(SharedPreferencesFile(store))
 
         preferences.update {
             it.copy(
@@ -143,7 +157,7 @@ class PlayerPreferencesTest {
             )
         }
 
-        val reread = PlayerPreferences(store).settings.value
+        val reread = PlayerPreferences(SharedPreferencesFile(store)).settings.value
         assertEquals(AudioEnhancerMode.CUSTOM, reread.audioEnhancerMode)
         assertEquals(AudioEnhancerSettings(6f, -3f, 2f, -40f, 8f), reread.customAudioEnhancer)
         assertEquals(VideoPictureMode.CUSTOM, reread.videoPictureMode)
