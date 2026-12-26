@@ -1,13 +1,14 @@
 package com.darkflix.tv.playback
 
 import android.content.SharedPreferences
+import com.darkflix.tv.core.SharedPreferencesFile
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SourceMemoryTest {
     private var now = 1_000_000L
     private val prefs = SourceMemoryPreferences()
-    private val memory = SharedPreferencesSourceMemory(prefs) { now }
+    private val memory = StoredSourceMemory(SharedPreferencesFile(prefs)) { now }
     private val vidsrc = source("a", "one", label = "VidSrc")
 
     @Test
@@ -65,6 +66,19 @@ class SourceMemoryTest {
         prefs.edit().putString(SourceMemory.familyOf(vidsrc), "2:$now").apply()
         assertEquals(2, memory.score(vidsrc))
         assertEquals(0, memory.height(vidsrc))
+    }
+
+    @Test
+    fun `a full memory is emptied only for a new kind of source`() {
+        val sources = (1..StoredSourceMemory.MAX_ENTRIES).map { source("a", "one", label = "Server $it") }
+        sources.forEach(memory::recordSuccess)
+
+        memory.recordSuccess(sources.first())
+        assertEquals(1, memory.score(sources.last()))
+
+        memory.recordSuccess(vidsrc)
+        assertEquals(1, memory.score(vidsrc))
+        assertEquals(0, memory.score(sources.last()))
     }
 
     @Test

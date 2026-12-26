@@ -1,6 +1,7 @@
 package com.darkflix.tv.ui.player
 
 import android.content.SharedPreferences
+import com.darkflix.tv.core.SharedPreferencesFile
 import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
@@ -95,7 +96,7 @@ class PlayerViewModelHandoverTest {
         store: ViewModelStore,
         key: String = sessionKey,
         preferences: PlayerPreferences = PlayerPreferences(
-            InMemoryPreferences("audio_language" to null, "subtitle_language" to null),
+            SharedPreferencesFile(InMemoryPreferences("audio_language" to null, "subtitle_language" to null)),
         ),
         onEpisodeChanged: ((String, String?) -> Unit)?,
     ) = PlayerViewModel(
@@ -601,7 +602,7 @@ class PlayerViewModelHandoverTest {
     @Test
     fun `an imposed quality gives way when it keeps being refused`() = runTest(dispatcher) {
         val preferences = PlayerPreferences(
-            InMemoryPreferences("audio_language" to null, "subtitle_language" to null),
+            SharedPreferencesFile(InMemoryPreferences("audio_language" to null, "subtitle_language" to null)),
         ).also { prefs -> prefs.update { it.copy(maxVideoHeight = 480) } }
         val vm = newViewModel(entryStore(), key = autoSession(auto = false), preferences = preferences, onEpisodeChanged = null)
         vm.attach()
@@ -639,11 +640,11 @@ class PlayerViewModelHandoverTest {
     fun `standard effect is configured before initial prepare and SDR enables it without rebuilding`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -670,11 +671,11 @@ class PlayerViewModelHandoverTest {
     fun `events from a replaced player cannot change the active player state`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.OFF.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -703,11 +704,11 @@ class PlayerViewModelHandoverTest {
         val formatReportedDuringPrepare = sdrFormat()
         engine.formatOnPrepare = formatReportedDuringPrepare
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -722,11 +723,11 @@ class PlayerViewModelHandoverTest {
     fun `switching enhancement off restores a player without a video effect graph`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -752,11 +753,11 @@ class PlayerViewModelHandoverTest {
     fun `both mode switches rebuild the pipeline and HDR input disables enhancement`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -792,11 +793,11 @@ class PlayerViewModelHandoverTest {
     fun `switching from standard to auto keeps the configured player and reports active mode`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -818,11 +819,11 @@ class PlayerViewModelHandoverTest {
     fun `auto enhancement suspends after repeated dropped frames for this playback only`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.AUTO.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -855,11 +856,11 @@ class PlayerViewModelHandoverTest {
     fun `processing failure falls back to native playback preserving pause position and speed`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -895,11 +896,11 @@ class PlayerViewModelHandoverTest {
     fun `auto processing failure remains suppressed across a new playback session`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.AUTO.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -925,11 +926,11 @@ class PlayerViewModelHandoverTest {
         engine.videoEffectsSupported = true
         engine.failVideoEffectConfiguration = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -947,11 +948,11 @@ class PlayerViewModelHandoverTest {
     fun `switching standard off and back preserves position pause and speed`() = runTest(dispatcher) {
         engine.videoEffectsSupported = true
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_enhancement" to VideoEnhancement.STANDARD.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
         vm.attach()
@@ -1020,11 +1021,11 @@ class PlayerViewModelHandoverTest {
         engine.videoEffectsSupported = true
         engine.formatOnPrepare = sdrFormat()
         val preferences = PlayerPreferences(
-            InMemoryPreferences(
+            SharedPreferencesFile(InMemoryPreferences(
                 "audio_language" to null,
                 "subtitle_language" to null,
                 "video_picture_mode" to VideoPictureMode.CINEMA.name,
-            ),
+            )),
         )
         val vm = newViewModel(entryStore(), preferences = preferences) { _, _ -> }
 

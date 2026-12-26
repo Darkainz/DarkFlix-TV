@@ -1,7 +1,7 @@
 package com.darkflix.tv.providers.movix
 
+import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.core.AppStrings
-import android.util.Log
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Media
@@ -464,9 +464,9 @@ class MovixApi internal constructor(
                 .build(),
         )?.second?.let(::apiBasesFromAddressJson).orEmpty()
         if (configured.isEmpty()) {
-            Log.w(TAG, "Movix active API list unavailable; using built-in mirrors")
+            AppLog.warn(TAG, "Movix active API list unavailable; using built-in mirrors")
         } else {
-            Log.i(TAG, "Loaded ${configured.size} active Movix API mirror(s)")
+            AppLog.info(TAG, "Loaded ${configured.size} active Movix API mirror(s)")
         }
         return (configured + FALLBACK_API_BASES).distinct()
     }
@@ -499,7 +499,7 @@ class MovixApi internal constructor(
         synchronized(apiBaseLock) {
             apiBases = bases
             apiBase = selected
-            Log.i(TAG, "Using Movix API host=${URI(selected).host}")
+            AppLog.info(TAG, "Using Movix API host=${URI(selected).host}")
             selected
         }
 
@@ -514,7 +514,7 @@ class MovixApi internal constructor(
             return@synchronized null
         }
         apiBase = next
-        Log.i(TAG, "Retrying Movix API on host=${URI(next).host}")
+        AppLog.info(TAG, "Retrying Movix API on host=${URI(next).host}")
         next
     }
 
@@ -1060,7 +1060,7 @@ class MovixApi internal constructor(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Log.w(TAG, "Movix request failed host=${request.url.host}; type=${error.javaClass.simpleName}")
+            AppLog.warn(TAG, "Movix request failed host=${request.url.host}; type=${error.javaClass.simpleName}")
             null
         }
     }
