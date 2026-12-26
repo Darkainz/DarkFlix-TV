@@ -167,7 +167,7 @@ object AdBlocker {
      * Host of an absolute or protocol-relative URL, lowercase and without trailing dot, or null when
      * there is none. Lenient on purpose: embed URLs often hold characters `java.net.URI` rejects.
      */
-    internal fun hostOf(url: String): String? {
+    fun hostOf(url: String): String? {
         val trimmed = url.trim()
         val afterScheme = when {
             trimmed.startsWith("//") -> trimmed.substring(2)

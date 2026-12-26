@@ -16,7 +16,7 @@ class TextUsageTest {
             val nodes = root.getElementsByTagName(tag)
             (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }
         }
-        val used = File("src/main").walk()
+        val used = listOf("src/main", "../shared/src/main").asSequence().flatMap { File(it).walk() }
             .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
             .flatMap { file -> REFERENCE.findAll(file.readText()).map { it.groupValues[1] } }
             .toSet()

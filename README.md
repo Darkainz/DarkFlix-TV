@@ -64,7 +64,7 @@ Starting with version 0.3.4, DarkFlix TV checks GitHub Releases when it opens an
 You need JDK 17, the Android SDK with API 36, and ideally Android Studio.
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+.\gradlew.bat :shared:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 ```
 
 On macOS or Linux, use `./gradlew` with the same tasks.

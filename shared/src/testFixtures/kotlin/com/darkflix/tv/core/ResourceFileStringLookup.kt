@@ -44,8 +44,8 @@ class ResourceFileStringLookup(
     }
 
     private companion object {
-        /** Gradle runs unit tests from the module directory. */
-        const val MODULE_RES = "src/main/res/values/strings.xml"
+        /** The app's French texts, seen from either module: Gradle runs unit tests from the module directory. */
+        const val MODULE_RES = "../app/src/main/res/values/strings.xml"
 
         /** Android's string escapes: surrounding quotes, \' \" \n \t \@ \? and \\. */
         fun unescape(raw: String): String {

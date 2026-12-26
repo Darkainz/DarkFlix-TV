@@ -122,7 +122,7 @@ object LanguageRules {
 }
 
 /** "fr" for "fr-CA", "fr_CA" or "FR"; null for a blank tag. */
-internal fun primaryTag(tag: String?): String? =
+fun primaryTag(tag: String?): String? =
     tag?.trim()?.substringBefore('-')?.substringBefore('_')?.lowercase()?.takeIf { it.isNotEmpty() }
 
 /** "CA" for "fr-CA" or "fr_CA"; null when the tag has no two-letter region. */

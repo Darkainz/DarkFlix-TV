@@ -32,4 +32,4 @@ plugins {
 
 rootProject.name = "DarkFlixTV"
 
-include(":app")
+include(":app", ":shared")
