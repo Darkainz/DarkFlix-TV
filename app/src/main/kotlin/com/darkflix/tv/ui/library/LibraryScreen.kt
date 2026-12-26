@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.darkflix.tv.LibraryTab
 import com.darkflix.tv.data.library.ContinueWatchingItem
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.ui.components.ConfirmDialog

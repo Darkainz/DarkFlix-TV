@@ -1,9 +1,7 @@
 package com.darkflix.tv.provider
 
-import android.content.Context
-import android.content.SharedPreferences
-import com.darkflix.tv.core.KeystoreSecretBox
 import com.darkflix.tv.core.SecretBox
+import com.darkflix.tv.core.SettingsFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * User choices about providers: which ones are enabled and the values of their config fields
- * (server URL, API key...). Values live in a private [SharedPreferences] file excluded from backups.
+ * (server URL, API key...). Values live in a private [SettingsFile] excluded from backups.
  * Fields declared `secret` in [ProviderInfo.configFields] are stored encrypted.
  *
  * [changes] emits a new version number after every write, so the [ProviderManager] and the screens
@@ -59,24 +57,18 @@ class ProviderSecretFields : SecretFields {
 }
 
 /**
- * [ProviderSettingsStore] backed by [SharedPreferences].
+ * [ProviderSettingsStore] backed by a [SettingsFile].
  *
  * Secret fields are sealed with [secretBox] (`enc:v1:<iv>:<ciphertext>`) and opened transparently by
  * [configValue]. A legacy plaintext value of a secret field is still read, and re-encrypted at once.
  * A sealed value that cannot be opened (key lost, backup restored on another device, corruption) is
  * treated as unset and removed: it never crashes the app.
  */
-class SharedPreferencesProviderSettings(
-    private val prefs: SharedPreferences,
+class StoredProviderSettings(
+    private val file: SettingsFile,
     private val secretBox: SecretBox,
     private val secretFields: SecretFields,
 ) : ProviderSettingsStore {
-
-    constructor(
-        context: Context,
-        secretFields: SecretFields,
-        secretBox: SecretBox = KeystoreSecretBox(),
-    ) : this(context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE), secretBox, secretFields)
 
     private val version = MutableStateFlow(0)
     override val changes: StateFlow<Int> = version.asStateFlow()
@@ -86,16 +78,16 @@ class SharedPreferencesProviderSettings(
     private val lock = Any()
 
     override fun isEnabled(info: ProviderInfo): Boolean =
-        prefs.getBoolean(enabledKey(info.id), info.enabledByDefault)
+        file.getBoolean(enabledKey(info.id), info.enabledByDefault)
 
     override fun setEnabled(providerId: String, enabled: Boolean) {
-        prefs.edit().putBoolean(enabledKey(providerId), enabled).apply()
+        file.edit { putBoolean(enabledKey(providerId), enabled) }
         version.update { it + 1 }
     }
 
     override fun configValue(providerId: String, key: String): String? {
         val prefKey = configKey(providerId, key)
-        val stored = prefs.getString(prefKey, null)?.takeIf { it.isNotBlank() } ?: return null
+        val stored = file.getString(prefKey, null)?.takeIf { it.isNotBlank() } ?: return null
         return when {
             SecretBox.isSealed(stored) -> synchronized(lock) { openStored(prefKey, stored) }
             secretFields.isSecret(providerId, key) -> synchronized(lock) { migrateLegacy(prefKey, stored) }
@@ -109,17 +101,17 @@ class SharedPreferencesProviderSettings(
         synchronized(lock) {
             opened.remove(prefKey)
             when {
-                clean == null -> prefs.edit().remove(prefKey).apply()
+                clean == null -> file.edit { remove(prefKey) }
                 secretFields.isSecret(providerId, key) -> {
                     val sealed = try {
                         secretBox.seal(clean)
                     } catch (e: Exception) {
                         throw SecretStorageException(e)
                     }
-                    prefs.edit().putString(prefKey, sealed).apply()
+                    file.edit { putString(prefKey, sealed) }
                     opened[prefKey] = Opened(sealed, clean)
                 }
-                else -> prefs.edit().putString(prefKey, clean).apply()
+                else -> file.edit { putString(prefKey, clean) }
             }
         }
         version.update { it + 1 }
@@ -133,7 +125,7 @@ class SharedPreferencesProviderSettings(
             null
         }
         if (plain == null) {
-            prefs.edit().remove(prefKey).apply()
+            file.edit { remove(prefKey) }
             opened.remove(prefKey)
             version.update { it + 1 }
             return null
@@ -149,7 +141,7 @@ class SharedPreferencesProviderSettings(
         } catch (_: Exception) {
             return plain
         }
-        prefs.edit().putString(prefKey, sealed).apply()
+        file.edit { putString(prefKey, sealed) }
         opened[prefKey] = Opened(sealed, plain)
         return plain
     }

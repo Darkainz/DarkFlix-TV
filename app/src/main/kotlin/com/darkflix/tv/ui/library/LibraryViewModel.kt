@@ -2,7 +2,6 @@ package com.darkflix.tv.ui.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.darkflix.tv.LibraryTab
 import com.darkflix.tv.data.library.ContinueWatchingItem
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.domain.model.Media
