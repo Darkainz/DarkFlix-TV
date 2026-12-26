@@ -15,6 +15,8 @@ android {
     testOptions {
         // android.util.Log and similar calls return defaults in JVM tests instead of throwing.
         unitTests.isReturnDefaultValues = true
+        // Robolectric reads the merged manifest to start the activity the Compose tests draw in.
+        unitTests.isIncludeAndroidResources = true
     }
 
     defaultConfig {
@@ -160,4 +162,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    // Compose tests on the JVM; they live in src/testDebug, as the manifest below is debug only.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
