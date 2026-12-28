@@ -233,4 +233,29 @@ class SettingsViewModelTest {
         assertEquals(VideoEnhancement.OFF, vm.uiState.value.player.videoEnhancement)
     }
 
+    @Test
+    fun `optional config fields keep the provider status enabled when blank`() = runTest {
+        val optionalProvider = FakeProvider(
+            "bingebang",
+            displayName = "BingeBang",
+            configFields = listOf(
+                ProviderConfigField("embedBaseUrl", "Serveur d’intégration", optional = true),
+                ProviderConfigField("servers", "Ordre des serveurs", optional = true),
+            ),
+        )
+        val settings = InMemoryProviderSettings()
+        val vm = SettingsViewModel(
+            providerManager = testManager(optionalProvider, settings = settings),
+            library = testLibrary(),
+            providerChanges = settings.changes,
+            playerSettings = MutableStateFlow(PlayerSettings()),
+            updatePlayer = {},
+            versionName = "1.0",
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+
+        val row = vm.uiState.value.providers.single()
+        assertEquals("Activée", row.statusLine)
+    }
+
 }
