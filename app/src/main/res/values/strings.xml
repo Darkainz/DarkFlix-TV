@@ -506,4 +506,11 @@
     <string name="pc_read_less">Réduire</string>
     <string name="pc_scroll_back">Faire défiler vers la gauche</string>
     <string name="pc_scroll_forward">Faire défiler vers la droite</string>
+    <string name="pc_seasons_and_episodes">Saisons et épisodes</string>
+    <string name="pc_previous_season">Saison précédente</string>
+    <string name="pc_next_season">Saison suivante</string>
+    <plurals name="pc_episode_count">
+        <item quantity="one">%1$d épisode</item>
+        <item quantity="other">%1$d épisodes</item>
+    </plurals>
 </resources>

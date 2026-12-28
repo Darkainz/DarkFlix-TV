@@ -505,4 +505,11 @@
     <string name="pc_read_less">Show less</string>
     <string name="pc_scroll_back">Scroll left</string>
     <string name="pc_scroll_forward">Scroll right</string>
+    <string name="pc_seasons_and_episodes">Seasons and episodes</string>
+    <string name="pc_previous_season">Previous season</string>
+    <string name="pc_next_season">Next season</string>
+    <plurals name="pc_episode_count">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
 </resources>
