@@ -170,6 +170,7 @@
     <string name="settings_title">Réglages</string>
     <string name="settings_subtitle_language">Langue des sous-titres</string>
     <string name="player_audio_language">Langue audio</string>
+    <string name="player_server">Serveur</string>
     <string name="player_speed">Vitesse</string>
     <string name="player_step">Saut</string>
     <string name="change_source">Changer de source</string>
@@ -479,4 +480,9 @@
     <string name="provider_movix_description">Lecteurs français VF/VOSTFR issus des catalogues publics Movix.</string>
     <string name="provider_streambert_description">Lecteurs web externes; certaines sources nécessitent des identifiants IMDb, Kinopoisk ou AniList. Un jeton TMDB sert uniquement aux correspondances absentes.</string>
     <string name="provider_streambert_token_hint">Optionnel si les identifiants TMDB sont déjà connus</string>
+    <string name="provider_bingebang_description">Lecteur web BingeAPI (lié officiellement à BingeBang) : multi-serveurs avec bascule automatique et sous-titres (intégrés + OpenSubtitles). Nécessite un identifiant TMDB ou IMDb. Aucune clé d’API requise.</string>
+    <string name="provider_bingebang_embed_url">Serveur d’intégration</string>
+    <string name="provider_bingebang_embed_url_hint">https://bingeapi.st (par défaut)</string>
+    <string name="provider_bingebang_servers">Ordre des serveurs</string>
+    <string name="provider_bingebang_servers_hint">Optionnel, numéros séparés par des virgules (ex. 87,88,80)</string>
 </resources>

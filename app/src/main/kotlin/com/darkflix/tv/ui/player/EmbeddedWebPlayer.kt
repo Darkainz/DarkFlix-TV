@@ -5,6 +5,7 @@ import com.darkflix.tv.R
 import com.darkflix.tv.core.AppStrings
 import androidx.activity.compose.BackHandler
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.os.Build
 import android.view.KeyEvent
 import android.content.Context
@@ -466,6 +467,10 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
         private set
     var audios by mutableStateOf(EmbedTracks())
         private set
+    var qualities by mutableStateOf(EmbedTracks())
+        private set
+    var servers by mutableStateOf(EmbedTracks())
+        private set
 
     /** Takes the video back to [WebResume.positionMs]: the saved progress, or where a reload left it. */
     private val resumer = EmbedResume(resume.positionMs)
@@ -534,6 +539,16 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                 if (reply == frame) audios = pageAudios
                 return@addWebMessageListener
             }
+            val pageQualities = EmbedRemote.parseQualities(message.data)
+            if (pageQualities != null) {
+                if (reply == frame) qualities = pageQualities
+                return@addWebMessageListener
+            }
+            val pageServers = EmbedRemote.parseServers(message.data)
+            if (pageServers != null) {
+                if (reply == frame) servers = pageServers
+                return@addWebMessageListener
+            }
             val report = EmbedRemote.parse(message.data) ?: return@addWebMessageListener
             // A video waiting at its start for a click is a video too: the page is not silent.
             if (report.durationMs > 0) sawVideo = true
@@ -550,6 +565,8 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
                 if (selects) {
                     tracks = EmbedTracks()
                     audios = EmbedTracks()
+                    qualities = EmbedTracks()
+                    servers = EmbedTracks()
                     resume.reloading = false
                     reply.postMessage(if (muted) EmbedRemote.MUTE else EmbedRemote.UNMUTE)
                     reply.postMessage(EmbedRemote.fit(settings.videoFit.css))
@@ -593,6 +610,18 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
         frame?.postMessage(if (muted) EmbedRemote.MUTE else EmbedRemote.UNMUTE)
     }
 
+    fun activeRows(): List<WebRow> = buildList {
+        if (servers.labels.isNotEmpty()) add(WebRow.SERVER)
+        if (qualities.labels.isNotEmpty()) add(WebRow.QUALITY)
+        add(WebRow.SUBTITLES)
+        add(WebRow.LANGUAGE)
+        add(WebRow.AUDIO)
+        add(WebRow.SPEED)
+        add(WebRow.FIT)
+        add(WebRow.STEP)
+        add(WebRow.SOURCE)
+    }
+
     fun handleKey(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && swallowBackUp) {
             swallowBackUp = false
@@ -625,7 +654,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
             KeyEvent.KEYCODE_BACK -> WebKey.BACK
             else -> return false
         }
-        val step = webMenuKey(menu, key, WebRow.entries) ?: return false
+        val step = webMenuKey(menu, key, activeRows()) ?: return false
         if (down) {
             if (key == WebKey.BACK) swallowBackUp = true
             keyPresses++
@@ -651,6 +680,16 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
 
     private fun change(row: WebRow, delta: Int, target: JavaScriptReplyProxy) {
         when (row) {
+            WebRow.SERVER -> if (servers.labels.size > 1) {
+                val next = cycle(servers.labels.indices.toList(), servers.active, delta)
+                servers = servers.copy(active = next)
+                target.postMessage(EmbedRemote.server(next))
+            }
+            WebRow.QUALITY -> if (qualities.labels.size > 1) {
+                val next = cycle(listOf(-1) + qualities.labels.indices, qualities.active, delta)
+                qualities = qualities.copy(active = next)
+                target.postMessage(EmbedRemote.quality(next))
+            }
             WebRow.SPEED -> {
                 speed = cycle(PLAYBACK_SPEEDS, speed, delta)
                 resume.speed = speed
@@ -715,8 +754,15 @@ private fun WebRemoteBar(
             season = season,
             episode = episode,
             menu = remote.menu,
+            rows = remote.activeRows(),
             values = { row ->
                 when (row) {
+                    WebRow.SERVER -> remote.servers.labels.getOrNull(remote.servers.active)
+                    WebRow.QUALITY -> if (remote.qualities.labels.isEmpty()) {
+                        null
+                    } else {
+                        remote.qualities.labels.getOrNull(remote.qualities.active) ?: AppStrings.get(Texts.quality_auto)
+                    }
                     WebRow.SUBTITLES -> if (remote.tracks.labels.isEmpty()) {
                         null
                     } else {
@@ -811,21 +857,25 @@ private fun WebView.configure(cleanOverlays: Boolean, touchMode: Boolean) {
     }
 }
 
-/** Refuses every window the page tries to open (pop-ups and pop-unders). */
-private class NoPopupChromeClient : WebChromeClient() {
+/** Refuses every window the page tries to open (pop-ups and pop-unders) and hides Chromium's gray play poster. */
+private open class NoPopupChromeClient : WebChromeClient() {
     override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean = false
+
+    override fun getDefaultVideoPoster(): Bitmap = EMPTY_VIDEO_POSTER
 }
 
-/** Same refusal of pop-ups, and the page's full-screen video (its own full-screen button) is shown by the host. */
+/** Same refusal of pop-ups and gray poster, and the page's full-screen video (its own full-screen button) is shown by the host. */
 private class FullscreenChromeClient(
     private val onShow: (View, CustomViewCallback) -> Unit,
     private val onHide: () -> Unit,
-) : WebChromeClient() {
-    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean = false
-
+) : NoPopupChromeClient() {
     override fun onShowCustomView(view: View, callback: CustomViewCallback) = onShow(view, callback)
 
     override fun onHideCustomView() = onHide()
+}
+
+private val EMPTY_VIDEO_POSTER: Bitmap by lazy {
+    Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
 }
 
 private class RestrictedClient(
