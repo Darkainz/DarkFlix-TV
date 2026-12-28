@@ -15,6 +15,7 @@ object EmbedLanguage {
         "vsembed.su" to "ds_lang",
         "vidfast.vc" to "sub",
         "embed.vidrift.net" to "sub",
+        "bingeapi.st" to "sub_lang",
     )
 
     fun supports(url: String): Boolean = parameterFor(url) != null
@@ -37,6 +38,15 @@ object EmbedLanguage {
         return "$url$separator$parameter=$code"
     }
 
-    private fun parameterFor(url: String): String? =
-        runCatching { URI(url).host?.lowercase() }.getOrNull()?.let(PARAMETERS::get)
+    private fun parameterFor(url: String): String? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        PARAMETERS[host]?.let { return it }
+        if (host.endsWith(".bingeapi.st") ||
+            uri.rawQuery?.split('&')?.any { it == "sub_os=1" } == true
+        ) {
+            return "sub_lang"
+        }
+        return null
+    }
 }
