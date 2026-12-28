@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,13 +93,16 @@ fun DetailsScreen(container: DesktopContainer, navigator: Navigator, entry: Entr
             item(key = "body") {
                 Column(Modifier.padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (title.synopsis.isNotBlank()) {
-                        Text(title.synopsis, style = MaterialTheme.typography.bodyLarge, color = BoneSoft, modifier = Modifier.width(620.dp))
+                        ExpandableText(title.synopsis, MaterialTheme.typography.bodyLarge, BoneSoft, collapsedLines = 4, Modifier.width(620.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        state.playAction?.let { action ->
+                            PillButton(action.label, { navigator.play(action.target) }, primary = true, icon = Icons.Filled.PlayArrow)
+                        }
                         if (!title.isPlayableDirectly) {
                             PillButton(
                                 AppStrings.get(Texts.episodes), { navigator.push(Route.Episodes(mediaId, null)) },
-                                primary = true, icon = Icons.AutoMirrored.Filled.List,
+                                icon = Icons.AutoMirrored.Filled.List,
                             )
                         }
                         PillButton(
@@ -141,7 +145,14 @@ fun DetailsScreen(container: DesktopContainer, navigator: Navigator, entry: Entr
 }
 
 @Composable
-fun EpisodesScreen(container: DesktopContainer, entry: Entry, mediaId: String, seasonId: String?, onBack: () -> Unit) {
+fun EpisodesScreen(
+    container: DesktopContainer,
+    entry: Entry,
+    mediaId: String,
+    seasonId: String?,
+    onBack: () -> Unit,
+    onPlay: (seasonId: String?, episodeId: String) -> Unit,
+) {
     val viewModel = entryViewModel(entry) { EpisodesViewModel(mediaId, seasonId, container.providerManager, container.library) }
     val state by viewModel.uiState.collectAsState()
     when (val media = state.media) {
@@ -167,13 +178,14 @@ fun EpisodesScreen(container: DesktopContainer, entry: Entry, mediaId: String, s
                 }
             }
             when (val episodes = state.selectedEpisodes) {
-                is UiState.Content -> items(episodes.data, key = { it.id }) { episode ->
+                is UiState.Content -> items(episodes.data, key = { it.id }, contentType = { "episode" }) { episode ->
                     val progress = progressFor(episode, state.selectedSeason, state.progress)
                     EpisodeRow(
                         episode,
                         thumbnails = episodeThumbnailUrls(episode, state.selectedSeason, media.data),
                         fraction = progress?.fraction,
                         watched = progress?.completed == true,
+                        onClick = { onPlay(state.selectedSeasonId, episode.id) },
                     )
                 }
                 else -> item(key = "state") {
@@ -186,31 +198,31 @@ fun EpisodesScreen(container: DesktopContainer, entry: Entry, mediaId: String, s
     }
 }
 
-/** An episode; playing it comes with the next step of the PC app. */
 @Composable
-private fun EpisodeRow(episode: Episode, thumbnails: List<String>, fraction: Float?, watched: Boolean) {
-    Row(
-        Modifier.padding(horizontal = 28.dp, vertical = 5.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp)).background(Glass08).padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(Modifier.width(180.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))) {
-            RemoteImage(thumbnails, null, Modifier.fillMaxSize())
-            if (fraction != null && !watched) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Glass15)) {
-                    Box(Modifier.fillMaxWidth(fraction).padding(vertical = 2.dp).background(Ember))
+private fun EpisodeRow(episode: Episode, thumbnails: List<String>, fraction: Float?, watched: Boolean, onClick: () -> Unit) {
+    Pressable(onClick, Modifier.padding(horizontal = 28.dp, vertical = 5.dp).fillMaxWidth()) { active ->
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (active) Glass15 else Glass08).padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(Modifier.width(180.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))) {
+                RemoteImage(thumbnails, null, Modifier.fillMaxSize())
+                if (fraction != null && !watched) {
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Glass15)) {
+                        Box(Modifier.fillMaxWidth(fraction).padding(vertical = 2.dp).background(Ember))
+                    }
                 }
             }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(episodeTitle(episode), style = MaterialTheme.typography.titleMedium, color = Bone)
-            val facts = listOfNotNull(
-                MediaFormat.runtime(episode.durationMinutes),
-                if (watched) AppStrings.get(Texts.episode_watched) else null,
-                if (!watched && fraction != null) AppStrings.get(Texts.episode_in_progress) else null,
-            )
-            if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Ember)
-            Text(episode.summary, style = MaterialTheme.typography.bodyMedium, color = Mist, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(episodeTitle(episode), style = MaterialTheme.typography.titleMedium, color = Bone)
+                val facts = listOfNotNull(
+                    MediaFormat.runtime(episode.durationMinutes),
+                    if (watched) AppStrings.get(Texts.episode_watched) else null,
+                    if (!watched && fraction != null) AppStrings.get(Texts.episode_in_progress) else null,
+                )
+                if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Ember)
+                ExpandableText(episode.summary, MaterialTheme.typography.bodyMedium, Mist, collapsedLines = 3)
+            }
         }
     }
 }

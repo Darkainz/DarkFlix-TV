@@ -82,7 +82,7 @@ fun BrowseScreen(container: DesktopContainer, navigator: Navigator, entry: Entry
             }
         },
     ) {
-        items(items, key = { it.id }) { media ->
+        items(items, key = { it.id }, contentType = { "poster" }) { media ->
             PosterCard(media, { viewModel.open(media) { navigator.push(Route.Details(media.id)) } })
         }
     }
@@ -135,7 +135,7 @@ fun SearchScreen(container: DesktopContainer, navigator: Navigator, entry: Entry
             }
         },
     ) {
-        items(state.results, key = { it.media.id }) { result ->
+        items(state.results, key = { it.media.id }, contentType = { "poster" }) { result ->
             PosterCard(
                 result.media,
                 { viewModel.open(result.media) { navigator.push(Route.Details(result.media.id)) } },
@@ -200,7 +200,7 @@ fun LibraryScreen(container: DesktopContainer, navigator: Navigator, entry: Entr
             }
         },
     ) {
-        items(items, key = { it.media.id }) { shelf ->
+        items(items, key = { it.media.id }, contentType = { "poster" }) { shelf ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PosterCard(
                     shelf.media,

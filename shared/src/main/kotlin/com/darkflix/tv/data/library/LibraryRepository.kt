@@ -9,11 +9,14 @@ import com.darkflix.tv.data.local.WatchProgressEntity
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlin.coroutines.CoroutineContext
 
 /** Saved playback position of a movie or an episode. */
 data class WatchProgress(
@@ -57,6 +60,8 @@ class LibraryRepository(
     private val dao: LibraryDao,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Where the listed titles are decoded, off the collector's thread. Tests on virtual time pass an empty context. */
+    private val decodeContext: CoroutineContext = Dispatchers.Default,
 ) {
     private val memoryLock = Mutex()
     private val memory = LinkedHashMap<String, Media>()
@@ -88,7 +93,8 @@ class LibraryRepository(
 
     // ------------------------------------------------------------ favorites
 
-    val favorites: Flow<List<Media>> = dao.favoritePayloads().map { list -> list.mapNotNull(::decode) }
+    val favorites: Flow<List<Media>> =
+        dao.favoritePayloads().map { list -> list.mapNotNull(::decode) }.flowOn(decodeContext)
 
     val favoriteIds: Flow<Set<String>> = dao.favoriteIds().map { it.toSet() }
 
@@ -114,7 +120,7 @@ class LibraryRepository(
     }
 
     fun recentlyViewed(limit: Int = 30): Flow<List<Media>> =
-        dao.recentlyViewedPayloads(limit).map { list -> list.mapNotNull(::decode) }
+        dao.recentlyViewedPayloads(limit).map { list -> list.mapNotNull(::decode) }.flowOn(decodeContext)
 
     suspend fun clearRecentlyViewed() = dao.clearRecentlyViewed()
 
@@ -169,7 +175,7 @@ class LibraryRepository(
                 val media = media(row.mediaId) ?: return@mapNotNull null
                 ContinueWatchingItem(media, row.toDomain())
             }
-        }
+        }.flowOn(decodeContext)
 
     suspend fun clearHistory() = dao.clearProgress()
 

@@ -478,4 +478,31 @@
     <string name="provider_movix_description">French players (dub / subtitles) from the public Movix catalogues.</string>
     <string name="provider_streambert_description">External web players; some sources need IMDb, Kinopoisk or AniList ids. A TMDB token is only used for missing matches.</string>
     <string name="provider_streambert_token_hint">Optional when the TMDB ids are already known</string>
+    <!-- The Windows app's player. -->
+    <string name="pc_shortcuts_title">Keyboard shortcuts</string>
+    <string name="pc_shortcut_play">Space: play or pause</string>
+    <string name="pc_shortcut_seek">← →: rewind or fast-forward</string>
+    <string name="pc_shortcut_fullscreen">F: full screen</string>
+    <string name="pc_shortcut_mute">M: mute</string>
+    <string name="pc_shortcut_next">N: next episode</string>
+    <string name="pc_shortcut_escape">Esc: leave full screen, then go back</string>
+    <string name="pc_shortcut_help">\?: show this list</string>
+    <string name="pc_fullscreen">Full screen</string>
+    <string name="pc_shortcuts">Shortcuts</string>
+    <string name="pc_next_episode">Next episode</string>
+    <string name="pc_previous_episode">Previous episode</string>
+    <string name="pc_choose_source">Choose a source</string>
+    <string name="pc_next_source">Next source</string>
+    <string name="pc_next_in">Next episode in %1$d s</string>
+    <string name="pc_cancel">Cancel</string>
+    <string name="pc_exit_fullscreen">Exit full screen</string>
+    <string name="pc_volume">Volume</string>
+    <string name="pc_all_sources">All sources</string>
+    <string name="pc_play_again">Watch again</string>
+    <string name="pc_on">On</string>
+    <string name="pc_off">Off</string>
+    <string name="pc_read_more">Read more</string>
+    <string name="pc_read_less">Show less</string>
+    <string name="pc_scroll_back">Scroll left</string>
+    <string name="pc_scroll_forward">Scroll right</string>
 </resources>

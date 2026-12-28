@@ -1,4 +1,4 @@
-// The Windows app (later macOS): its own screens over the shared logic. No playback yet.
+// The Windows app (later macOS): its own screens over the shared logic.
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.compose.compiler)
@@ -15,9 +15,10 @@ val appMain = "../app/src/main"
 val appVersion = Regex("versionName = \"([^\"]+)\"")
     .find(layout.projectDirectory.file("../app/build.gradle.kts").asFile.readText())!!.groupValues[1]
 
-// The palette is the Android app's own file, so the two apps cannot drift apart.
+// The palette and the player's icons are the Android app's own files, so the two apps cannot drift apart.
 val sharedSources = tasks.register<Sync>("sharedSources") {
     from("$appMain/kotlin/com/darkflix/tv/ui/theme") { include("Color.kt") }
+    from("$appMain/kotlin/com/darkflix/tv/ui/player") { include("PlayerIcons.kt") }
     into(layout.buildDirectory.dir("sharedSources"))
 }
 kotlin.sourceSets.main { kotlin.srcDir(sharedSources) }
@@ -38,6 +39,9 @@ dependencies {
     implementation(libs.compose.desktop.material3)
     implementation(libs.compose.material.icons)
     implementation(libs.nucleus.application)
+    // Playback: Media Foundation for the video, WebView2 for the web readers.
+    implementation(libs.nucleus.media.player)
+    implementation(libs.nucleus.webview)
     // The view models run their work on the main dispatcher, which is Swing's here.
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.coil3.compose)

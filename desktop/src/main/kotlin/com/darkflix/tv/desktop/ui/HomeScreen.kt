@@ -21,8 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,11 +46,13 @@ import com.darkflix.tv.ui.components.MediaFormat
 import com.darkflix.tv.ui.components.UiState
 import com.darkflix.tv.ui.components.backdropUrls
 import com.darkflix.tv.ui.components.dataOrNull
+import com.darkflix.tv.ui.home.CatalogRowUi
 import com.darkflix.tv.ui.home.HeroItem
 import com.darkflix.tv.ui.home.HomeViewModel
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.BoneSoft
 import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Umbra
 import com.darkflix.tv.ui.theme.Void
 
 @Composable
@@ -76,7 +78,7 @@ fun HomeScreen(container: DesktopContainer, navigator: Navigator, entry: Entry) 
         LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
             val hero = state.hero
             if (hero != null) {
-                item(key = "hero") {
+                item(key = "hero", contentType = "hero") {
                     Hero(
                         hero = hero,
                         favorite = state.favorites.dataOrNull?.any { it.id == hero.media.id } == true,
@@ -84,12 +86,13 @@ fun HomeScreen(container: DesktopContainer, navigator: Navigator, entry: Entry) 
                         onDetails = { open(hero.media) },
                     )
                 }
-            } else {
-                item(key = "loading") { Loading(AppStrings.get(Texts.home_loading)) }
+            } else if (state.isLoading) {
+                // Same key and height as the hero, which takes its place without moving the rows.
+                item(key = "hero", contentType = "hero") { HeroPlaceholder() }
             }
             val continuing = state.continueWatching.dataOrNull
             if (!continuing.isNullOrEmpty()) {
-                item(key = "continue") {
+                item(key = "continue", contentType = "posters") {
                     HomeRow(AppStrings.get(Texts.library_tab_continue)) {
                         ScrollingRow(continuing, key = { it.media.id }) { item ->
                             PosterCard(
@@ -100,16 +103,20 @@ fun HomeScreen(container: DesktopContainer, navigator: Navigator, entry: Entry) 
                     }
                 }
             }
-            items(state.catalogRows.filter { it.state != UiState.Empty }, key = { it.section.name }) { row ->
+            // Before the first state arrives, the rows to come are already there, loading.
+            val rows = state.catalogRows.ifEmpty {
+                HomeViewModel.HOME_SECTIONS.map { CatalogRowUi(it, HomeViewModel.sectionTitle(it), UiState.Loading) }
+            }
+            items(rows.filter { it.state != UiState.Empty }, key = { it.section.name }, contentType = { "posters" }) { row ->
                 HomeRow(row.title, onSeeAll = { navigator.push(Route.Browse(row.section)) }) {
-                    StateContent(row.state, empty = "", onRetry = { viewModel.retry(row.section) }) { items ->
+                    StateContent(row.state, empty = "", onRetry = { viewModel.retry(row.section) }, loading = { RowPlaceholder() }) { items ->
                         ScrollingRow(items, key = { it.id }) { PosterCard(it, { open(it) }, Modifier.width(CARD_WIDTH)) }
                     }
                 }
             }
             val favorites = state.favorites.dataOrNull
             if (!favorites.isNullOrEmpty()) {
-                item(key = "favorites") {
+                item(key = "favorites", contentType = "posters") {
                     HomeRow(AppStrings.get(Texts.favorites)) {
                         ScrollingRow(favorites, key = { it.id }) { PosterCard(it, { open(it) }, Modifier.width(CARD_WIDTH)) }
                     }
@@ -138,7 +145,7 @@ private fun Hero(hero: HeroItem, favorite: Boolean, viewModel: HomeViewModel, on
     // It moves to the next featured title on its own, except while the mouse is on it.
     LaunchedEffect(hovered) { viewModel.setHeroRotationActive(!hovered) }
     DisposableEffect(viewModel) { onDispose { viewModel.setHeroRotationActive(false) } }
-    Backdrop(hero.media, Modifier.hoverable(interaction).height(380.dp)) {
+    Backdrop(hero.media, Modifier.hoverable(interaction).height(HERO_HEIGHT)) {
         Text(AppStrings.get(Texts.home_featured), style = EyebrowStyle, color = Ember)
         Text(hero.media.title, style = MaterialTheme.typography.displayMedium, color = Bone, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(MediaFormat.metadataLine(hero.media), style = MaterialTheme.typography.labelLarge, color = BoneSoft)
@@ -151,6 +158,15 @@ private fun Hero(hero: HeroItem, favorite: Boolean, viewModel: HomeViewModel, on
                 icon = if (favorite) Icons.Filled.Check else Icons.Filled.Add,
             )
         }
+    }
+}
+
+private val HERO_HEIGHT = 380.dp
+
+@Composable
+private fun HeroPlaceholder() {
+    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT).background(Umbra), contentAlignment = Alignment.BottomStart) {
+        Loading(AppStrings.get(Texts.home_loading))
     }
 }
 

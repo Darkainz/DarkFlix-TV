@@ -74,6 +74,7 @@ fun managerOf(vararg providers: MediaProvider) = ProviderManager(
     settings = InMemoryProviderSettings(),
     cache = TwoLevelProviderCache(store = null),
     timeoutMillis = 5_000,
+    workContext = kotlin.coroutines.EmptyCoroutineContext,
 )
 
 fun episode(number: Int, season: Int = 1) =

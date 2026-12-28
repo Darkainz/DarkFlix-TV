@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,6 +48,15 @@ data class HeroItem(val media: Media, val progress: WatchProgress? = null) {
 
 /** Title chosen for the hero by focus or by rotation; [immediate] skips the focus debounce. */
 private data class HeroPick(val media: Media, val immediate: Boolean)
+
+/** A synopsis in the app language found for a hero title. */
+private data class LocalSynopsis(val text: String, val language: String?)
+
+/**
+ * What has been found for the hero, by language and title id. [generation] changes with the settings, so
+ * that the hero on screen is looked up again.
+ */
+private data class SynopsisCache(val generation: Int = 0, val found: Map<String, LocalSynopsis> = emptyMap())
 
 /** Whole home screen. Rows load independently; [isEverythingEmpty] drives the "configure sources" state. */
 data class HomeUiState(
@@ -106,6 +116,12 @@ class HomeViewModel(
     private val jobs = mutableMapOf<CatalogSection, Job>()
     private val rotationActive = MutableStateFlow(false)
     private val rotationRestarts = MutableStateFlow(0)
+    private val synopses = MutableStateFlow(SynopsisCache())
+    private var synopsisJob: Job? = null
+    private var synopsisJobId: String? = null
+
+    /** Lookups that found nothing: a source may only have been slow, so a title gets a few of them. */
+    private val synopsisMisses = mutableMapOf<String, Int>()
 
     private val continueWatching = library.continueWatching
         .map { it.toUiState() }
@@ -123,7 +139,7 @@ class HomeViewModel(
         HOME_SECTIONS.map { CatalogRowUi(it, sectionTitle(it), catalog.getValue(it)) }
     }
 
-    val uiState: StateFlow<HomeUiState> = combine(catalogRows, continueWatching, favorites, heroPick, sourcesAvailable) {
+    private val content = combine(catalogRows, continueWatching, favorites, heroPick, sourcesAvailable) {
             catalog, continuing, favs, pick, available ->
         HomeUiState(
             continueWatching = continuing,
@@ -132,12 +148,18 @@ class HomeViewModel(
             hero = pick?.let { liveHero(it.media, continuing) } ?: defaultHero(continuing, catalog, favs),
             hasCatalogSources = available,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), HomeUiState())
+    }
+
+    /** The hero shows at once; its synopsis is replaced when one in the app language arrives. */
+    val uiState: StateFlow<HomeUiState> = combine(content, synopses) { state, cache -> withSynopsis(state, cache) }
+        .onEach { lookUpSynopsis(it.hero?.media) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), HomeUiState())
 
     init {
         HOME_SECTIONS.forEach { load(it, forceRefresh = false) }
         viewModelScope.launch {
             settingsChanges.drop(1).collect {
+                forgetSynopses()
                 sourcesAvailable.value = hasCatalogSources()
                 HOME_SECTIONS.forEach { load(it, forceRefresh = false) }
             }
@@ -174,6 +196,41 @@ class HomeViewModel(
         if (items.size < 2) return
         val current = items.indexOfFirst { it.media.id == state.hero?.media?.id }
         picked.value = HeroPick(items[(current + 1) % items.size].media, immediate = true)
+    }
+
+    private fun withSynopsis(state: HomeUiState, cache: SynopsisCache): HomeUiState {
+        val hero = state.hero ?: return state
+        val local = cache.found[synopsisKey(hero.media)] ?: return state
+        val media = hero.media.copy(synopsis = local.text, synopsisLanguage = local.language)
+        return state.copy(hero = hero.copy(media = media))
+    }
+
+    /** Looks up the synopsis of the title now in the hero, and drops the lookup of the one it replaces. */
+    private fun lookUpSynopsis(media: Media?) {
+        val key = media?.let(::synopsisKey)
+        if (key == synopsisJobId) return
+        synopsisJob?.cancel()
+        synopsisJobId = key
+        if (media == null || key == null || key in synopses.value.found) return
+        if ((synopsisMisses[key] ?: 0) >= SYNOPSIS_TRIES) return
+        synopsisJob = viewModelScope.launch {
+            val found = attempt { providerManager.withLocalSynopsis(media) }.getOrNull() ?: return@launch
+            if (found.synopsis == media.synopsis) {
+                synopsisMisses[key] = (synopsisMisses[key] ?: 0) + 1
+                return@launch
+            }
+            val local = LocalSynopsis(found.synopsis, found.synopsisLanguage)
+            synopses.update { it.copy(found = it.found + (key to local)) }
+        }
+    }
+
+    private fun synopsisKey(media: Media) = "${providerManager.contentLanguage}:${media.id}"
+
+    private fun forgetSynopses() {
+        synopsisMisses.clear()
+        synopsisJob?.cancel()
+        synopsisJobId = null
+        synopses.update { SynopsisCache(generation = it.generation + 1) }
     }
 
     /** Reloads one row from the providers, bypassing the cache. */
@@ -242,6 +299,7 @@ class HomeViewModel(
     }
 
     companion object {
+        private const val SYNOPSIS_TRIES = 3
         const val HERO_DEBOUNCE_MILLIS = 300L
         const val HERO_ROTATION_MILLIS = 8_000L
         private const val STOP_TIMEOUT_MILLIS = 5_000L
