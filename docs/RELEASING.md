@@ -68,4 +68,4 @@ On Windows only:
 .\gradlew.bat :desktop:packageNsis
 ```
 
-The installer is written under `desktop/build/compose/binaries/main/nsis/`. The installed app keeps a log in `%LOCALAPPDATA%\DarkFlix\logs\`. Uninstalling keeps the data in `%LOCALAPPDATA%\DarkFlix`.
+The installer is written under `desktop/build/compose/binaries/main/nsis/`. The installed app keeps a log in `%LOCALAPPDATA%\DarkFlix\logs\`. Uninstalling keeps the data in `%LOCALAPPDATA%\DarkFlix`, unless the user ticks the box which deletes it.

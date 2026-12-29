@@ -38,7 +38,9 @@ sealed interface UpdateState {
     data object CheckFailed : UpdateState
     data class Available(val version: String) : UpdateState
     data class Downloading(val version: String, val percent: Int) : UpdateState
-    data class Ready(val version: String) : UpdateState
+    data class Ready(val version: String, val installFailed: Boolean = false) : UpdateState
+    /** [overdue]: much longer than usual, so the user is given the app back. */
+    data class Installing(val version: String, val overdue: Boolean = false) : UpdateState
     data class DownloadFailed(val version: String) : UpdateState
 }
 
@@ -72,7 +74,7 @@ class DesktopUpdates(private val releases: Releases, private val scope: Coroutin
         if (!supported) return
         val before = mutableState.value
         when (before) {
-            UpdateState.Checking, is UpdateState.Downloading -> return
+            UpdateState.Checking, is UpdateState.Downloading, is UpdateState.Installing -> return
             // Already downloaded: only offered again.
             is UpdateState.Ready -> {
                 mutablePrompt.value = true
@@ -148,15 +150,33 @@ class DesktopUpdates(private val releases: Releases, private val scope: Coroutin
         }
     }
 
-    /** Closes the app, installs and starts it again. */
+    /** Installs what was downloaded; the app then starts again by itself. */
+    @Synchronized
     fun install() {
         val file = installer ?: return
-        if (mutableState.value !is UpdateState.Ready) return
-        runCatching { releases.install(file) }
-            .onFailure { AppLog.warn(TAG, "Update not installed: ${it.javaClass.simpleName}") }
+        val version = (mutableState.value as? UpdateState.Ready)?.version ?: return
+        mutableState.value = UpdateState.Installing(version)
+        mutablePrompt.value = true
+        scope.launch {
+            // Time for the window to say so.
+            delay(SHOW_MS)
+            val started = runCatching { releases.install(file) }
+                .onFailure { AppLog.warn(TAG, "Update not installed: ${it.javaClass.simpleName}") }
+            if (started.isSuccess) {
+                // The updater tells nobody when it fails: only time does.
+                delay(OVERDUE_MS)
+                mutableState.value = UpdateState.Installing(version, overdue = true)
+                delay(GIVE_UP_MS - OVERDUE_MS)
+                AppLog.warn(TAG, "Update not installed: the app was never restarted")
+            }
+            mutableState.value = UpdateState.Ready(version, installFailed = true)
+            mutablePrompt.value = true
+        }
     }
 
+    /** No "Later" while it installs as expected: the app is about to close whatever is answered. */
     fun later() {
+        if ((mutableState.value as? UpdateState.Installing)?.overdue == false) return
         mutablePrompt.value = false
     }
 
@@ -166,5 +186,13 @@ class DesktopUpdates(private val releases: Releases, private val scope: Coroutin
 
         /** A check, or a download between two steps, silent for this long has failed. */
         const val SILENCE_MS = 60_000L
+
+        const val SHOW_MS = 500L
+
+        /** The app is normally restarted well before this. */
+        const val OVERDUE_MS = 90_000L
+
+        /** Past the ten minutes the updater itself gives its installer, so that "Retry" starts one. */
+        const val GIVE_UP_MS = 11 * 60_000L
     }
 }

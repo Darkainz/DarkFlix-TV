@@ -233,6 +233,7 @@ private fun updateStatus(state: UpdateState): String = when (state) {
     is UpdateState.Available -> AppStrings.get(Texts.update_available, state.version)
     is UpdateState.Downloading -> "${AppStrings.get(Texts.update_downloading)} ${state.percent} %"
     is UpdateState.Ready -> AppStrings.get(Texts.update_ready)
+    is UpdateState.Installing -> AppStrings.get(Texts.pc_update_installing_short)
     is UpdateState.DownloadFailed -> AppStrings.get(Texts.update_download_failed)
 }
 

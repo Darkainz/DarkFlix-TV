@@ -36,7 +36,11 @@ private class FakeReleases : Releases {
         if (downloadFails) throw IOException("cut")
         emit(Download(100, File("setup.exe")))
     }
-    override fun install(installer: File) { installed = installer }
+    var installFails = false
+    override fun install(installer: File) {
+        if (installFails) throw IOException("blocked")
+        installed = installer
+    }
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -55,7 +59,44 @@ class DesktopUpdatesTest {
         runCurrent()
         assertEquals(UpdateState.Ready("0.3.8"), updates.state.value)
         updates.install()
+        // Said at once: installing goes on for a while with the window still open.
+        assertEquals(UpdateState.Installing("0.3.8"), updates.state.value)
+        updates.install()
+        updates.check()
+        updates.later()
+        assertTrue(updates.prompt.value)
+        advanceTimeBy(1_000)
+        runCurrent()
         assertEquals(File("setup.exe"), releases.installed)
+        assertEquals(UpdateState.Installing("0.3.8"), updates.state.value)
+        // Longer than usual: said so, and the offer can be closed.
+        advanceTimeBy(90_000)
+        runCurrent()
+        assertEquals(UpdateState.Installing("0.3.8", overdue = true), updates.state.value)
+        updates.later()
+        assertFalse(updates.prompt.value)
+        // Past the updater's own limit: the installation did not happen, and it is offered again.
+        advanceTimeBy(11 * 60_000L)
+        runCurrent()
+        assertEquals(UpdateState.Ready("0.3.8", installFailed = true), updates.state.value)
+        assertTrue(updates.prompt.value)
+        updates.install()
+        assertEquals(UpdateState.Installing("0.3.8"), updates.state.value)
+    }
+
+    @Test
+    fun `an installer which cannot start is said at once`() = runTest(StandardTestDispatcher()) {
+        releases.version = "0.3.8"
+        releases.installFails = true
+        val updates = updates()
+        updates.check()
+        runCurrent()
+        updates.download()
+        runCurrent()
+        updates.install()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(UpdateState.Ready("0.3.8", installFailed = true), updates.state.value)
     }
 
     @Test
