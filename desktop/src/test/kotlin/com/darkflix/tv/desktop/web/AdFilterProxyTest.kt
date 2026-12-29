@@ -215,13 +215,19 @@ class AdFilterProxyTest {
         proxy.close()
 
         assertTrue(client.isClosedByPeer())
-        val refused = try {
-            Socket(loopback, port).close()
-            false
-        } catch (_: IOException) {
-            true
+        // On Linux the port is only freed once the thread waiting in accept() has woken up, just after close().
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (accepts(port)) {
+            assertTrue("still listening", System.nanoTime() < deadline)
+            Thread.sleep(20)
         }
-        assertTrue(refused)
+    }
+
+    private fun accepts(port: Int): Boolean = try {
+        Socket(loopback, port).close()
+        true
+    } catch (_: IOException) {
+        false
     }
 
     /** A proxy that treats every name as public and resolves it to the local fake server. */
