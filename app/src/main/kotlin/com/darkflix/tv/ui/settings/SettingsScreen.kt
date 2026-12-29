@@ -456,7 +456,7 @@ private fun ProviderBlock(
             style = MaterialTheme.typography.labelMedium,
             color = when {
                 !provider.enabled -> Mist
-                provider.fields.all { it.isSet } -> Success
+                provider.fields.all { it.isSet || it.field.optional } -> Success
                 else -> Corona
             },
             modifier = Modifier.padding(start = 20.dp),

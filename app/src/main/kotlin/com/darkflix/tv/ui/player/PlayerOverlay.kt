@@ -319,6 +319,7 @@ internal fun RemoteTransportBar(
     season: Season?,
     episode: Episode?,
     menu: WebMenu,
+    rows: List<WebRow> = WebRow.entries,
     values: (WebRow) -> String?,
     stepSeconds: Int,
     modifier: Modifier = Modifier,
@@ -337,7 +338,7 @@ internal fun RemoteTransportBar(
             .padding(start = 48.dp, end = 48.dp, top = 56.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        menu.row?.let { WebSettingsList(it, values, Modifier.align(Alignment.End)) }
+        menu.row?.let { WebSettingsList(it, rows, values, Modifier.align(Alignment.End)) }
         CinemaTitle(title, season, episode)
         Row(
             Modifier.fillMaxWidth(),
@@ -384,7 +385,12 @@ private fun WebButtonGlyph(menu: WebMenu, button: WebButton, icon: ImageVector, 
 }
 
 @Composable
-private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modifier: Modifier = Modifier) {
+private fun WebSettingsList(
+    selected: WebRow,
+    rows: List<WebRow>,
+    values: (WebRow) -> String?,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier
             .width(380.dp)
@@ -393,7 +399,7 @@ private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modif
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        WebRow.entries.forEach { row ->
+        rows.forEach { row ->
             val active = row == selected
             val color = if (active) DfxBackground else DfxOnSurface
             Row(
@@ -405,6 +411,8 @@ private fun WebSettingsList(selected: WebRow, values: (WebRow) -> String?, modif
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val name = when (row) {
+                    WebRow.SERVER -> stringResource(R.string.player_server)
+                    WebRow.QUALITY -> stringResource(R.string.player_video_quality)
                     WebRow.SUBTITLES -> stringResource(R.string.settings_subtitles)
                     WebRow.LANGUAGE -> stringResource(R.string.settings_subtitle_language)
                     WebRow.AUDIO -> stringResource(R.string.player_audio_language)

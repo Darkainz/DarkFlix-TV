@@ -2,6 +2,7 @@ package com.darkflix.tv.provider
 
 import com.darkflix.tv.providers.animesama.AnimeSamaProvider
 import com.darkflix.tv.providers.archive.InternetArchiveProvider
+import com.darkflix.tv.providers.bingebang.BingeBangProvider
 import com.darkflix.tv.providers.cinemeta.CinemetaProvider
 import com.darkflix.tv.providers.jellyfin.JellyfinProvider
 import com.darkflix.tv.providers.kitsu.KitsuProvider
@@ -51,5 +52,6 @@ object ProviderRegistry {
         AnimeSamaProvider(context),
         MovixProvider(context),
         StreamBertProvider(context),
+        BingeBangProvider(context),
     )
 }
