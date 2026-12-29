@@ -17,6 +17,9 @@ import com.darkflix.tv.playback.PlaybackTarget
 import com.darkflix.tv.playback.PlaybackTargetLoader
 import com.darkflix.tv.playback.PlaybackTargetResult
 import com.darkflix.tv.playback.SourceMemory
+import com.darkflix.tv.playback.PickPreference
+import com.darkflix.tv.playback.PickReason
+import com.darkflix.tv.playback.SourcePick
 import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.key
 import com.darkflix.tv.playback.sameAs
@@ -37,7 +40,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Sources of one provider, best first. */
-data class SourceGroup(val providerId: String, val providerName: String, val sources: List<StreamSource>)
+data class SourceGroup(
+    val providerId: String,
+    val providerName: String,
+    val sources: List<StreamSource>,
+    /** What "Automatique" would play, or null when nothing can be. */
+    val auto: StreamSource? = null,
+    val reason: PickReason? = null,
+)
 
 /** A provider that failed to answer, for display. */
 data class ProviderFailureUi(val providerName: String, val message: String)
@@ -87,6 +97,8 @@ class SourcesViewModel(
     private val isValidated: () -> Boolean = isOnline,
     /** True when the host of a web source says its file is gone: "Lecture auto" then skips it. */
     private val isDeadLink: suspend (StreamSource) -> Boolean = { false },
+    /** Highest quality wanted, for a provider's "Automatique"; null for no limit. */
+    private val maxHeight: () -> Int? = { null },
 ) : ViewModel() {
     private val loader = PlaybackTargetLoader(library::media, providerManager)
     private val _state = MutableStateFlow(SourcesUiState())
@@ -224,6 +236,57 @@ class SourcesViewModel(
         _state.update { it.copy(resolvingKey = null, playSessionKey = key) }
     }
 
+    /**
+     * "Automatique" for one provider: its best player, or the next ones when it cannot be prepared,
+     * [MAX_PROVIDER_ATTEMPTS] at most. It is the viewer's choice of a provider: the session does not leave
+     * it by itself.
+     */
+    fun selectProviderAuto(providerId: String) {
+        val current = _state.value
+        val target = current.target ?: return
+        if (current.resolvingKey != null) return
+        val own = current.groups.firstOrNull { it.providerId == providerId } ?: return
+        val candidates = SourcePick.order(own.sources, pickPreference(), memory::score, memory::height)
+        if (candidates.isEmpty()) return
+        _state.update { it.copy(resolvingKey = autoKey(providerId), resolveError = null) }
+        resolveJob = viewModelScope.launch {
+            var attempts = 0
+            var checked = 0
+            val failed = mutableSetOf<String>()
+            for (candidate in candidates) {
+                if (attempts >= MAX_PROVIDER_ATTEMPTS) break
+                if (checked < MAX_LINK_CHECKS && canCheckLink(candidate)) {
+                    checked++
+                    if (isDeadLink(candidate)) continue
+                }
+                attempts++
+                when (val resolved = providerManager.resolve(candidate)) {
+                    is ProviderResult.Success -> {
+                        val rest = (candidates + _state.value.allSources.filter { it.isPlayable })
+                            .distinctBy { it.key }
+                            .filter { !it.sameAs(candidate) && it.key !in failed }
+                        openSession(target, resolved.value, rest, auto = false)
+                        return@launch
+                    }
+                    is ProviderResult.Failure -> {
+                        if (!isOnline()) {
+                            _state.update { it.copy(resolvingKey = null, resolveError = AppStrings.get(Texts.no_internet)) }
+                            return@launch
+                        }
+                        if (isValidated()) memory.recordFailure(candidate)
+                        failed += candidate.key
+                    }
+                    ProviderResult.Unsupported -> failed += candidate.key
+                }
+            }
+            _state.update {
+                it.copy(resolvingKey = null, resolveError = AppStrings.get(Texts.player_provider_none, own.providerName))
+            }
+        }
+    }
+
+    private fun pickPreference() = PickPreference(preferredLanguage(), maxHeight())
+
     /** Resolves [source] and opens a playback session with every other source as alternatives. */
     fun select(source: StreamSource) {
         val current = _state.value
@@ -258,8 +321,17 @@ class SourcesViewModel(
     private suspend fun collectStreams(target: PlaybackTarget) {
         val language = preferredLanguage()
         providerManager.streams(target.media, target.season, target.episode).collect { progress ->
+            val preference = pickPreference()
             val groups = SourceRanking.groupByProvider(progress.sources, language, memory::score, memory::height).map { (providerId, sources) ->
-                SourceGroup(providerId, providerName(providerId), sources)
+                val pickable = SourcePick.order(sources, preference, memory::score, memory::height)
+                SourceGroup(
+                    providerId = providerId,
+                    providerName = providerName(providerId),
+                    sources = sources,
+                    auto = pickable.firstOrNull(),
+                    reason = pickable.takeIf { it.isNotEmpty() }
+                        ?.let { SourcePick.reason(it, preference, memory::score, memory::height) },
+                )
             }
             val failures = progress.failures.map { (providerId, error) -> ProviderFailureUi(providerName(providerId), error.message) }
             _state.update {
@@ -290,9 +362,15 @@ class SourcesViewModel(
         /** [SourcesUiState.resolvingKey] while "Lecture auto" works: no source card carries this key. */
         const val AUTO_KEY = "auto"
 
+        /** [SourcesUiState.resolvingKey] while one provider's "Automatique" works. */
+        fun autoKey(providerId: String) = "$AUTO_KEY:$providerId"
+
         /** How long "Lecture auto" keeps waiting for slower providers once something is playable. */
         private const val AUTO_WAIT_MS = 6_000L
         private const val MAX_AUTO_ATTEMPTS = 6
+
+        /** As many as the player tries by itself within one provider. */
+        private const val MAX_PROVIDER_ATTEMPTS = 3
 
         /** Web sources checked before "Lecture auto" starts: a few more than it may try, for the fallbacks. */
         private const val MAX_LINK_CHECKS = 10
@@ -316,6 +394,7 @@ class SourcesViewModel(
                     isOnline = container::isOnline,
                     isValidated = container::isNetworkValidated,
                     isDeadLink = HttpDeadLinkChecker(container.httpClient)::isDead,
+                    maxHeight = { container.playerPreferences.settings.value.maxVideoHeight },
                 )
             }
         }

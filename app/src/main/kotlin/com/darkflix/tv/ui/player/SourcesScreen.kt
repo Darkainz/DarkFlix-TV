@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,6 +160,9 @@ private fun SourcesContent(
         }
     }
 
+    // The providers whose players are all listed. Saved, so that coming back finds them open.
+    var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
+
     state.progress?.let { progress ->
         ResumeChoice(
             resumeLabel = stringResource(R.string.sources_resume_at, PlaybackFormatting.formatTime(progress.resumePositionMs)),
@@ -188,16 +194,22 @@ private fun SourcesContent(
         return
     }
 
+    // Captured as a value: see SourceList.
+    val open = expanded
     SourceList {
         state.groups.forEach { group ->
-            item(key = "header:${group.providerId}") {
-                Text(
-                    text = "${group.providerName} · " + pluralStringResource(R.plurals.search_source_count, group.sources.size, group.sources.size),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = DfxSecondaryText,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+            item(key = "provider:${group.providerId}") {
+                ProviderCard(
+                    group = group,
+                    expanded = group.providerId in open,
+                    resolving = state.resolvingKey == SourcesViewModel.autoKey(group.providerId),
+                    onAuto = { viewModel.selectProviderAuto(group.providerId) },
+                    onToggle = {
+                        expanded = if (group.providerId in open) open - group.providerId else open + group.providerId
+                    },
                 )
             }
+            if (group.providerId !in open) return@forEach
             items(group.sources, key = { it.key }) { source ->
                 SourceCard(
                     source = source,
@@ -210,6 +222,59 @@ private fun SourcesContent(
         }
         if (state.failures.isNotEmpty()) {
             item(key = "failures") { FailureList(state.failures) }
+        }
+    }
+}
+
+/**
+ * One provider: what is known of its best player, "Automatique" to play it, and "Voir tous les lecteurs"
+ * for its list.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProviderCard(
+    group: SourceGroup,
+    expanded: Boolean,
+    resolving: Boolean,
+    onAuto: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val count = group.sources.size
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .widthIn(max = 1100.dp)
+            .background(Glass08, DarkFlixShapes.SettingsRow)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "${group.providerName} · " + pluralStringResource(R.plurals.source_player_count, count, count),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = DfxOnSurface,
+        )
+        val auto = group.auto
+        val facts = if (auto == null) {
+            stringResource(R.string.source_none_usable)
+        } else {
+            listOfNotNull(sourceSummary(auto).takeIf { it.isNotBlank() }, group.reason?.let { pickReasonText(it) })
+                .joinToString(" · ")
+        }
+        if (facts.isNotBlank()) Text(facts, style = MaterialTheme.typography.bodySmall, color = Mist)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (auto != null) {
+                DarkFlixButton(
+                    text = if (resolving) stringResource(R.string.preparing) else stringResource(R.string.source_auto),
+                    onClick = onAuto,
+                )
+            }
+            DarkFlixButton(
+                text = stringResource(if (expanded) R.string.source_hide_players else R.string.source_show_players),
+                onClick = onToggle,
+            )
         }
     }
 }
@@ -348,7 +413,7 @@ private fun sourceMetadata(source: StreamSource): String = listOfNotNull(
     Uri.parse(source.url).host?.takeIf { it.isNotBlank() },
 ).joinToString(" · ")
 
-private fun sourceVersionBadge(language: String?): String? = when (language?.trim()?.uppercase(Locale.ROOT)) {
+internal fun sourceVersionBadge(language: String?): String? = when (language?.trim()?.uppercase(Locale.ROOT)) {
     "VF", "VFF", "VFQ", "VF1", "VF2", "TRUEFRENCH", "FRENCH" -> "VF"
     "VOSTFR" -> "VOSTFR"
     else -> null

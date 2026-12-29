@@ -26,6 +26,14 @@ class WebRemoteMenuTest {
     }
 
     @Test
+    fun `the last button opens the sources panel, apart from the settings`() {
+        val toSources = arrayOf(WebKey.DOWN) + Array(WebButton.entries.size) { WebKey.RIGHT }
+        assertEquals(WebButton.SOURCES, press(*toSources).menu.button)
+        assertEquals(WebAction.ChooseSource, press(*toSources, WebKey.OK).action)
+        assertNull(press(*toSources, WebKey.OK).menu.row)
+    }
+
+    @Test
     fun `the mute button toggles audio without opening settings`() {
         val mute = WebMenu(button = WebButton.MUTE)
         assertEquals(WebAction.ToggleMute, webMenuKey(mute, WebKey.OK, rows)!!.action)

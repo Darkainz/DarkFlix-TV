@@ -57,7 +57,7 @@ internal class TrackSettingsActions(
     val onAudio: (TrackKey) -> Unit,
     val onSubtitle: (TrackKey?) -> Unit,
     val onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit,
-    val onChooseSource: () -> Unit,
+    val onOpenSources: () -> Unit,
 )
 
 /**
@@ -157,7 +157,7 @@ internal fun TrackSettingsPanel(
 @Composable
 private fun SourceTab(actions: TrackSettingsActions) {
     DfxSettingsSection(stringResource(R.string.player_tab_source)) {
-        DfxSettingsOption(stringResource(R.string.change_source), onClick = actions.onChooseSource)
+        DfxSettingsOption(stringResource(R.string.sources), onClick = actions.onOpenSources)
     }
 }
 

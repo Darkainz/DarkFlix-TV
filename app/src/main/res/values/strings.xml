@@ -173,7 +173,6 @@
     <string name="player_server">Serveur</string>
     <string name="player_speed">Vitesse</string>
     <string name="player_step">Saut</string>
-    <string name="change_source">Changer de source</string>
     <string name="player_handled_by_page">Gérés par la page</string>
     <string name="player_not_offered">Non proposé ici</string>
     <string name="player_rewind_seconds">Reculer de %1$d secondes</string>
@@ -213,6 +212,28 @@
     <string name="player_provider_none">%1$s : aucun lecteur n’a pu être préparé.</string>
     <string name="player_other_length">La durée de cette vidéo diffère : vérifiez la position.</string>
     <string name="player_beyond_end">Cette vidéo est plus courte : reprise depuis le début.</string>
+    <string name="source_auto">Automatique</string>
+    <string name="source_show_players">Voir tous les lecteurs</string>
+    <string name="source_hide_players">Masquer les lecteurs</string>
+    <string name="source_back_to_previous">Revenir au précédent : %1$s</string>
+    <string name="source_playing">En cours</string>
+    <string name="source_searching">Recherche…</string>
+    <string name="source_searching_more">Recherche d’autres sources…</string>
+    <string name="source_nothing_found">Rien trouvé</string>
+    <string name="source_failed">En erreur</string>
+    <string name="source_none_usable">Aucun lecteur utilisable</string>
+    <string name="source_reason_only">Seul lecteur utilisable</string>
+    <string name="source_reason_language">Choisi pour la langue</string>
+    <string name="source_reason_quality">Choisi pour la qualité</string>
+    <string name="source_reason_reliability">Le plus fiable ici</string>
+    <string name="source_reason_player">Lecteur intégré préféré à la page web</string>
+    <string name="source_reason_default">À égalité : premier de la liste</string>
+    <string name="source_server_in_page">Le serveur se choisit dans la page.</string>
+    <string name="source_hint_web_tv">Menu ou appui long sur OK : sources</string>
+    <plurals name="source_player_count">
+        <item quantity="one">%1$d lecteur</item>
+        <item quantity="other">%1$d lecteurs</item>
+    </plurals>
     <string name="player_resolution_gone">Cette résolution n’est plus disponible.</string>
     <string name="player_audio_gone">Cette piste audio n’est plus disponible.</string>
     <string name="player_subtitles_gone">Ces sous-titres ne sont plus disponibles.</string>
