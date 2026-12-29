@@ -1,7 +1,8 @@
 name: Release
 
-# Runs when a version tag such as v0.3.1 is pushed. It builds the release APK, signs it with the
-# project key stored in repository secrets, and publishes it as a GitHub release.
+# Runs when a version tag is pushed, and publishes one GitHub release.
+# - "v0.3.8": the signed Android APK and the Windows installer together.
+# - "v0.3.8-beta.1": the Windows installer alone, as a pre-release, which the Android app never sees.
 # See docs/RELEASING.md for the one-time setup and the release steps.
 
 on:
@@ -10,30 +11,61 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build, sign and publish
+  version:
+    name: Check the tag
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      version_code: ${{ steps.tag.outputs.version_code }}
+      beta: ${{ steps.tag.outputs.beta }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
       - name: Check the tag matches the app version
+        id: tag
         run: |
-          version="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
+          app_version="$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)"
           version_code="$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts)"
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match versionName ${version} in app/build.gradle.kts" >&2
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-beta\.[0-9]+$ ]]; then
+            beta=true
+            base="${BASH_REMATCH[1]}"
+            # A beta comes before the version it prepares, so that version must be newer than the released one.
+            if [ "$base" = "$app_version" ] || [ "$(printf '%s\n%s\n' "$app_version" "$base" | sort -V | tail -n 1)" != "$base" ]; then
+              echo "Beta tag ${GITHUB_REF_NAME} must be above versionName ${app_version}" >&2
+              exit 1
+            fi
+          elif [ "$version" = "$app_version" ]; then
+            beta=false
+          else
+            echo "Tag ${GITHUB_REF_NAME} does not match versionName ${app_version} in app/build.gradle.kts" >&2
             exit 1
           fi
-          echo "VERSION=${version}" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=${version_code}" >> "$GITHUB_ENV"
+          {
+            echo "version=${version}"
+            echo "version_code=${version_code}"
+            echo "beta=${beta}"
+          } >> "$GITHUB_OUTPUT"
+
+  android:
+    name: Build and sign the APK
+    needs: version
+    if: needs.version.outputs.beta == 'false'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      VERSION_CODE: ${{ needs.version.outputs.version_code }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
 
       - name: Check signing secrets are present
         env:
@@ -66,32 +98,107 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$keystore"
           build_tools="$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)"
           apk="DarkFlix-TV-${VERSION}.apk"
+          mkdir dist
           "${build_tools}/apksigner" sign \
             --ks "$keystore" --ks-key-alias darkflix \
             --ks-pass env:KEYSTORE_PASSWORD \
-            --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
-          "${build_tools}/apksigner" verify --print-certs "$apk"
-          sha256sum "$apk" | tee "${apk}.sha256"
+            --out "dist/$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "${build_tools}/apksigner" verify --print-certs "dist/$apk"
+          (cd dist && sha256sum "$apk" | tee "${apk}.sha256")
           apk_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${apk}"
           jq -n \
             --arg versionName "$VERSION" \
             --argjson versionCode "$VERSION_CODE" \
             --arg apkUrl "$apk_url" \
-            --arg sha256 "$(cut -d' ' -f1 "${apk}.sha256")" \
+            --arg sha256 "$(cut -d' ' -f1 "dist/${apk}.sha256")" \
             '{versionName: $versionName, versionCode: $versionCode, apkUrl: $apkUrl, sha256: $sha256}' \
-            > latest.json
+            > dist/latest.json
           rm -f "$keystore"
-          echo "APK=${apk}" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    name: Build the Windows installer
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BETA: ${{ needs.version.outputs.beta }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and build the installer
+        shell: bash
+        run: ./gradlew :shared:test :desktop:test :desktop:packageNsis "-PdesktopVersion=${VERSION}"
+
+      # latest.yml carries the installer's SHA-512, which the app checks before installing an update.
+      - name: Collect the installer and its update files
+        shell: bash
+        run: |
+          out="desktop/build/compose/binaries/main/nsis"
+          installer="darkflix-${VERSION}-win-x64-nsis.exe"
+          mkdir dist
+          cp "$out/$installer" "$out/$installer.blockmap" "$out/latest.yml" dist/
+          if [ "$BETA" = "true" ]; then cp "$out/latest.yml" dist/beta.yml; fi
+          (cd dist && sha256sum "$installer" > "$installer.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [version, android, windows]
+    # Both apps or nothing for a stable version: each one's updater reads the latest release.
+    if: >-
+      !cancelled() && needs.windows.result == 'success' &&
+      (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.version.outputs.beta == 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      BETA: ${{ needs.version.outputs.beta }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          notes="$(printf '%s\n\n%s\n\nSHA-256: `%s`\n' \
-            "Install \`${APK}\` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries." \
-            "DarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation." \
-            "$(cut -d' ' -f1 "${APK}.sha256")")"
-          gh release create "${GITHUB_REF_NAME}" "${APK}" "${APK}.sha256" latest.json \
-            --title "DarkFlix TV ${VERSION}" \
-            --generate-notes \
-            --notes "$notes"
+          installer="darkflix-${VERSION}-win-x64-nsis.exe"
+          warning="Windows: run \`${installer}\`. The installer is not signed yet, so Windows may show \"Windows protected your PC\": choose \"More info\", then \"Run anyway\"."
+          if [ "$BETA" = "true" ]; then
+            notes="$(printf 'Beta of DarkFlix for Windows. It updates itself to later betas and to stable versions.\n\n%s\n\nSHA-256: `%s`\n' \
+              "$warning" "$(cut -d' ' -f1 "dist/${installer}.sha256")")"
+            flags=(--prerelease --latest=false --title "DarkFlix ${VERSION} (Windows beta)")
+          else
+            apk="DarkFlix-TV-${VERSION}.apk"
+            notes="$(printf '%s\n\n%s\n\n%s\n\nAPK SHA-256: `%s`\nWindows SHA-256: `%s`\n' \
+              "Android: install \`${apk}\` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries." \
+              "Both apps check for newer releases by themselves. Android updates are signed with the same key; Android asks you to confirm installation." \
+              "$warning" \
+              "$(cut -d' ' -f1 "dist/${apk}.sha256")" \
+              "$(cut -d' ' -f1 "dist/${installer}.sha256")")"
+            flags=(--title "DarkFlix TV ${VERSION}")
+          fi
+          gh release create "${GITHUB_REF_NAME}" dist/* --verify-tag --generate-notes --notes "$notes" "${flags[@]}"

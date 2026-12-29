@@ -548,10 +548,11 @@ abstract class PlaybackController(
     }
 
     /** For web embeds: report that the embedded page failed (timeout, crash). */
-    fun reportEmbedFailure(message: String) {
+    fun reportEmbedFailure(message: String, sourceAtFault: Boolean = true) {
         val request = _state.value.request ?: return
         val online = isOnline()
-        if (isValidated() && !hasStarted(request)) sourceMemory.recordFailure(request.source)
+        // Not held against the source when this computer is what cannot show it.
+        if (sourceAtFault && isValidated() && !hasStarted(request)) sourceMemory.recordFailure(request.source)
         val hasNext = SourceFallback.hasNext(request, triedSources + request.source.key)
         _state.update { it.copy(error = PlayerErrorUi(message, hasNext)) }
         // A dead embed is skipped on its own: the viewer should not have to press "Source suivante" ten times.

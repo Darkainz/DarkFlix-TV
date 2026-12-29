@@ -19,6 +19,7 @@ import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.darkflix.tv.desktop.data.DesktopContainer
+import com.darkflix.tv.desktop.system.FileLog
 import com.darkflix.tv.desktop.ui.BackKeys
 import com.darkflix.tv.desktop.ui.DarkFlixApp
 import com.darkflix.tv.desktop.ui.DarkFlixTheme
@@ -32,7 +33,19 @@ private fun dataDirectory(): File =
     System.getenv("DARKFLIX_DATA_DIR")?.let(::File)
         ?: File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "DarkFlix")
 
+/** Keeps what goes wrong, which an installed app has no console to show. */
+private fun startLog() {
+    val log = FileLog(File(dataDirectory(), "logs/darkflix.log"))
+    AppLog.install(log)
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        log.error("Uncaught in ${thread.name}", error)
+        previous?.uncaughtException(thread, error) ?: error.printStackTrace()
+    }
+}
+
 fun main(args: Array<String>) {
+    startLog()
     nucleusApplication(args, enableSingleInstance = true) {
         val container = androidx.compose.runtime.remember { DesktopContainer(dataDirectory()) }
         setSingletonImageLoaderFactory { context ->
@@ -49,6 +62,7 @@ fun main(args: Array<String>) {
         }
         val keys = androidx.compose.runtime.remember { BackKeys() }
         androidx.compose.runtime.remember { startAdFilter(container) }
+        androidx.compose.runtime.remember { container.updates.start() }
         val windowState = rememberWindowStateWithBounds(initialSize = DpSize(1280.dp, 800.dp))
         val playerWindow = androidx.compose.runtime.remember(windowState) { NucleusPlayerWindow(windowState) }
         Window(

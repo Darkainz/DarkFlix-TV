@@ -512,4 +512,7 @@
         <item quantity="one">%1$d episode</item>
         <item quantity="other">%1$d episodes</item>
     </plurals>
+    <string name="pc_update_available_message">DarkFlix %1$s is available.</string>
+    <string name="pc_update_install_hint">DarkFlix closes, installs and starts again.</string>
+    <string name="pc_webview_missing">The Microsoft Edge WebView2 runtime is missing, and web sources need it. Install it from Microsoft’s site, then restart DarkFlix.</string>
 </resources>
