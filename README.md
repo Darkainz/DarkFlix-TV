@@ -4,7 +4,7 @@
 
 # DarkFlix TV
 
-**A dark, cinematic home screen for Android TV, phones and tablets.**<br>
+**A dark, cinematic home screen for Android TV, phones, tablets and Windows.**<br>
 Browse, pick a title and play it, all from the D-pad or your fingertips.
 
 [![Release](https://img.shields.io/github/v/release/Darkainz/DarkFlix-TV?style=for-the-badge&color=ff6b3d)](https://github.com/Darkainz/DarkFlix-TV/releases)
@@ -13,11 +13,20 @@ Browse, pick a title and play it, all from the D-pad or your fingertips.
 ![Android](https://img.shields.io/badge/Android-TV%20%C2%B7%20Phone%20%C2%B7%20Tablet-3ddc84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white)
 
-[Download](https://github.com/Darkainz/DarkFlix-TV/releases) · [Install](#install) · [Build](#build-from-source) · [Roadmap](docs/ROADMAP.md)
+[Download](#download-darkflix) · [Install](#install) · [Build](#build-from-source) · [Roadmap](docs/ROADMAP.md)
 
 </div>
 
 > A personal prototype. What is available depends on the services behind it and may change.
+
+## Download DarkFlix
+
+Both files are on the **[latest release](https://github.com/Darkainz/DarkFlix-TV/releases/latest)**:
+
+| Device | File to download |
+|---|---|
+| Android TV, Android phone or tablet | `DarkFlix-TV-<version>.apk` |
+| Windows 10 or 11, 64-bit (from 0.3.8) | `darkflix-<version>-win-x64-nsis.exe` |
 
 ![Home screen on Android TV](docs/screenshots/tv-home.jpg)
 
@@ -51,13 +60,25 @@ Each source can be turned on or off in **Settings › Sources**.
 
 ## Install
 
-1. Download the latest APK from the [Releases](https://github.com/Darkainz/DarkFlix-TV/releases) page.
+### Android TV, phone or tablet
+
+1. Download the APK from the [latest release](https://github.com/Darkainz/DarkFlix-TV/releases/latest).
 2. Install it on your device. On Android TV, use `adb install` or a file manager app; on a phone or tablet, open the APK and allow installs from this source.
-3. On first launch, enter your free TMDB read access token. It is saved encrypted on the device, once.
+3. On first launch, enter your free TMDB read access token (saved encrypted on the device), or continue without one for a basic catalogue with English summaries.
 
 Requires Android 6.0 or later (API 23+).
 
-Starting with version 0.3.4, DarkFlix TV checks GitHub Releases when it opens and once per day while it is running. It downloads and verifies new APKs, then asks Android to install them; users must allow installs from DarkFlix TV and confirm the system installer. This is not a push notification, so users on older versions must install 0.3.4 manually once before in-app updates can reach them.
+### Windows
+
+1. Download the `.exe` from the [latest release](https://github.com/Darkainz/DarkFlix-TV/releases/latest) and run it.
+2. The installer is not signed yet. If Windows shows "Windows protected your PC", choose **More info**, then **Run anyway**.
+3. Follow the steps. DarkFlix is installed for your user account only; no administrator rights are needed.
+
+Some players need the Microsoft Edge WebView2 Runtime, which Windows 11 already has. Uninstalling keeps your list, progress and settings unless you tick the box that deletes them.
+
+### Updates
+
+Both apps check GitHub Releases when they open and once a day while they run. They download and verify a new version, then ask before installing it; Android also asks you to confirm in its own installer. This is not a push notification. Android versions older than 0.3.4 have to be updated by hand once.
 
 ## Build from source
 
@@ -67,7 +88,7 @@ You need JDK 17, the Android SDK with API 36, and ideally Android Studio.
 .\gradlew.bat :shared:test :desktop:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 ```
 
-The Windows app is in progress (no playback yet). To try it:
+To run the Windows app from source, on Windows:
 
 ```powershell
 .\gradlew.bat :desktop:run
