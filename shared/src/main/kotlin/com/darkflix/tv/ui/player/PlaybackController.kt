@@ -141,6 +141,7 @@ abstract class PlaybackController(
         rankForAuto = {
             SourceRanking.rank(it, preferences.settings.value.preferredAudioLanguage, sourceMemory::score, sourceMemory::height)
         },
+        supports = { supportsSource(it) },
     )
     private val savePolicy = ProgressSavePolicy()
 
@@ -371,8 +372,7 @@ abstract class PlaybackController(
         countdownJob?.cancel()
         tickerJob?.cancel()
         startWatchdogJob?.cancel()
-        switchJob?.cancel()
-        _state.update { it.copy(switchingSource = null) }
+        cancelPendingSwitch()
         releasePlayer()
     }
 
@@ -456,6 +456,7 @@ abstract class PlaybackController(
 
     /** Reloads the same source at the last position reached before the error. */
     fun retry() {
+        cancelPendingSwitch()
         val request = _state.value.request ?: return
         retriedSource = startedKey(request)
         recoveryAttempts = 0
@@ -525,7 +526,10 @@ abstract class PlaybackController(
      * "Source suivante": resolves the next untried alternative and continues from the same position. The
      * viewer asked, so it may come from another provider.
      */
-    fun nextSource() = fallBack(automatic = false)
+    fun nextSource() {
+        cancelPendingSwitch()
+        fallBack(automatic = false)
+    }
 
     /** Whether this device can play [source]; the others are listed but never picked. */
     open fun supportsSource(source: StreamSource): Boolean = true
@@ -536,6 +540,16 @@ abstract class PlaybackController(
      */
     fun switchSource(source: StreamSource) = switchSource(source, positionMs = null)
 
+    /**
+     * Drops the choice still being prepared, if any: the viewer has since asked for something else, or for
+     * what is already playing.
+     */
+    fun cancelPendingSwitch() {
+        switchJob?.cancel()
+        switchJob = null
+        _state.update { it.copy(switchingSource = null) }
+    }
+
     /** Back to the source the viewer left, at the same place. */
     fun switchBack() {
         val previous = _state.value.previousSource ?: return
@@ -544,12 +558,16 @@ abstract class PlaybackController(
 
     private fun switchSource(source: StreamSource, positionMs: Long?) {
         val request = _state.value.request ?: return
-        if (handedOver || source.sameAs(request.source)) return
+        if (handedOver) return
+        if (source.sameAs(request.source)) {
+            cancelPendingSwitch()
+            return
+        }
         if (!supportsSource(source)) {
             showNotice(AppStrings.get(Texts.source_unsupported_here))
             return
         }
-        switchJob?.cancel()
+        cancelPendingSwitch()
         _state.update { it.copy(switchingSource = source.key) }
         switchJob = viewModelScope.launch {
             // A source played before holds a link that may have expired: it is asked for again.
@@ -580,7 +598,7 @@ abstract class PlaybackController(
             showNotice(none)
             return
         }
-        switchJob?.cancel()
+        cancelPendingSwitch()
         switchJob = viewModelScope.launch {
             var failures = 0
             for (candidate in candidates) {
@@ -827,7 +845,7 @@ abstract class PlaybackController(
     /** Another episode is being loaded: nothing found, tried or measured for the last one holds. */
     private fun forgetEpisode() {
         sourcesJob?.cancel()
-        switchJob?.cancel()
+        cancelPendingSwitch()
         foundSources.clear()
         searchedProviders = emptySet()
         pendingProviders = emptySet()
@@ -837,7 +855,7 @@ abstract class PlaybackController(
         knownDurationMs = 0L
         resumeCheck = null
         leftPositionMs = null
-        _state.update { it.copy(searchingSources = false, previousSource = null, switchingSource = null) }
+        _state.update { it.copy(searchingSources = false, previousSource = null) }
     }
 
     /**

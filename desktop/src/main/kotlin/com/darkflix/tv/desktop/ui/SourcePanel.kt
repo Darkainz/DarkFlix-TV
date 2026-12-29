@@ -111,6 +111,8 @@ internal class SourceActions(
     val auto: (providerId: String) -> Unit,
     val back: () -> Unit,
     val retry: () -> Unit,
+    /** What already plays was picked: a choice still being prepared is dropped. */
+    val keep: () -> Unit,
     val close: () -> Unit,
 )
 
@@ -177,6 +179,7 @@ internal class SourceMenu(opened: PlayerUiState) {
             }
             is PanelRow.Auto -> {
                 if (row.group.auto?.sameAs(current) == true && state.error == null) {
+                    actions.keep()
                     actions.close()
                 } else {
                     asked = true
@@ -188,7 +191,7 @@ internal class SourceMenu(opened: PlayerUiState) {
                 val source = row.entry.source
                 // The source already playing needs nothing but the panel gone, or another try when it failed.
                 if (source.sameAs(current)) {
-                    if (state.error != null) actions.retry()
+                    if (state.error != null) actions.retry() else actions.keep()
                     actions.close()
                 } else {
                     asked = true

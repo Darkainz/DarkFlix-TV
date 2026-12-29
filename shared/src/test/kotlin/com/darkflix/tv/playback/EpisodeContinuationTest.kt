@@ -104,6 +104,56 @@ class EpisodeContinuationTest {
         assertEquals(1, result.request.episode?.number)
     }
 
+    /** The episode after the first, chosen by the viewer on a VF player of provider "a". */
+    private suspend fun nextAfterChoice(vararg providers: FakeStreamProvider): ContinuationResult {
+        val current = PlaybackRequest(
+            media = series("a", "b"),
+            season = season(1, episodes = episodes),
+            episode = episode(1),
+            source = source("a", "x", language = "VF"),
+        )
+        return EpisodeContinuation(managerOf(*providers)).resolve(current, EpisodeDirection.NEXT)
+    }
+
+    private fun ContinuationResult.sourceId() = (this as ContinuationResult.Ready).request.source.id
+
+    @Test
+    fun `after a choice, every player of the chosen provider is tried before another provider`() = runTest {
+        val a = FakeStreamProvider(
+            id = "a",
+            streamsFor = { (1..5).map { source("a", "a$it", language = "VF") } },
+            failResolve = setOf("a1", "a2", "a3", "a4"),
+        )
+        val b = FakeStreamProvider(id = "b", streamsFor = { listOf(source("b", "b1", language = "VF")) })
+
+        assertEquals("a5", nextAfterChoice(a, b).sourceId())
+    }
+
+    @Test
+    fun `after a choice, the chosen provider is kept even in another language`() = runTest {
+        val a = FakeStreamProvider(id = "a", streamsFor = { listOf(source("a", "a-vost", language = "VOSTFR")) })
+        val b = FakeStreamProvider(id = "b", streamsFor = { listOf(source("b", "b-vf", language = "VF")) })
+
+        assertEquals("a-vost", nextAfterChoice(a, b).sourceId())
+    }
+
+    @Test
+    fun `after a choice, a slow provider is waited for once the chosen one cannot give the episode`() = runTest {
+        val a = FakeStreamProvider(
+            id = "a",
+            streamsFor = { listOf(source("a", "a1", language = "VF"), source("a", "a2", language = "VF")) },
+            failResolve = setOf("a1", "a2"),
+        )
+        val b = FakeStreamProvider(
+            id = "b", streamDelay = 5_000, streamsFor = { listOf(source("b", "b1", language = "VF")) },
+        )
+
+        val result = nextAfterChoice(a, b)
+
+        assertEquals("b1", result.sourceId())
+        assertEquals(listOf("a1", "a2"), (result as ContinuationResult.Ready).request.alternatives.map { it.id })
+    }
+
     @Test
     fun `reports no episode at the end of the season and unavailable without sources`() = runTest {
         val provider = FakeStreamProvider(id = "a")

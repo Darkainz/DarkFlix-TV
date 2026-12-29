@@ -141,6 +141,7 @@ fun PlayerScreen(
             auto = viewModel::switchProviderAuto,
             back = viewModel::switchBack,
             retry = viewModel::retry,
+            keep = viewModel::cancelPendingSwitch,
             close = { sources = null },
         )
     }
@@ -240,7 +241,12 @@ fun PlayerScreen(
                 else -> command?.let { run(it); true } == true
             }
         }
-        onDispose { keys.player = null }
+        // The mouse's back button closes the panel, like Escape, before it leaves the player.
+        keys.playerBack = { (sources != null).also { open -> if (open) sources = null } }
+        onDispose {
+            keys.player = null
+            keys.playerBack = null
+        }
     }
     web.onKey = { key ->
         val panelKey = if (sources != null) panelKeyForPageKey(key) else null

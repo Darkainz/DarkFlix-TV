@@ -141,6 +141,14 @@ class BackKeys {
     /** The player's shortcuts while it is shown; they come first, Escape included. */
     var player: ((KeyEvent) -> Boolean)? = null
 
+    /** What the player closes before the mouse's "back" button leaves it; true when it closed something. */
+    var playerBack: (() -> Boolean)? = null
+
+    /** The "back" button on the side of a mouse. */
+    fun mouseBack() {
+        if (playerBack?.invoke() != true) back()
+    }
+
     fun handle(event: KeyEvent): Boolean {
         val pressed = event.type == KeyEventType.KeyDown &&
             (event.key == Key.Escape || (event.isAltPressed && event.key == Key.DirectionLeft))
@@ -171,8 +179,7 @@ fun DarkFlixApp(container: DesktopContainer, keys: BackKeys, window: PlayerWindo
 private fun Screens(container: DesktopContainer, navigator: Navigator, keys: BackKeys, window: PlayerWindow) {
     Surface(
         modifier = Modifier.fillMaxSize()
-            // The "back" button on the side of a mouse.
-            .onPointerEvent(PointerEventType.Press) { if (it.buttons.isBackPressed) navigator.back() },
+            .onPointerEvent(PointerEventType.Press) { if (it.buttons.isBackPressed) keys.mouseBack() },
         color = Void,
     ) {
         val entry = navigator.current

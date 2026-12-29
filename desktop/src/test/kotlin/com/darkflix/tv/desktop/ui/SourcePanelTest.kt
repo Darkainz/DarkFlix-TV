@@ -23,6 +23,7 @@ class SourcePanelTest {
         auto = { calls += "auto $it" },
         back = { calls += "back" },
         retry = { calls += "retry" },
+        keep = { calls += "keep" },
         close = { calls += "close" },
     )
 
@@ -137,13 +138,14 @@ class SourcePanelTest {
     }
 
     @Test
-    fun `the player or the pick already playing only closes the panel, or is tried again when it failed`() {
+    fun `the player or the pick already playing is kept and the panel closes, or is tried again when it failed`() {
+        // "keep" drops a choice still being prepared.
         SourceMenu(state()).press(state(), PanelKey.ACTIVATE)
-        assertEquals(listOf("close"), calls)
+        assertEquals(listOf("keep", "close"), calls)
 
         calls.clear()
         SourceMenu(state()).press(state(), PanelKey.UP, PanelKey.ACTIVATE)
-        assertEquals(listOf("close"), calls)
+        assertEquals(listOf("keep", "close"), calls)
 
         calls.clear()
         val failed = state(error = PlayerErrorUi("broken", false))

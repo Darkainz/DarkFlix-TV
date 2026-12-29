@@ -419,6 +419,67 @@ class SwitchSourceTest {
         }
     }
 
+    /** A choice of b's player is being prepared while a's first one plays. */
+    private fun choicePending(body: TestScope.(FakeController) -> Unit) = play(
+        request(first, listOf(second, source("b", "x"))),
+        FakeStreamProvider("a"), SlowLinks(FakeStreamProvider("b")),
+    ) { controller ->
+        controller.switchSource(source("b", "x"))
+        runCurrent()
+        body(controller)
+    }
+
+    /** Once the slow link would have come, [expected] plays and nothing is being prepared. */
+    private fun TestScope.assertChoiceDropped(controller: FakeController, expected: String) {
+        assertNull(controller.state.value.switchingSource)
+        settle()
+        assertEquals(expected, controller.playing())
+        assertNull(controller.state.value.switchingSource)
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `picking the source already playing drops the choice being prepared`() = choicePending { controller ->
+        controller.switchSource(first)
+
+        assertChoiceDropped(controller, "one")
+    }
+
+    /** What a panel does when the "Automatique" that would play what already plays is picked. */
+    @Test
+    fun `cancelling drops the choice being prepared`() = choicePending { controller ->
+        controller.cancelPendingSwitch()
+
+        assertChoiceDropped(controller, "one")
+    }
+
+    @Test
+    fun `trying again drops the choice being prepared`() = choicePending { controller ->
+        controller.retry()
+
+        assertChoiceDropped(controller, "one")
+    }
+
+    @Test
+    fun `asking for the next source drops the choice being prepared`() = choicePending { controller ->
+        controller.nextSource()
+
+        assertChoiceDropped(controller, "two")
+    }
+
+    @Test
+    fun `trying again drops a provider's automatic pick being prepared`() = play(
+        request(first, listOf(source("b", "x"))),
+        FakeStreamProvider("a"), SlowLinks(FakeStreamProvider("b")),
+    ) { controller ->
+        controller.switchProviderAuto("b")
+        runCurrent()
+
+        controller.retry()
+
+        assertChoiceDropped(controller, "one")
+    }
+
     // ------------------------------------------------------------ the search from the player
 
     @Test
@@ -510,6 +571,40 @@ class SwitchSourceTest {
         }
     }
 
+    @Test
+    fun `the next episode moves on only when the chosen provider cannot give it, and says so`() {
+        val episodes = listOf(episode(1), episode(2))
+        val a = FakeStreamProvider(
+            "a", episodes = episodes, streamsFor = { listOf(source("a", "a-e2")) }, failResolve = setOf("a-e2"),
+        )
+        val b = FakeStreamProvider("b", streamDelay = 5_000, streamsFor = { listOf(source("b", "b-e2")) })
+        val show = series("a", "b", seasons = listOf(season(1, episodes)))
+        play(PlaybackRequest(show, season(1, episodes), episodes[0], source("a", "a-e1")), a, b) { controller ->
+            controller.changeEpisode(EpisodeDirection.NEXT)
+            advanceTimeBy(6_000)
+            runCurrent()
+
+            assertEquals("b-e2", controller.playing())
+            assertEquals(AppStrings.get(Texts.player_provider_switched, "B"), controller.state.value.notice)
+        }
+    }
+
+    @Test
+    fun `the next episode is never a player this device cannot play`() {
+        val episodes = listOf(episode(1), episode(2))
+        val a = FakeStreamProvider(
+            "a", episodes = episodes, streamsFor = { listOf(source("a", "mpd", kind = StreamKind.DASH)) },
+        )
+        val b = FakeStreamProvider("b", streamsFor = { listOf(source("b", "b-e2")) })
+        val show = series("a", "b", seasons = listOf(season(1, episodes)))
+        play(PlaybackRequest(show, season(1, episodes), episodes[0], source("a", "a-e1")), a, b) { controller ->
+            controller.changeEpisode(EpisodeDirection.NEXT)
+            settle()
+
+            assertEquals("b-e2", controller.playing())
+        }
+    }
+
     // ------------------------------------------------------------ resuming in another video
 
     private fun TestScope.watchThenSwitch(controller: FakeController, positionMs: Long) {
@@ -538,6 +633,19 @@ class SwitchSourceTest {
 
         assertTrue(controller.seeks.isEmpty())
         assertEquals(AppStrings.get(Texts.player_other_length), controller.state.value.notice)
+    }
+
+    @Test
+    fun `a video too short starts over when the one left never said its length`() = play { controller ->
+        controller.position = 1_800_000L
+        controller.switchSource(second)
+        runCurrent()
+
+        controller.ready(600_000L, ended = true)
+
+        assertEquals(listOf(0L), controller.seeks)
+        assertEquals(false, controller.state.value.isEnded)
+        assertEquals(AppStrings.get(Texts.player_beyond_end), controller.state.value.notice)
     }
 
     @Test

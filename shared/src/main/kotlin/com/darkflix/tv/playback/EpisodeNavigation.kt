@@ -62,9 +62,28 @@ object EpisodeNavigation {
         return if (sources.isEmpty()) ContinuationDecision.NoneAvailable else ContinuationDecision.Pick(fallback(sources, current))
     }
 
+    /**
+     * [sources] in the order to try them after a choice of the viewer: the language of [current], then, on a
+     * French version, those with French; then as in [decide], kind of playback, name, quality and order.
+     */
+    fun preferred(sources: List<StreamSource>, current: StreamSource): List<StreamSource> {
+        val french = isFrench(current)
+        val language = compareBy<StreamSource> {
+            when {
+                sameLanguage(it, current) -> 0
+                french && it.language.equals("VO", ignoreCase = true) -> 2
+                else -> 1
+            }
+        }
+        // The sort keeps the order of arrival between equals.
+        return sources.sortedWith(language.then(closest(current)))
+    }
+
+    private fun isFrench(source: StreamSource) = source.language?.trim()?.uppercase() in setOf("VF", "VOSTFR")
+
     private fun fallback(found: List<StreamSource>, current: StreamSource): StreamSource {
         // A viewer on a French version is not moved to an original one without French while there is a choice.
-        val french = current.language?.trim()?.uppercase() in setOf("VF", "VOSTFR")
+        val french = isFrench(current)
         val sources = if (french) {
             found.filterNot { it.language.equals("VO", ignoreCase = true) }.ifEmpty { found }
         } else {
@@ -76,15 +95,15 @@ object EpisodeNavigation {
     }
 
     /** Same playback kind family first (native vs web embed), then the closest quality, then order. */
-    private fun best(candidates: List<StreamSource>, current: StreamSource): StreamSource {
+    private fun best(candidates: List<StreamSource>, current: StreamSource): StreamSource =
+        candidates.minWith(closest(current))
+
+    private fun closest(current: StreamSource): Comparator<StreamSource> {
         val currentHeight = SourceRanking.qualityHeight(current.qualityLabel)
         val currentIsEmbed = current.kind == StreamKind.WEB_EMBED
-        return candidates.withIndex().minWith(
-            compareBy<IndexedValue<StreamSource>> { if ((it.value.kind == StreamKind.WEB_EMBED) == currentIsEmbed) 0 else 1 }
-                .thenBy { if (it.value.label == current.label) 0 else 1 }
-                .thenBy { kotlin.math.abs(SourceRanking.qualityHeight(it.value.qualityLabel) - currentHeight) }
-                .thenBy { it.index },
-        ).value
+        return compareBy<StreamSource> { if ((it.kind == StreamKind.WEB_EMBED) == currentIsEmbed) 0 else 1 }
+            .thenBy { if (it.label == current.label) 0 else 1 }
+            .thenBy { kotlin.math.abs(SourceRanking.qualityHeight(it.qualityLabel) - currentHeight) }
     }
 
     private fun sameLanguage(a: StreamSource, b: StreamSource): Boolean {

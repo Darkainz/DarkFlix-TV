@@ -293,6 +293,7 @@ class DesktopPlayerViewModelTest {
                 auto = model::switchProviderAuto,
                 back = model::switchBack,
                 retry = model::retry,
+                keep = model::cancelPendingSwitch,
                 close = {},
             )
 

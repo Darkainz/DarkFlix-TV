@@ -15,10 +15,10 @@ object ResumeCheck {
     private const val SAME_LENGTH_PERCENT = 5
 
     fun check(oldDurationMs: Long, newDurationMs: Long, positionMs: Long): ResumeVerdict {
-        if (!PlaybackFormatting.isKnownDuration(oldDurationMs) || !PlaybackFormatting.isKnownDuration(newDurationMs)) {
-            return ResumeVerdict.SAME
-        }
+        if (!PlaybackFormatting.isKnownDuration(newDurationMs)) return ResumeVerdict.SAME
+        // The new length is enough to see that the position does not fit; comparing takes both.
         if (positionMs > newDurationMs - END_MARGIN_MS) return ResumeVerdict.BEYOND_END
+        if (!PlaybackFormatting.isKnownDuration(oldDurationMs)) return ResumeVerdict.SAME
         val tolerance = max(SAME_LENGTH_MS, oldDurationMs * SAME_LENGTH_PERCENT / 100)
         return if (abs(oldDurationMs - newDurationMs) > tolerance) ResumeVerdict.DIFFERENT_LENGTH else ResumeVerdict.SAME
     }
