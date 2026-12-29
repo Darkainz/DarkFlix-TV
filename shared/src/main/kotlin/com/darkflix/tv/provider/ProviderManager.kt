@@ -22,10 +22,12 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
@@ -33,6 +35,7 @@ import com.darkflix.tv.core.ContentLanguage
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Single entry point between the app and its content sources.
@@ -57,6 +60,11 @@ class ProviderManager(
     private val onTiming: (operation: String, providerId: String, elapsedMillis: Long) -> Unit = { _, _, _ -> },
     /** Runs the lookups that outlive the screen that asked for them (see [lookUpRef]). */
     private val backgroundScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /**
+     * Where answers are decoded, hashed and merged, so that the caller's thread (the UI thread, which also
+     * draws on Windows) never does it. Tests on virtual time pass an empty context to stay on their own.
+     */
+    private val workContext: CoroutineContext = Dispatchers.Default,
 ) {
     init {
         val duplicates = providers.groupBy { it.info.id }.filterValues { it.size > 1 }.keys
@@ -113,7 +121,7 @@ class ProviderManager(
      * Global search across every enabled SEARCH provider. Emits a new [SearchProgress] each time a
      * provider answers; the last emission has [SearchProgress.done] = true.
      */
-    fun search(query: String, types: Set<MediaType> = MediaType.entries.toSet()): Flow<SearchProgress> = channelFlow {
+    fun search(query: String, types: Set<MediaType> = MediaType.entries.toSet()): Flow<SearchProgress> = channelFlow<SearchProgress> {
         val trimmed = query.trim()
         val active = enabled(ProviderCapability.SEARCH, types)
         if (trimmed.length < MIN_QUERY_LENGTH || active.isEmpty()) {
@@ -161,7 +169,7 @@ class ProviderManager(
             // Only cache complete, successful searches: a failed provider must be retried next time.
             if (failures.isEmpty()) writeCachedList(cacheKey, rank(trimmed, merger.merge(raw)), SEARCH_TTL)
         }
-    }
+    }.flowOn(workContext)
 
     /** Relevance: exact title, then prefix, then contained; ties broken by number of sources. */
     private fun rank(query: String, items: List<Media>): List<Media> {
@@ -188,6 +196,11 @@ class ProviderManager(
 
     /** One home row, merged across providers. Cached; [forceRefresh] bypasses the cache. */
     suspend fun catalog(section: CatalogSection, forceRefresh: Boolean = false): CatalogResult {
+        val caller = currentCoroutineContext()[Job]
+        return withContext(workContext) { loadCatalog(section, forceRefresh, caller) }
+    }
+
+    private suspend fun loadCatalog(section: CatalogSection, forceRefresh: Boolean, caller: Job?): CatalogResult {
         val active = enabled(ProviderCapability.CATALOG)
         if (active.isEmpty()) return CatalogResult(section, emptyList(), emptyMap())
         val cacheKey = "catalog:v3:${language().cacheTag}:${section.name}:${active.joinToString(",") { it.info.id }}:" +
@@ -198,6 +211,7 @@ class ProviderManager(
         // A row must not wait for the slowest source: once one provider has answered with items, the
         // others get a short grace period, then the row is shown with what has arrived.
         val results = awaitWithGrace<List<Media>>(
+            caller = caller,
             providers = active,
             graceMillis = CATALOG_GRACE_MILLIS,
             isUseful = { result -> result.getOrNull()?.isNotEmpty() == true },
@@ -224,7 +238,12 @@ class ProviderManager(
      * The returned item keeps `media.id`, so navigation and the library stay stable.
      */
     suspend fun details(media: Media, enrich: Boolean = true): ProviderResult<Media> {
-        val detached = detachedScope()
+        val caller = currentCoroutineContext()[Job]
+        return withContext(workContext) { loadDetails(media, enrich, caller) }
+    }
+
+    private suspend fun loadDetails(media: Media, enrich: Boolean, caller: Job?): ProviderResult<Media> {
+        val detached = detachedScope(caller)
         try {
         return coroutineScope {
         val known = media.sources.mapNotNull { ref ->
@@ -261,6 +280,33 @@ class ProviderManager(
         } finally {
             detached.cancel()
         }
+    }
+
+    /**
+     * [media] with a synopsis in the app language, for a catalogue item shown as it was listed (the home
+     * banner). Only the METADATA sources the item does not come from are searched by title, and only their
+     * synopsis is taken: no details request, and no slow source (Anime-Sama). The item keeps its id and title,
+     * and comes back unchanged when its synopsis is already right or no better one is found.
+     */
+    /** The language code synopses are wanted in, for whoever keeps one. */
+    val contentLanguage: String get() = language().code
+
+    suspend fun withLocalSynopsis(media: Media): Media = withContext(workContext) {
+        val wanted = language().code
+        fun isWanted(item: Media) = SynopsisSelector.isUsable(item.synopsis) &&
+            SynopsisSelector.languageOf(SynopsisCandidate(item.synopsis, item.synopsisLanguage)) == wanted
+        if (isWanted(media)) return@withContext media
+        val others = enabled(ProviderCapability.METADATA, setOf(media.type))
+            .filter { provider ->
+                val info = provider.info
+                ProviderCapability.SEARCH in info.capabilities && info.timeoutMillis == null && media.refFor(info.id) == null
+            }
+            .sortedByDescending { it.info.metadataPriority }
+        for (provider in others) {
+            val match = findByTitle(provider, media, tryOtherNames = true)?.takeIf(::isWanted) ?: continue
+            return@withContext media.copy(synopsis = match.synopsis.trim(), synopsisLanguage = wanted)
+        }
+        media
     }
 
     private suspend fun matchByTitle(provider: MediaProvider, media: Media): Media? {
@@ -349,7 +395,10 @@ class ProviderManager(
     }
 
     /** Episodes of [season], from the provider that owns it. */
-    suspend fun episodes(media: Media, season: Season): ProviderResult<List<Episode>> {
+    suspend fun episodes(media: Media, season: Season): ProviderResult<List<Episode>> =
+        withContext(workContext) { loadEpisodes(media, season) }
+
+    private suspend fun loadEpisodes(media: Media, season: Season): ProviderResult<List<Episode>> {
         val providerId = season.providerId ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.season_without_source)))
         val provider = provider(providerId) ?: return ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.unknown_source)))
         if (!settings.isEnabled(provider.info)) {
@@ -362,7 +411,7 @@ class ProviderManager(
     // ---------------------------------------------------------------- streams
 
     /** Playable sources from every enabled STREAMS provider, emitted progressively. */
-    fun streams(media: Media, season: Season? = null, episode: Episode? = null): Flow<StreamProgress> = channelFlow {
+    fun streams(media: Media, season: Season? = null, episode: Episode? = null): Flow<StreamProgress> = channelFlow<StreamProgress> {
         val active = enabled(ProviderCapability.STREAMS, setOf(media.type))
         if (active.isEmpty()) {
             send(StreamProgress(emptyList(), emptySet(), emptyMap(), done = true))
@@ -392,7 +441,7 @@ class ProviderManager(
                 }
             }
         }
-    }
+    }.flowOn(workContext)
 
     /** Final, playable form of [source] (resolves short-lived URLs right before playback). */
     suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
@@ -445,13 +494,14 @@ class ProviderManager(
      * cancelled and reported as a timeout, so one slow source never holds the others back.
      */
     private suspend fun <T> awaitWithGrace(
+        caller: Job?,
         providers: List<MediaProvider>,
         graceMillis: Long,
         isUseful: (ProviderResult<T>) -> Boolean,
         block: suspend (MediaProvider) -> ProviderResult<T>,
     ): List<Pair<String, ProviderResult<T>>> {
         // Detached, not a child scope: a source stuck in a blocking call must not hold the return.
-        val scope = detachedScope()
+        val scope = detachedScope(caller)
         try {
         val answers = Channel<Pair<String, ProviderResult<T>>>(Channel.UNLIMITED)
         providers.forEach { provider -> scope.launch { answers.send(provider.info.id to block(provider)) } }
@@ -475,11 +525,12 @@ class ProviderManager(
         }
     }
 
-    /** A scope cancelled with the caller but never awaited by it. */
-    private suspend fun detachedScope(): CoroutineScope {
-        val context = currentCoroutineContext()
-        return CoroutineScope(context + SupervisorJob(context[Job]))
-    }
+    /**
+     * A scope on the current dispatcher, cancelled with [caller] but not awaited by the request: [caller] is
+     * the job from before the switch to [workContext], whose block would otherwise wait for this scope.
+     */
+    private suspend fun detachedScope(caller: Job?): CoroutineScope =
+        CoroutineScope(currentCoroutineContext() + SupervisorJob(caller))
 
     private suspend fun readCachedList(key: String): List<Media>? =
         cache.get(key)?.let { payload -> runCatching { json.decodeFromString(mediaListSerializer, payload) }.getOrNull() }

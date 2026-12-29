@@ -25,6 +25,15 @@ internal object PlayerIcons {
         "M4 7 H13 M17 7 H20 M15 5 V9 M4 12 H7 M11 12 H20 M9 10 V14 M4 17 H15 M19 17 H20 M17 15 V19",
     )
 
+    // Only the Windows player uses these.
+    val Fullscreen = stroked("Fullscreen", "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15")
+    val FullscreenExit = stroked("FullscreenExit", "M9 4 V9 H4 M20 9 H15 V4 M15 20 V15 H20 M4 15 H9 V20")
+    val AudioTrack = stroked("AudioTrack", "M4 15 V12 A8 8 0 0 1 20 12 V15", "M4 14 H7 V20 H4 Z M17 14 H20 V20 H17 Z")
+    val PictureFit = stroked("PictureFit", "M3 5 H21 V19 H3 Z M7 12 H17 M9.5 9.5 L7 12 L9.5 14.5 M14.5 9.5 L17 12 L14.5 14.5")
+    val Speed = stroked("Speed", "M4.5 18 A9 9 0 1 1 19.5 18", "M12 14 L16 9")
+    val Sources = stroked("Sources", "M12 3 L21 8 L12 13 L3 8 Z", "M3 12.5 L12 17.5 L21 12.5", "M3 17 L12 22 L21 17")
+    val Keyboard = stroked("Keyboard", "M3 6 H21 V18 H3 Z M7 10 H7.1 M10.3 10 H10.4 M13.6 10 H13.7 M17 10 H17.1 M8 14.5 H16")
+
     private fun filled(name: String, path: String): ImageVector =
         builder(name).addPath(pathData = addPathNodes(path), fill = SolidColor(Color.White)).build()
 

@@ -1,9 +1,11 @@
 package com.darkflix.tv.desktop.ui
 
 import androidx.compose.foundation.HorizontalScrollbar
+import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -24,7 +26,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,14 +39,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -59,6 +74,7 @@ import com.darkflix.tv.ui.theme.Glass15
 import com.darkflix.tv.ui.theme.Mist
 import com.darkflix.tv.ui.theme.OnEmber
 import com.darkflix.tv.ui.theme.Umbra
+import kotlinx.coroutines.launch
 
 /** Clickable by mouse and keyboard: hand pointer, and [active] is true while hovered or focused. */
 @Composable
@@ -158,16 +174,121 @@ fun PosterCard(media: Media, onClick: () -> Unit, modifier: Modifier = Modifier,
 
 val CARD_WIDTH: Dp = 160.dp
 
-/** A row that scrolls with the wheel (Shift), the touchpad or its scrollbar. */
+/** How far one arrow click moves a row: most of what is visible, so a card stays as a landmark. */
+internal fun rowPageScroll(viewportWidth: Int): Float = viewportWidth * 0.8f
+
+/**
+ * How far Shift and the wheel move a row, forward when positive: the same distance per notch as the wheel
+ * moves a page. The window may already have turned the wheel sideways, so [deltaX] comes first.
+ */
+internal fun shiftWheelScroll(deltaX: Float, deltaY: Float, viewportWidth: Int): Float =
+    (if (deltaX != 0f) deltaX else deltaY) * viewportWidth * 0.15f
+
+/** A row that scrolls with Shift and the wheel, the touchpad, its scrollbar or the arrows shown on hover. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun <T> ScrollingRow(items: List<T>, key: (T) -> Any, content: @Composable (T) -> Unit) {
     val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    fun page(direction: Int) {
+        scope.launch { state.animateScrollBy(direction * rowPageScroll(state.layoutInfo.viewportSize.width)) }
+    }
     Column {
-        LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(items, key = key) { content(it) }
+        Box(Modifier.hoverable(interaction)) {
+            LazyRow(
+                state = state,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                // Before the page around the row sees the wheel, so it does not scroll as well.
+                modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Scroll, PointerEventPass.Initial) { event ->
+                    if (event.keyboardModifiers.isShiftPressed) {
+                        event.changes.forEach {
+                            state.dispatchRawDelta(shiftWheelScroll(it.scrollDelta.x, it.scrollDelta.y, state.layoutInfo.viewportSize.width))
+                            it.consume()
+                        }
+                    }
+                },
+            ) {
+                items(items, key = key, contentType = { "card" }) { content(it) }
+            }
+            if (hovered && state.canScrollBackward) {
+                RowArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, AppStrings.get(Texts.pc_scroll_back), Modifier.align(Alignment.CenterStart)) { page(-1) }
+            }
+            if (hovered && state.canScrollForward) {
+                RowArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, AppStrings.get(Texts.pc_scroll_forward), Modifier.align(Alignment.CenterEnd)) { page(1) }
+            }
         }
         Spacer(Modifier.height(6.dp))
         HorizontalScrollbar(rememberScrollbarAdapter(state), Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun RowArrow(icon: ImageVector, description: String, modifier: Modifier, onClick: () -> Unit) {
+    Pressable(onClick, modifier) { active ->
+        Box(
+            Modifier.size(44.dp).clip(CircleShape).background(if (active) Ember else Umbra.copy(alpha = 0.92f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = description, tint = if (active) OnEmber else Bone, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+/** Empty cards of the size of a [ScrollingRow] of posters, so nothing moves when the titles arrive. */
+@Composable
+fun RowPlaceholder() {
+    Column {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), userScrollEnabled = false) {
+            items(8, contentType = { "placeholder" }) {
+                Column(Modifier.width(CARD_WIDTH)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).padding(3.dp).clip(RoundedCornerShape(8.dp)).background(Umbra))
+                    // Blank lines of the card's own styles, for its exact height.
+                    Text(" ", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 6.dp))
+                    Text(" ", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp + LocalScrollbarStyle.current.thickness))
+    }
+}
+
+/** A long text cut after [collapsedLines]; when it does not fit, clicking it shows all of it, and back. */
+@Composable
+fun ExpandableText(text: String, style: TextStyle, color: Color, collapsedLines: Int, modifier: Modifier = Modifier) {
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    var overflows by remember(text) { mutableStateOf(false) }
+    val toggleable = expanded || overflows
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    // Its own click area: inside a clickable row, it takes the click and nothing starts playing.
+    val click = if (!toggleable) {
+        Modifier
+    } else {
+        Modifier
+            .pointerHoverIcon(PointerIcon.Hand)
+            .hoverable(interaction)
+            .clickable(interaction, indication = null) { expanded = !expanded }
+    }
+    Column(modifier.then(click), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text,
+            style = style,
+            color = color,
+            maxLines = if (expanded) Int.MAX_VALUE else collapsedLines,
+            overflow = TextOverflow.Ellipsis,
+            // Only the cut text can tell whether there is more to read.
+            onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
+        )
+        if (toggleable) {
+            Text(
+                AppStrings.get(if (expanded) Texts.pc_read_less else Texts.pc_read_more),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (hovered || focused) Bone else Ember,
+            )
+        }
     }
 }
 
@@ -203,10 +324,11 @@ fun <T> StateContent(
     state: UiState<T>,
     empty: String,
     onRetry: (() -> Unit)? = null,
+    loading: @Composable () -> Unit = { Loading() },
     content: @Composable (T) -> Unit,
 ) {
     when (state) {
-        UiState.Loading -> Loading()
+        UiState.Loading -> loading()
         UiState.Empty -> Text(empty, style = MaterialTheme.typography.bodyMedium, color = Mist, modifier = Modifier.padding(vertical = 8.dp))
         is UiState.Error -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(state.message, style = MaterialTheme.typography.bodyMedium, color = Mist, modifier = Modifier.weight(1f, fill = false))

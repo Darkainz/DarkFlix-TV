@@ -1,0 +1,234 @@
+package com.darkflix.tv.desktop.playback
+
+import androidx.lifecycle.viewModelScope
+import com.darkflix.tv.core.AppContainer
+import com.darkflix.tv.playback.PlaybackErrors
+import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamSource
+import com.darkflix.tv.provider.SubtitleTrack
+import com.darkflix.tv.ui.player.PlaybackController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** A subtitle the viewer can pick: [url] is the relay's address, never the provider's. */
+data class LocalSubtitle(val url: String, val language: String, val label: String)
+
+/**
+ * The Windows side of [PlaybackController]: the native player reads every stream through [relay], which adds
+ * the headers the host expects and tells why it refused.
+ */
+class DesktopPlayerViewModel(
+    sessionKey: String,
+    private val container: AppContainer,
+    val engine: NativeEngine,
+    private val relay: StreamRelay,
+    private val engineScope: CoroutineScope = MainScope(),
+) : PlaybackController(
+    sessionKey,
+    container.playbackSessions,
+    container.providerManager,
+    container.library,
+    container.playerPreferences,
+    container.applicationScope,
+    null,
+    System::currentTimeMillis,
+    container.sourceMemory,
+    container::isOnline,
+    container::isNetworkValidated,
+) {
+    private val localSubtitles = MutableStateFlow<List<LocalSubtitle>>(emptyList())
+    val subtitles: StateFlow<List<LocalSubtitle>> = localSubtitles.asStateFlow()
+    private val selected = MutableStateFlow<LocalSubtitle?>(null)
+    val subtitle: StateFlow<LocalSubtitle?> = selected.asStateFlow()
+
+    /** The status the relay got for the stream being played, when the host refused it. */
+    @Volatile
+    private var refusal: Int? = null
+    @Volatile
+    private var load = 0
+    private var stallJob: Job? = null
+    private var startJob: Job? = null
+
+    private val level = MutableStateFlow(1f)
+    /** Loudness of the native player, from 0 to 1. */
+    val volume: StateFlow<Float> = level.asStateFlow()
+
+    init {
+        relay.onRefused = ::onRefusal
+        engine.listener = object : NativeEngine.Listener {
+            override fun onState(buffering: Boolean, idle: Boolean, ended: Boolean, ready: Boolean, durationMs: Long) {
+                if (ready && durationMs > 0L) startJob?.cancel()
+                onNativeState(buffering, idle, ended, ready, durationMs)
+            }
+
+            override fun onPlaying(isPlaying: Boolean, pausedByViewer: Boolean) {
+                if (isPlaying) startJob?.cancel()
+                onNativePlayingChanged(isPlaying, pausedByViewer)
+            }
+
+            override fun onError(errorCode: Int) {
+                startJob?.cancel()
+                stallJob?.cancel()
+                rememberPosition(engine.positionMs ?: 0L)
+                val status = refusal
+                onNativeFailure(if (status != null) PlaybackErrors.ERROR_CODE_IO_BAD_HTTP_STATUS else errorCode, status)
+            }
+        }
+    }
+
+    /**
+     * Called from the relay's threads. A player may wait for ever on a refused stream instead of failing:
+     * it is then treated as failed. Further refusals do not restart the wait.
+     */
+    private fun onRefusal(status: Int) {
+        val refused = load
+        viewModelScope.launch {
+            if (refused != load) return@launch
+            refusal = status
+            if (stallJob?.isActive == true) return@launch
+            stallJob = viewModelScope.launch {
+                delay(STALL_MS)
+                if (!state.value.isBuffering || engine.idle) return@launch
+                rememberPosition(engine.positionMs ?: 0L)
+                // The host may answer again: it must not play on behind the error or over the next source.
+                releasePlayer()
+                onNativeFailure(PlaybackErrors.ERROR_CODE_IO_BAD_HTTP_STATUS, status)
+            }
+        }
+    }
+
+    /**
+     * A player may open a stream and wait for ever, without a picture or an error: after [START_TIMEOUT_MS]
+     * of that, it is a timeout and the shared rules take over. A pause, the viewer's or the minimised
+     * window's, is not waiting.
+     */
+    private fun awaitStart() {
+        val opened = load
+        startJob = viewModelScope.launch {
+            var waitedMs = 0L
+            while (waitedMs < START_TIMEOUT_MS) {
+                delay(START_CHECK_MS)
+                waitedMs = if (engine.playWhenReady == true) waitedMs + START_CHECK_MS else 0L
+            }
+            if (opened != load) return@launch
+            rememberPosition(engine.positionMs ?: 0L)
+            // Given up: it must not start late behind the error or over the next source.
+            releasePlayer()
+            onNativeFailure(PlaybackErrors.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, null)
+        }
+    }
+
+    fun setVolume(volume: Float) {
+        level.value = volume.coerceIn(0f, 1f)
+        engine.setVolume(level.value)
+        if (volume > 0f && state.value.isMuted) toggleMute()
+    }
+
+    override val nativePositionMs: Long? get() = engine.positionMs
+    override val nativeDurationMs: Long? get() = engine.durationMs
+    override val nativePlaying: Boolean? get() = engine.isPlaying
+    override val nativePlayWhenReady: Boolean? get() = engine.playWhenReady
+    override val nativeEnded: Boolean get() = engine.ended
+    override val nativeIdle: Boolean get() = engine.idle
+
+    override fun playNative() = engine.play()
+    override fun pauseNative() = engine.pause()
+    override fun seekNative(positionMs: Long) = engine.seekTo(positionMs)
+    override fun setNativeMuted(muted: Boolean) = engine.setMuted(muted)
+    override fun setNativeSpeed(speed: Float) = engine.setSpeed(speed)
+    override fun nativeBestHeight(): Int? = engine.videoHeight
+
+    override fun startNative(source: StreamSource, positionMs: Long, playNow: Boolean, anyQuality: Boolean) {
+        load++
+        stallJob?.cancel()
+        startJob?.cancel()
+        refusal = null
+        relay.clear()
+        val address = if (source.kind == StreamKind.DASH) null else runCatching {
+            relay.register(source.url, headersFor(source), source.kind == StreamKind.HLS, fromViewersServer(source))
+        }.getOrNull()
+        if (address == null) {
+            engine.release()
+            // Windows cannot play it: said after load() is over, so the next source is not started inside it.
+            val failed = load
+            viewModelScope.launch {
+                if (failed == load) onNativeFailure(PlaybackErrors.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, null)
+            }
+            return
+        }
+        engine.open(address, positionMs, playNow)
+        offerSubtitles(source)
+        awaitStart()
+    }
+
+    private fun offerSubtitles(source: StreamSource) {
+        localSubtitles.value = source.subtitles.mapNotNull { track -> local(source, track) }
+        val settings = preferences.settings.value
+        val wanted = if (!settings.subtitlesEnabled) null else {
+            localSubtitles.value.firstOrNull { it.language == settings.preferredSubtitleLanguage }
+        }
+        selectSubtitle(wanted)
+    }
+
+    private fun local(source: StreamSource, track: SubtitleTrack): LocalSubtitle? = runCatching {
+        relay.registerSubtitle(track.url, headersFor(source), fromViewersServer(source))
+    }.getOrNull()?.let { LocalSubtitle(it, track.language, track.label) }
+
+    /** The relay adds nothing of its own, and several hosts refuse a request without a browser's name. */
+    private fun headersFor(source: StreamSource): Map<String, String> =
+        if (source.headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) source.headers
+        else source.headers + ("User-Agent" to USER_AGENT)
+
+    /** Only a server the viewer set up themselves may be on the local network. */
+    private fun fromViewersServer(source: StreamSource) = source.providerId == JELLYFIN_ID
+
+    fun selectSubtitle(track: LocalSubtitle?) {
+        selected.value = track
+        onSubtitleSelected(track)
+    }
+
+    /** The viewer's own choice, kept for the next videos as on Android. */
+    fun chooseSubtitle(track: LocalSubtitle?) {
+        preferences.update {
+            it.copy(
+                subtitlesEnabled = track != null,
+                preferredSubtitleLanguage = track?.language?.takeIf(String::isNotBlank) ?: it.preferredSubtitleLanguage,
+            )
+        }
+        selectSubtitle(track)
+    }
+
+    /** Set by the screen's engine; the fake engine of the tests has no subtitles. */
+    var onSubtitleSelected: (LocalSubtitle?) -> Unit = {}
+
+    override fun releaseNative() {
+        load++
+        stallJob?.cancel()
+        startJob?.cancel()
+        engine.release()
+        relay.clear()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        relay.onRefused = null
+        engine.listener = null
+        engineScope.cancel()
+        (relay as? AutoCloseable)?.close()
+    }
+
+    companion object {
+        private const val JELLYFIN_ID = "jellyfin"
+        const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+        private const val STALL_MS = 8_000L
+        const val START_TIMEOUT_MS = 30_000L
+        private const val START_CHECK_MS = 1_000L
+    }
+}

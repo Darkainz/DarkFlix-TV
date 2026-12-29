@@ -19,6 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.Executors
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.asCoroutineDispatcher
 
 class ProviderManagerTest {
 
@@ -95,6 +98,7 @@ class ProviderManagerTest {
         providers = providers.toList(),
         settings = settings,
         cache = TwoLevelProviderCache(store = null),
+        workContext = EmptyCoroutineContext,
         timeoutMillis = timeout,
         backgroundScope = background,
     )
@@ -107,6 +111,7 @@ class ProviderManagerTest {
         providers = providers,
         settings = settings,
         cache = cache,
+        workContext = EmptyCoroutineContext,
         timeoutMillis = 1_000,
     )
 
@@ -316,6 +321,7 @@ class ProviderManagerTest {
             providers = listOf(provider),
             settings = InMemoryProviderSettings(),
             cache = TwoLevelProviderCache(store = null),
+            workContext = EmptyCoroutineContext,
             language = { language },
             timeoutMillis = 1_000,
         )
@@ -541,5 +547,63 @@ class ProviderManagerTest {
         providerManager.search("before").last()
 
         assertEquals(1, provider.searchCalls)
+    }
+
+    // ---------------------------------------------------------------- synopsis of a listed title
+
+    private val englishSynopsis = "A young boy joins the army after the giants destroy the wall of his home town."
+    private val frenchSynopsis = "Un jeune garçon rejoint l’armée après que les géants ont détruit le mur de sa ville."
+
+    private fun listed(provider: String, synopsis: String, language: String?) =
+        movie(provider, "Heat").copy(synopsis = synopsis, synopsisLanguage = language)
+
+    @Test
+    fun `a listed title gets the app language synopsis of a source it does not come from`() = runTest {
+        val own = FakeProvider("kitsu")
+        val other = FakeProvider("tmdb", priority = 100, searchResults = listOf(listed("tmdb", frenchSynopsis, "fr")))
+        val media = listed("kitsu", englishSynopsis, null)
+
+        val result = manager(own, other).withLocalSynopsis(media)
+
+        assertEquals(media.copy(synopsis = frenchSynopsis, synopsisLanguage = "fr"), result)
+        assertEquals(0, own.searchCalls)
+    }
+
+    @Test
+    fun `a synopsis already in the app language is not looked up`() = runTest {
+        val other = FakeProvider("tmdb")
+        val media = listed("kitsu", frenchSynopsis, null)
+
+        assertEquals(media, manager(other).withLocalSynopsis(media))
+        assertEquals(0, other.searchCalls)
+    }
+
+    @Test
+    fun `another language or a slow source never replaces the synopsis`() = runTest {
+        val english = FakeProvider("cinemeta", searchResults = listOf(listed("cinemeta", "Another English text.", "en")))
+        val slow = FakeProvider("animesama", timeoutMillis = 45_000, searchResults = listOf(listed("animesama", frenchSynopsis, "fr")))
+        val media = listed("kitsu", englishSynopsis, "en")
+
+        assertEquals(media, manager(english, slow).withLocalSynopsis(media))
+        assertEquals(0, slow.searchCalls)
+    }
+
+    @Test
+    fun `answers are worked on in the work context, not on the caller's thread`() = runTest {
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "work") }
+        var thread = ""
+        val provider = FakeProvider("a", searchResultsFor = { thread = Thread.currentThread().name; emptyList() })
+        try {
+            ProviderManager(
+                providers = listOf(provider),
+                settings = InMemoryProviderSettings(),
+                cache = TwoLevelProviderCache(store = null),
+                workContext = executor.asCoroutineDispatcher(),
+            ).search("heat").last()
+        } finally {
+            executor.shutdown()
+        }
+
+        assertTrue(thread, thread.startsWith("work"))
     }
 }
