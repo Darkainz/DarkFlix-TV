@@ -233,7 +233,7 @@ class SettingsViewModel(
 
         private fun statusLine(enabled: Boolean, fields: List<ConfigFieldUi>): String {
             if (!enabled) return AppStrings.get(Texts.provider_disabled)
-            val missing = fields.filterNot { it.isSet }.map { it.field.label }
+            val missing = fields.filterNot { it.isSet || it.field.optional }.map { it.field.label }
             return if (missing.isEmpty()) {
                 AppStrings.get(Texts.provider_enabled)
             } else {

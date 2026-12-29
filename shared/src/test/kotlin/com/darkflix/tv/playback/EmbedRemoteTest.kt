@@ -67,4 +67,16 @@ class EmbedRemoteTest {
         assertEquals("seek:-10", EmbedRemote.seek(-10_000))
         assertEquals("seek:30", EmbedRemote.seek(30_000))
     }
+
+    @Test
+    fun `quality and server lists and commands are parsed and formatted`() {
+        assertEquals(EmbedTracks(listOf("1080p", "720p", "480p"), 1), EmbedRemote.parseQualities("qualities\n1\n1080p\n720p\n480p"))
+        assertEquals(EmbedTracks(listOf("1080p", "720p"), -1), EmbedRemote.parseQualities("qualities\n-1\n1080p\n720p"))
+        assertNull(EmbedRemote.parseQualities("servers\n0\nSirius"))
+        assertEquals(EmbedTracks(listOf("Sirius", "Vega"), 0), EmbedRemote.parseServers("servers\n0\nSirius\nVega"))
+        assertNull(EmbedRemote.parseServers("qualities\n0\n1080p"))
+        assertEquals("quality:-1", EmbedRemote.quality(-1))
+        assertEquals("quality:2", EmbedRemote.quality(2))
+        assertEquals("server:1", EmbedRemote.server(1))
+    }
 }

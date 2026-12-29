@@ -17,6 +17,14 @@ class EmbedLanguageTest {
             "https://embed.vidrift.net/embed/movie/1?sub=en",
             EmbedLanguage.apply("https://embed.vidrift.net/embed/movie/1", "en"),
         )
+        assertEquals(
+            "https://bingeapi.st/embed/movie/27205?sub_os=1&sub_lang=fr",
+            EmbedLanguage.apply("https://bingeapi.st/embed/movie/27205?sub_os=1", "fr"),
+        )
+        assertEquals(
+            "https://mirror.bingeapi.example/embed/movie/27205?sub_os=1&sub_lang=fr",
+            EmbedLanguage.apply("https://mirror.bingeapi.example/embed/movie/27205?sub_os=1", "fr"),
+        )
     }
 
     @Test

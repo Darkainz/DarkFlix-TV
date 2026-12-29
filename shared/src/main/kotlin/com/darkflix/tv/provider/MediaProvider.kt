@@ -89,6 +89,8 @@ data class ProviderConfigField(
     /** String resources of [label] and [hint] in the app language; null to show the plain texts. */
     val labelKey: TextKey? = null,
     val hintKey: TextKey? = null,
+    /** When true, an empty field does not mark the provider as needing configuration. */
+    val optional: Boolean = false,
 )
 
 /** Home sections a provider may feed. A provider ignores the sections it cannot serve. */

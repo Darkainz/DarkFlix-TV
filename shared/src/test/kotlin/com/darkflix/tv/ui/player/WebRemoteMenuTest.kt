@@ -51,4 +51,16 @@ class WebRemoteMenuTest {
     fun `subtitles opens on the first row when the page has no track`() {
         assertEquals(WebRow.SPEED, webMenuKey(WebMenu(button = WebButton.SUBTITLES), WebKey.OK, rows)!!.menu.row)
     }
+
+    @Test
+    fun `server and quality rows cycle when present in the active rows`() {
+        val fullRows = listOf(WebRow.SERVER, WebRow.QUALITY, WebRow.SUBTITLES, WebRow.AUDIO, WebRow.SPEED, WebRow.SOURCE)
+        val openSettings = arrayOf(WebKey.DOWN, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.RIGHT, WebKey.OK)
+        val opened = openSettings.fold(WebStep(WebMenu())) { step, key -> webMenuKey(step.menu, key, fullRows)!! }
+        assertEquals(WebRow.SERVER, opened.menu.row)
+        assertEquals(WebAction.Change(WebRow.SERVER, 1), webMenuKey(opened.menu, WebKey.RIGHT, fullRows)!!.action)
+        val toQuality = webMenuKey(opened.menu, WebKey.DOWN, fullRows)!!
+        assertEquals(WebRow.QUALITY, toQuality.menu.row)
+        assertEquals(WebAction.Change(WebRow.QUALITY, -1), webMenuKey(toQuality.menu, WebKey.LEFT, fullRows)!!.action)
+    }
 }

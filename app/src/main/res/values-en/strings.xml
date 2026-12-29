@@ -169,6 +169,7 @@
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle_language">Subtitle language</string>
     <string name="player_audio_language">Audio language</string>
+    <string name="player_server">Server</string>
     <string name="player_speed">Speed</string>
     <string name="player_step">Skip</string>
     <string name="change_source">Change source</string>
@@ -478,6 +479,12 @@
     <string name="provider_movix_description">French players (dub / subtitles) from the public Movix catalogues.</string>
     <string name="provider_streambert_description">External web players; some sources need IMDb, Kinopoisk or AniList ids. A TMDB token is only used for missing matches.</string>
     <string name="provider_streambert_token_hint">Optional when the TMDB ids are already known</string>
+    <string name="provider_bingebang_description">BingeAPI web player (officially linked to BingeBang): multi-server automatic failover and subtitles (built-in + OpenSubtitles). Needs a TMDB or IMDb id. No API key required.</string>
+    <string name="provider_bingebang_embed_url">Embed server</string>
+    <string name="provider_bingebang_embed_url_hint">https://bingeapi.st (default)</string>
+    <string name="provider_bingebang_servers">Server order</string>
+    <string name="provider_bingebang_servers_hint">Optional, comma-separated numbers (e.g. 87,88,80)</string>
+
     <!-- The Windows app's player. -->
     <string name="pc_shortcuts_title">Keyboard shortcuts</string>
     <string name="pc_shortcut_play">Space: play or pause</string>
