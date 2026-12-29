@@ -141,10 +141,13 @@ object SourceFallback {
         request: PlaybackRequest,
         tried: Set<String>,
         resolve: suspend (StreamSource) -> ProviderResult<StreamSource>,
+        /** Asked before each candidate: the ones refused are left untouched. */
+        allows: (StreamSource) -> Boolean = { true },
     ): FallbackResult {
         val attempted = tried.toMutableSet().apply { add(request.source.key) }
         var lastError: String? = null
         for (candidate in remaining(request, attempted)) {
+            if (!allows(candidate)) continue
             attempted += candidate.key
             when (val resolved = resolve(candidate)) {
                 is ProviderResult.Success -> return FallbackResult.Found(resolved.value, attempted)

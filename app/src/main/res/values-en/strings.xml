@@ -207,6 +207,11 @@
     <string name="player_no_other_source">No other source could be prepared.</string>
     <string name="player_source_unavailable_next">Source unavailable, trying the next one…</string>
     <string name="player_source_wont_start">This source does not start, trying the next one…</string>
+    <string name="source_unsupported_here">Not supported on this device.</string>
+    <string name="player_provider_switched">Switched to %1$s.</string>
+    <string name="player_provider_none">%1$s: no player could be prepared.</string>
+    <string name="player_other_length">This video has a different length: check the position.</string>
+    <string name="player_beyond_end">This video is shorter: starting from the beginning.</string>
     <string name="player_resolution_gone">This resolution is no longer available.</string>
     <string name="player_audio_gone">This audio track is no longer available.</string>
     <string name="player_subtitles_gone">These subtitles are no longer available.</string>

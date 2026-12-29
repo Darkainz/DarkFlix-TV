@@ -12,6 +12,9 @@ import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.playback.EpisodeContinuation
 import com.darkflix.tv.playback.EpisodeDirection
 import com.darkflix.tv.playback.FallbackResult
+import com.darkflix.tv.playback.PanelGroup
+import com.darkflix.tv.playback.PanelModel
+import com.darkflix.tv.playback.PickPreference
 import com.darkflix.tv.playback.PlaybackErrors
 import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.PlaybackRecovery
@@ -19,8 +22,11 @@ import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.ProgressSavePolicy
+import com.darkflix.tv.playback.ResumeCheck
+import com.darkflix.tv.playback.ResumeVerdict
 import com.darkflix.tv.playback.SourceFallback
 import com.darkflix.tv.playback.SourceMemory
+import com.darkflix.tv.playback.SourcePick
 import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.playback.TrackOption
@@ -82,6 +88,12 @@ data class PlayerUiState(
     val countdownSeconds: Int? = null,
     /** Key of the source the viewer chose, while its link is being prepared. */
     val switchingSource: String? = null,
+    /** Every provider and its players, for the in-player panel. */
+    val sourceGroups: List<PanelGroup> = emptyList(),
+    /** [PlaybackController.loadSources] is still waiting for a provider. */
+    val searchingSources: Boolean = false,
+    /** The source the viewer left, to go back to. */
+    val previousSource: StreamSource? = null,
 ) {
     val isEmbed: Boolean get() = request?.source?.kind == StreamKind.WEB_EMBED
     val subtitlesOff: Boolean get() = subtitleOptions.none { it.selected }
@@ -179,6 +191,34 @@ abstract class PlaybackController(
     /** Key of the embed whose native playback failed: it is shown as a page from then on. */
     private var captureDisabledKey: String? = null
 
+    // Everything below is about one episode: [forgetEpisode] drops it.
+
+    private var episodeId: String? = _state.value.request?.episode?.id
+
+    /** What [loadSources] found, by key; the other sources the panel lists are those of the session. */
+    private val foundSources = mutableMapOf<String, StreamSource>()
+    private var searchedProviders: Set<String> = emptySet()
+    private var pendingProviders: Set<String> = emptySet()
+    private var failedProviders: Set<String> = emptySet()
+    private var sourcesJob: Job? = null
+
+    /** Every provider answered: there is no need to search again. */
+    private var sourcesComplete = false
+
+    /** Sources the player tried by itself, per provider. */
+    private val automaticTries = mutableMapOf<String, Int>()
+
+    /** Last duration known for this episode, whichever source gave it. */
+    private var knownDurationMs = 0L
+
+    /** Set on a change of source, until the new video says how long it is. */
+    private var resumeCheck: Resume? = null
+
+    /** Where the previous source was left, when the current video was too short to carry on from there. */
+    private var leftPositionMs: Long? = null
+
+    private class Resume(val oldDurationMs: Long, val positionMs: Long)
+
     // ------------------------------------------------------------ the native player
 
     /** Null when there is no native player: detached, or a web page is showing. */
@@ -226,6 +266,11 @@ abstract class PlaybackController(
         }
         // Ready means the stream answered, even if the viewer paused before its first picture.
         if (ready) _state.value.request?.let { startedSources += startedKey(it) }
+        // Started past the end of a shorter video, a player is over at once: nothing was watched.
+        if (checkResume(durationMs)) {
+            _state.update { it.copy(isEnded = false) }
+            return
+        }
         if (ended) onEnded()
     }
 
@@ -268,12 +313,10 @@ abstract class PlaybackController(
         // then dropped is not a dead source.
         val online = isOnline()
         val started = current != null && hasStarted(current)
-        if (isValidated() && !started && current != null) sourceMemory.recordFailure(current.source)
+        if (isValidated() && !started && current != null) recordFailure(current.source)
         val autoSkip = current != null && current.auto && !started && retriedSource != startedKey(current)
         if (online && (PlaybackErrors.shouldAutoTryNext(errorCode) || autoSkip)) {
-            val canTryNext = current != null &&
-                SourceFallback.hasNext(current, triedSources + current.source.key)
-            if (canTryNext) nextSource()
+            if (current != null && hasAutomaticNext(current)) fallBack(automatic = true)
         }
     }
 
@@ -338,6 +381,7 @@ abstract class PlaybackController(
         handedOver = true
         attached = false
         adjacencyJob?.cancel()
+        sourcesJob?.cancel()
         stopPlayback()
         // The old screen stays on for the transition: show a spinner over black rather than a frozen player.
         _state.update { it.copy(isPlaying = false, isBuffering = false, episodeBusy = true) }
@@ -431,7 +475,7 @@ abstract class PlaybackController(
         if (!attached || !PlaybackRecovery.handles(errorCode) || !isOnline()) return false
         val started = hasStarted(request)
         // Before its first picture, another source (or the page the stream came from) is the better answer.
-        val hasOtherWay = pageOf(request) != null || SourceFallback.hasNext(request, triedSources + request.source.key)
+        val hasOtherWay = pageOf(request) != null || hasAutomaticNext(request)
         if (!started && hasOtherWay) return false
         val key = startedKey(request)
         if (recoveringSource != key) recoveryAttempts = 0
@@ -454,14 +498,16 @@ abstract class PlaybackController(
             if (handedOver) return@launch
             // A captured stream belongs to its page: the session keeps the page.
             if (step.renewLink || captured == null) capturedFrom = null
-            if (capturedFrom == null) sessions.replace(sessionKey, next)
+            // The search may have added sources while this waited.
+            val reloaded = next.copy(alternatives = _state.value.request?.alternatives ?: next.alternatives)
+            if (capturedFrom == null) sessions.replace(sessionKey, reloaded)
             // The stopped player still takes the viewer's seeks and pauses.
             val position = nativePositionMs?.takeIf { it > 0L } ?: lastPositionMs
             val play = nativePlayWhenReady ?: true
             // This job ends here: load() must not cancel it.
             fallbackJob = null
             // A quality the viewer imposed gives way when it is the one being refused: another often answers.
-            load(next, position, resetTries = false, play = play, anyQuality = recoveryAttempts > 1)
+            load(reloaded, position, resetTries = false, play = play, anyQuality = recoveryAttempts > 1)
         }
     }
 
@@ -475,63 +521,191 @@ abstract class PlaybackController(
         return (providerManager.renew(source) as? ProviderResult.Success)?.value ?: source
     }
 
-    /** Resolves the next untried alternative and continues from the same position. */
-    fun nextSource() = fallBack(keepPage = false)
+    /**
+     * "Source suivante": resolves the next untried alternative and continues from the same position. The
+     * viewer asked, so it may come from another provider.
+     */
+    fun nextSource() = fallBack(automatic = false)
+
+    /** Whether this device can play [source]; the others are listed but never picked. */
+    open fun supportsSource(source: StreamSource): Boolean = true
 
     /**
      * The viewer picked [source] in the player: it takes over where the video is, and the one left stays in
      * the list. When it cannot be prepared, what is playing goes on.
      */
-    fun switchSource(source: StreamSource) {
+    fun switchSource(source: StreamSource) = switchSource(source, positionMs = null)
+
+    /** Back to the source the viewer left, at the same place. */
+    fun switchBack() {
+        val previous = _state.value.previousSource ?: return
+        switchSource(previous, leftPositionMs)
+    }
+
+    private fun switchSource(source: StreamSource, positionMs: Long?) {
         val request = _state.value.request ?: return
         if (handedOver || source.sameAs(request.source)) return
+        if (!supportsSource(source)) {
+            showNotice(AppStrings.get(Texts.source_unsupported_here))
+            return
+        }
         switchJob?.cancel()
         _state.update { it.copy(switchingSource = source.key) }
         switchJob = viewModelScope.launch {
             // A source played before holds a link that may have expired: it is asked for again.
             val result = providerManager.resolve(source.unresolved ?: source)
             _state.update { it.copy(switchingSource = null) }
-            val current = _state.value.request ?: return@launch
-            if (handedOver || current.episode?.id != request.episode?.id) return@launch
+            if (handedOver || _state.value.request?.episode?.id != request.episode?.id) return@launch
             if (result !is ProviderResult.Success) {
                 showNotice((result as? ProviderResult.Failure)?.error?.message ?: AppStrings.get(Texts.sources_none_prepared))
                 return@launch
             }
-            // Where the video is now, not when the source was clicked: it kept playing meanwhile.
-            if (!nativeIdle) rememberPosition(nativePositionMs ?: 0L)
-            saveProgress(forced = true)
-            val play = nativePlayWhenReady ?: true
-            // The viewer's choice is never skipped behind their back.
-            val next = SourceFallback.switchTo(pageOf(current) ?: current, result.value, lastPositionMs).copy(auto = false)
-            capturedFrom = null
-            triedSources = triedSources - result.value.key
-            recoveryAttempts = 0
-            sessions.replace(sessionKey, next)
-            load(next, lastPositionMs, resetTries = false, play = play)
+            takeOver(result.value, positionMs)
         }
     }
 
     /**
-     * [keepPage] looks for the next source without touching what is on screen, and leaves it there when
-     * none can be prepared.
+     * "Automatique" for one provider: its best player takes over, or the next ones when it cannot be
+     * prepared, [MAX_PROVIDER_TRIES] at most. When none can, what is playing goes on.
      */
-    private fun fallBack(keepPage: Boolean, onFound: () -> Boolean = { true }) {
+    fun switchProviderAuto(providerId: String) {
+        val request = _state.value.request ?: return
+        if (handedOver) return
+        val candidates = SourcePick.order(
+            listedSources(request).filter { it.providerId == providerId },
+            pickPreference(), sourceMemory::score, sourceMemory::height,
+        )
+        val none = AppStrings.get(Texts.player_provider_none, providerName(providerId))
+        if (candidates.isEmpty()) {
+            showNotice(none)
+            return
+        }
+        switchJob?.cancel()
+        switchJob = viewModelScope.launch {
+            var failures = 0
+            for (candidate in candidates) {
+                if (failures >= MAX_PROVIDER_TRIES) break
+                val current = _state.value.request ?: return@launch
+                if (candidate.sameAs(current.source)) {
+                    // Already playing: it is the pick, unless it just failed.
+                    if (_state.value.error != null) continue
+                    break
+                }
+                _state.update { it.copy(switchingSource = candidate.key) }
+                val result = providerManager.resolve(candidate)
+                if (handedOver || _state.value.request?.episode?.id != request.episode?.id) return@launch
+                if (result is ProviderResult.Success) {
+                    _state.update { it.copy(switchingSource = null) }
+                    takeOver(result.value, positionMs = null)
+                    return@launch
+                }
+                if (!isOnline()) {
+                    _state.update { it.copy(switchingSource = null) }
+                    showNotice(AppStrings.get(Texts.no_internet))
+                    return@launch
+                }
+                if (isValidated()) recordFailure(candidate)
+                triedSources = triedSources + candidate.key
+                failures++
+            }
+            _state.update { it.copy(switchingSource = null) }
+            if (failures > 0) showNotice(none)
+        }
+    }
+
+    /** The viewer's choice, resolved, replaces what is on screen: at [positionMs], or where the video is. */
+    private fun takeOver(source: StreamSource, positionMs: Long?) {
+        val current = _state.value.request ?: return
+        val failed = _state.value.error != null
+        // Where the video is now, not when the source was clicked: it kept playing meanwhile.
+        if (!nativeIdle) rememberPosition(nativePositionMs ?: 0L)
+        saveProgress(forced = true)
+        val play = nativePlayWhenReady ?: true
+        val leaving = pageOf(current) ?: current
+        val position = positionMs ?: lastPositionMs
+        // The viewer's choice is never skipped behind their back.
+        val next = SourceFallback.switchTo(leaving, source, position).copy(auto = false)
+        // A source that failed is not somewhere to go back to, when there is an earlier one.
+        _state.update { it.copy(previousSource = it.previousSource.takeIf { failed } ?: leaving.source) }
+        leftPositionMs = null
+        capturedFrom = null
+        triedSources = triedSources - source.key
+        if (failed) triedSources = triedSources + current.source.key
+        recoveryAttempts = 0
+        sessions.replace(sessionKey, next)
+        load(next, position, resetTries = false, play = play)
+    }
+
+    /**
+     * The sources the player may move to by itself: after the viewer's own choice, those of the same
+     * provider, best first; in "Lecture auto", any, in ranking order. Never more than [MAX_PROVIDER_TRIES]
+     * per provider, nor [MAX_AUTO_TRIES] in all for "Lecture auto", in one episode.
+     */
+    private fun automaticCandidates(request: PlaybackRequest): List<StreamSource> {
+        val remaining = SourceFallback.remaining(request, triedSources + request.source.key)
+        val ordered = if (request.auto) {
+            remaining.filter(::supportsSource)
+        } else {
+            SourcePick.order(
+                remaining.filter { it.providerId == request.source.providerId },
+                pickPreference(), sourceMemory::score, sourceMemory::height,
+            )
+        }
+        return ordered.filter { mayTry(request, it) }
+    }
+
+    private fun mayTry(request: PlaybackRequest, source: StreamSource): Boolean =
+        (automaticTries[source.providerId] ?: 0) < MAX_PROVIDER_TRIES &&
+            (!request.auto || automaticTries.values.sum() < MAX_AUTO_TRIES)
+
+    private fun hasAutomaticNext(request: PlaybackRequest) = automaticCandidates(request).isNotEmpty()
+
+    /** Whether "Source suivante" has something left to try. */
+    private fun hasUntried(request: PlaybackRequest) =
+        SourceFallback.remaining(request, triedSources + request.source.key).any(::supportsSource)
+
+    /**
+     * Moves to the next source. [automatic] is the player's own decision, bound by [automaticCandidates].
+     * [keepPage] looks for it without touching what is on screen, and leaves it there when none can be
+     * prepared.
+     */
+    private fun fallBack(automatic: Boolean, keepPage: Boolean = false, onFound: () -> Boolean = { true }) {
         val request = _state.value.request ?: return
         if (handedOver || fallbackJob?.isActive == true) return
         if (!keepPage) _state.update { it.copy(error = (it.error ?: PlayerErrorUi("", true)).copy(busy = true)) }
         fallbackJob = viewModelScope.launch {
-            when (val result = SourceFallback.next(request, triedSources, providerManager::resolve)) {
+            val candidates = if (automatic) automaticCandidates(request) else request.alternatives
+            val result = SourceFallback.next(
+                request.copy(alternatives = candidates),
+                triedSources,
+                resolve = { candidate ->
+                    if (automatic) automaticTries.merge(candidate.providerId, 1, Int::plus)
+                    providerManager.resolve(candidate.unresolved ?: candidate)
+                },
+                allows = { if (automatic) mayTry(request, it) else supportsSource(it) },
+            )
+            when (result) {
                 is FallbackResult.Found -> {
                     // The session now belongs to the next screen: never overwrite it.
                     if (handedOver) return@launch
+                    // The viewer's choice is being prepared: the player's own pick gives way.
+                    if (automatic && _state.value.switchingSource != null) {
+                        giveUpFallback()
+                        return@launch
+                    }
                     if (!onFound()) return@launch
                     triedSources = result.tried
+                    // The search may have added sources meanwhile.
+                    val latest = _state.value.request ?: request
+                    val next = SourceFallback.switchTo(pageOf(latest) ?: latest, result.source, lastPositionMs)
                     capturedFrom = null
-                    val next = SourceFallback.switchTo(request, result.source, lastPositionMs)
                     sessions.replace(sessionKey, next)
                     // This job ends here: load() must not cancel it.
                     fallbackJob = null
                     load(next, lastPositionMs, resetTries = false)
+                    if (result.source.providerId != request.source.providerId) {
+                        announceProvider(result.source.providerId)
+                    }
                 }
                 is FallbackResult.Exhausted -> {
                     triedSources = result.tried
@@ -541,8 +715,152 @@ abstract class PlaybackController(
                     }
                     val message = AppStrings.get(Texts.player_no_other_source) +
                         (result.lastError?.let { " ($it)" } ?: "")
-                    _state.update { it.copy(error = PlayerErrorUi(message, canTryNextSource = false)) }
+                    val latest = _state.value.request ?: request
+                    _state.update { it.copy(error = PlayerErrorUi(message, canTryNextSource = hasUntried(latest))) }
                 }
+            }
+        }
+    }
+
+    private fun giveUpFallback() {
+        _state.update {
+            val error = it.error ?: return@update it
+            val message = error.message.ifEmpty { AppStrings.get(Texts.player_no_other_source) }
+            it.copy(error = error.copy(message = message, busy = false))
+        }
+    }
+
+    private fun announceProvider(providerId: String) =
+        showNotice(AppStrings.get(Texts.player_provider_switched, providerName(providerId)))
+
+    private fun providerName(id: String): String = providerManager.provider(id)?.info?.displayName ?: id
+
+    // ------------------------------------------------------------ the sources of the episode
+
+    /**
+     * Asks every provider for the sources of the episode, for the in-player panel: they are added to it and
+     * to the session's alternatives as they answer. Once per episode, again only if a provider failed.
+     */
+    fun loadSources() {
+        val request = _state.value.request ?: return
+        if (handedOver || sourcesComplete || sourcesJob?.isActive == true) return
+        val searched = request.episode?.id
+        _state.update { it.copy(searchingSources = true) }
+        rebuildPanel()
+        sourcesJob = viewModelScope.launch {
+            try {
+                providerManager.streams(request.media, request.season, request.episode).collect { progress ->
+                    if (handedOver || _state.value.request?.episode?.id != searched) return@collect
+                    searchedProviders = searchedProviders + progress.pendingProviders
+                    pendingProviders = progress.pendingProviders
+                    failedProviders = progress.failures.keys
+                    progress.sources.forEach { foundSources[it.key] = it }
+                    addAlternatives(progress.sources)
+                    rebuildPanel()
+                }
+                sourcesComplete = failedProviders.isEmpty()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLog.warn(TAG, "Sources not searched: ${error::class.java.simpleName}")
+            }
+            pendingProviders = emptySet()
+            _state.update { it.copy(searchingSources = false) }
+            rebuildPanel()
+        }
+    }
+
+    /** Playable sources the session did not know yet, so that the player can move to them too. */
+    private fun addAlternatives(found: List<StreamSource>) {
+        val request = _state.value.request ?: return
+        val known = (listOf(request.source) + request.alternatives).map { it.key }.toSet()
+        val added = SourcePick.order(
+            found.filter { it.key !in known },
+            pickPreference(), sourceMemory::score, sourceMemory::height,
+        )
+        if (added.isEmpty()) return
+        val alternatives = request.alternatives + added
+        val updated = request.copy(alternatives = alternatives)
+        capturedFrom = capturedFrom?.copy(alternatives = alternatives)
+        sessions.get(sessionKey)?.let { sessions.replace(sessionKey, it.copy(alternatives = alternatives)) }
+        _state.update {
+            it.copy(request = updated, error = it.error?.copy(canTryNextSource = hasUntried(updated)))
+        }
+    }
+
+    /** Every source known for the episode, as it was before being resolved: the freshest one wins. */
+    private fun listedSources(request: PlaybackRequest): List<StreamSource> {
+        val listed = mutableMapOf<String, StreamSource>()
+        (listOf((pageOf(request) ?: request).source) + request.alternatives)
+            .forEach { listed[it.key] = it.unresolved ?: it }
+        listed.putAll(foundSources)
+        return listed.values.toList()
+    }
+
+    private fun rebuildPanel() {
+        val request = _state.value.request ?: return
+        val groups = PanelModel.groups(
+            sources = listedSources(request),
+            current = request.source,
+            providers = providerManager.allProviders.map { it.id }.filter { it in searchedProviders },
+            pending = pendingProviders,
+            failed = failedProviders,
+            providerName = ::providerName,
+            preference = pickPreference(),
+            memory = sourceMemory::score,
+            playedHeight = sourceMemory::height,
+        )
+        _state.update { it.copy(sourceGroups = groups) }
+    }
+
+    /** Read at each pick and never written: switching changes no setting. */
+    private fun pickPreference(): PickPreference {
+        val settings = preferences.settings.value
+        return PickPreference(settings.preferredAudioLanguage, settings.maxVideoHeight, ::supportsSource)
+    }
+
+    private fun recordFailure(source: StreamSource) {
+        sourceMemory.recordFailure(source)
+        rebuildPanel()
+    }
+
+    /** Another episode is being loaded: nothing found, tried or measured for the last one holds. */
+    private fun forgetEpisode() {
+        sourcesJob?.cancel()
+        switchJob?.cancel()
+        foundSources.clear()
+        searchedProviders = emptySet()
+        pendingProviders = emptySet()
+        failedProviders = emptySet()
+        sourcesComplete = false
+        automaticTries.clear()
+        knownDurationMs = 0L
+        resumeCheck = null
+        leftPositionMs = null
+        _state.update { it.copy(searchingSources = false, previousSource = null, switchingSource = null) }
+    }
+
+    /**
+     * The first time the video that replaced another says how long it is: a position that cannot be kept is
+     * dropped, and a different length is reported. True when the video was sent back to its start.
+     */
+    private fun checkResume(durationMs: Long): Boolean {
+        val check = resumeCheck ?: return false
+        if (!PlaybackFormatting.isKnownDuration(durationMs)) return false
+        resumeCheck = null
+        return when (ResumeCheck.check(check.oldDurationMs, durationMs, check.positionMs)) {
+            ResumeVerdict.SAME -> false
+            ResumeVerdict.DIFFERENT_LENGTH -> {
+                showNotice(AppStrings.get(Texts.player_other_length))
+                false
+            }
+            ResumeVerdict.BEYOND_END -> {
+                showNotice(AppStrings.get(Texts.player_beyond_end))
+                leftPositionMs = check.positionMs
+                lastPositionMs = 0L
+                // A web page starts where it can by itself: only the native player is to be moved.
+                if (nativePositionMs != null) jumpTo(0L)
+                true
             }
         }
     }
@@ -552,13 +870,12 @@ abstract class PlaybackController(
         val request = _state.value.request ?: return
         val online = isOnline()
         // Not held against the source when this computer is what cannot show it.
-        if (sourceAtFault && isValidated() && !hasStarted(request)) sourceMemory.recordFailure(request.source)
-        val hasNext = SourceFallback.hasNext(request, triedSources + request.source.key)
-        _state.update { it.copy(error = PlayerErrorUi(message, hasNext)) }
+        if (sourceAtFault && isValidated() && !hasStarted(request)) recordFailure(request.source)
+        _state.update { it.copy(error = PlayerErrorUi(message, hasUntried(request))) }
         // A dead embed is skipped on its own: the viewer should not have to press "Source suivante" ten times.
-        if (hasNext && online) {
+        if (hasAutomaticNext(request) && online) {
             showNotice(AppStrings.get(Texts.player_source_unavailable_next))
-            nextSource()
+            fallBack(automatic = true)
         }
     }
 
@@ -569,14 +886,14 @@ abstract class PlaybackController(
     fun skipSilentEmbed(stillSilent: () -> Boolean = { true }) {
         val request = _state.value.request ?: return
         if (!request.auto || handedOver || _state.value.error != null || !isOnline()) return
-        if (!SourceFallback.hasNext(request, triedSources + request.source.key)) return
+        if (!hasAutomaticNext(request)) return
         if (hasStarted(request) || retriedSource == startedKey(request)) return
         // The page may only be waiting for a click: it is dropped once there is something to replace it.
-        fallBack(keepPage = true) {
+        fallBack(automatic = true, keepPage = true) {
             // Preparing the next source takes a moment: the viewer may have started this page meanwhile.
             stillSilent().also { silent ->
                 if (silent) {
-                    if (isValidated()) sourceMemory.recordFailure(request.source)
+                    if (isValidated()) recordFailure(request.source)
                     showNotice(AppStrings.get(Texts.player_source_wont_start))
                 }
             }
@@ -601,8 +918,10 @@ abstract class PlaybackController(
         // The previous page can still report after a change of episode or source: not this request's.
         if (from == null || from.source.key != request.source.key || from.episode?.id != request.episode?.id) return
         if (!PlaybackFormatting.isKnownDuration(playback.durationMs)) return
+        checkResume(playback.durationMs)
         lastPositionMs = playback.positionMs.coerceAtLeast(0L)
         lastDurationMs = playback.durationMs
+        knownDurationMs = playback.durationMs
         if (savePolicy.shouldSaveOnTick(clock(), playback.isPlaying, lastPositionMs, lastDurationMs)) {
             saveProgress(forced = false)
         }
@@ -625,14 +944,16 @@ abstract class PlaybackController(
             when (result) {
                 is ContinuationResult.Ready -> {
                     saveProgress(forced = true)
-                    sessions.replace(sessionKey, result.request)
+                    val moved = result.request.source.providerId != current.source.providerId
+                    val next = result.request.copy(announceProvider = moved)
+                    sessions.replace(sessionKey, next)
                     val handOver = onEpisodeChanged
                     if (handOver == null) {
-                        load(result.request, result.request.startPositionMs, resetTries = true)
+                        load(next, next.startPositionMs, resetTries = true)
                     } else {
                         // The session is replaced first so the new view model reads the new episode.
                         retire()
-                        handOver(result.request.season?.id ?: "", result.request.episode?.id)
+                        handOver(next.season?.id ?: "", next.episode?.id)
                     }
                 }
                 ContinuationResult.NoEpisode -> showNotice(
@@ -659,6 +980,12 @@ abstract class PlaybackController(
         anyQuality: Boolean = false,
     ) {
         if (handedOver) return
+        if (request.episode?.id != episodeId) {
+            forgetEpisode()
+            episodeId = request.episode?.id
+        } else if (_state.value.request?.source?.key != request.source.key) {
+            resumeCheck = Resume(knownDurationMs, startPositionMs)
+        }
         if (resetTries) triedSources = emptySet()
         savePolicy.reset()
         cancelCountdown()
@@ -684,11 +1011,19 @@ abstract class PlaybackController(
                 activeVideoEnhancement = VideoEnhancement.OFF,
                 activeVideoPicture = VideoPictureMode.OFF,
                 error = null,
+                previousSource = it.previousSource?.takeUnless { previous -> previous.sameAs(request.source) },
             )
         }
+        rebuildPanel()
         onLoadStarting()
         refreshAdjacency(request)
         if (!attached) return
+        if (request.announceProvider) {
+            announceProvider(request.source.providerId)
+            val announced = request.copy(announceProvider = false)
+            sessions.replace(sessionKey, announced)
+            _state.update { it.copy(request = announced) }
+        }
 
         if (request.source.kind == StreamKind.WEB_EMBED) {
             releasePlayer()
@@ -726,13 +1061,14 @@ abstract class PlaybackController(
             val state = _state.value
             if (handedOver || state.error != null || !isOnline()) return@launch
             if (state.request?.source?.key != request.source.key) return@launch
-            if (!SourceFallback.hasNext(request, triedSources + request.source.key)) return@launch
-            if (isValidated()) sourceMemory.recordFailure(request.source)
+            // Read from the state: its alternatives may have grown since it started.
+            if (!hasAutomaticNext(state.request)) return@launch
+            if (isValidated()) recordFailure(request.source)
             showNotice(AppStrings.get(Texts.player_source_wont_start))
             // Given up: it must neither start late over the next one nor raise errors of its own.
             tickerJob?.cancel()
             releasePlayer()
-            nextSource()
+            fallBack(automatic = true)
         }
     }
 
@@ -761,9 +1097,12 @@ abstract class PlaybackController(
                         }
                     }
                 }
-                if (healthy) {
+                if (healthy && !checkResume(duration)) {
                     lastPositionMs = position
-                    if (PlaybackFormatting.isKnownDuration(duration)) lastDurationMs = duration
+                    if (PlaybackFormatting.isKnownDuration(duration)) {
+                        lastDurationMs = duration
+                        knownDurationMs = duration
+                    }
                     _state.update { it.copy(positionMs = position, durationMs = duration.coerceAtLeast(0L)) }
                     if (savePolicy.shouldSaveOnTick(clock(), playing, position, duration)) {
                         saveProgress(forced = false)
@@ -779,6 +1118,7 @@ abstract class PlaybackController(
         if (PlaybackFormatting.isKnownDuration(duration)) {
             lastPositionMs = duration
             lastDurationMs = duration
+            knownDurationMs = duration
         }
         saveProgress(forced = true)
         if (preferences.settings.value.autoplayNextEpisode && _state.value.hasNext) startCountdown()
@@ -812,7 +1152,7 @@ abstract class PlaybackController(
 
     private fun showError(message: String) {
         val request = _state.value.request
-        val canTryNext = request != null && SourceFallback.hasNext(request, triedSources + request.source.key)
+        val canTryNext = request != null && hasUntried(request)
         _state.update { it.copy(error = PlayerErrorUi(message, canTryNext), isBuffering = false) }
     }
 
@@ -869,6 +1209,10 @@ abstract class PlaybackController(
         private const val TAG = "DarkFlixPlayer"
         private const val TICK_MS = 500L
         private const val NOTICE_MS = 4_000L
+
+        /** Sources the player tries by itself within one provider, and in all in "Lecture auto". */
+        private const val MAX_PROVIDER_TRIES = 3
+        private const val MAX_AUTO_TRIES = 6
 
         /** "Lecture auto" gives a source this long to show a picture before moving on. */
         const val AUTO_START_TIMEOUT_MS = 15_000L

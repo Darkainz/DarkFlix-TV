@@ -1,33 +1,48 @@
 package com.darkflix.tv.ui.player
 
+import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.SettingsFile
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.playback.EpisodeDirection
 import com.darkflix.tv.playback.FakeStreamProvider
+import com.darkflix.tv.playback.PanelStatus
+import com.darkflix.tv.playback.PlaybackErrors
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.SourceMemory
+import com.darkflix.tv.playback.episode
+import com.darkflix.tv.playback.season
+import com.darkflix.tv.playback.series
 import com.darkflix.tv.playback.source
 import com.darkflix.tv.provider.InMemoryProviderSettings
+import com.darkflix.tv.provider.MediaProvider
 import com.darkflix.tv.provider.ProviderManager
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.ResolvableStreams
+import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.provider.TwoLevelProviderCache
 import com.darkflix.tv.ui.MainDispatcherRule
 import com.darkflix.tv.ui.testLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import kotlin.coroutines.EmptyCoroutineContext
 
-/** The viewer's own switch of source in the player. */
+/** The viewer's own switch of source in the player, and what the player may then do by itself. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SwitchSourceTest {
     @get:Rule
@@ -42,59 +57,90 @@ class SwitchSourceTest {
         override fun edit(changes: SettingsFile.Editor.() -> Unit) = Unit
     }
 
+    private class RecordingMemory : SourceMemory {
+        val failures = mutableListOf<String>()
+        override fun score(source: StreamSource) = 0
+        override fun recordSuccess(source: StreamSource) = Unit
+        override fun recordFailure(source: StreamSource) {
+            failures += source.id
+        }
+    }
+
     private class FakeController(
         key: String,
         sessions: PlaybackSessionStore,
         manager: ProviderManager,
         scope: CoroutineScope,
+        memory: SourceMemory,
+        online: () -> Boolean,
     ) : PlaybackController(
         key, sessions, manager, testLibrary(), PlayerPreferences(NoSettings()), scope, null, { 0L },
-        SourceMemory.None, { true }, { true },
+        memory, online, online,
     ) {
         val loaded = mutableListOf<Pair<StreamSource, Long>>()
+        val seeks = mutableListOf<Long>()
         var position: Long? = null
+        private var duration = 0L
 
         override val nativePositionMs: Long? get() = position
-        override val nativeDurationMs: Long? get() = 0L
+        override val nativeDurationMs: Long? get() = duration
         override val nativePlaying: Boolean? get() = position != null
         override val nativePlayWhenReady: Boolean? get() = position?.let { true }
         override val nativeEnded = false
         override val nativeIdle = false
         override fun playNative() = Unit
         override fun pauseNative() = Unit
-        override fun seekNative(positionMs: Long) = Unit
+        override fun seekNative(positionMs: Long) {
+            seeks += positionMs
+            position = positionMs
+        }
+
         override fun setNativeMuted(muted: Boolean) = Unit
         override fun setNativeSpeed(speed: Float) = Unit
+
+        override fun supportsSource(source: StreamSource) = source.kind != StreamKind.DASH
 
         override fun startNative(source: StreamSource, positionMs: Long, playNow: Boolean, anyQuality: Boolean) {
             loaded += source to positionMs
             position = positionMs
+            duration = 0L
         }
 
         override fun releaseNative() {
             position = null
         }
+
+        /** The player says how long its video is, and whether it is over. */
+        fun ready(durationMs: Long, ended: Boolean = false) {
+            duration = durationMs
+            onNativeState(buffering = false, idle = false, ended = ended, ready = true, durationMs = durationMs)
+        }
+
+        /** The stream cannot be read: the player tries another one by itself when it may. */
+        fun fail() = onNativeFailure(PlaybackErrors.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, null)
     }
 
     private val first = source("a", "one")
     private val second = source("a", "two")
     private val movie = Media(id = "test:movie", title = "Film", type = MediaType.MOVIE)
     private val sessions = PlaybackSessionStore()
+    private val memory = RecordingMemory()
+    private var online = true
     private lateinit var key: String
 
     private fun play(
-        current: StreamSource = first,
-        failResolve: Set<String> = emptySet(),
+        request: PlaybackRequest,
+        vararg providers: MediaProvider,
         body: TestScope.(FakeController) -> Unit,
     ) = runTest(main.dispatcher) {
         val manager = ProviderManager(
-            providers = listOf(FakeStreamProvider("a", failResolve = failResolve)),
+            providers = providers.toList(),
             settings = InMemoryProviderSettings(),
             cache = TwoLevelProviderCache(store = null),
             workContext = EmptyCoroutineContext,
         )
-        key = sessions.put(PlaybackRequest(movie, null, null, current, alternatives = listOf(second), auto = true))
-        val controller = FakeController(key, sessions, manager, backgroundScope)
+        key = sessions.put(request)
+        val controller = FakeController(key, sessions, manager, backgroundScope, memory, { online })
         controller.attach()
         runCurrent()
         try {
@@ -104,6 +150,33 @@ class SwitchSourceTest {
             controller.detach()
         }
     }
+
+    private fun request(current: StreamSource, alternatives: List<StreamSource>, auto: Boolean = false) =
+        PlaybackRequest(movie, null, null, current, alternatives = alternatives, auto = auto)
+
+    private fun play(
+        current: StreamSource = first,
+        failResolve: Set<String> = emptySet(),
+        body: TestScope.(FakeController) -> Unit,
+    ) = play(request(current, listOf(second), auto = true), FakeStreamProvider("a", failResolve = failResolve), body = body)
+
+    private fun FakeController.playing() = state.value.request?.source?.id
+
+    private fun page(provider: String, id: String) = source(provider, id, kind = StreamKind.WEB_EMBED)
+
+    /** The page shown fails, and the player does what it may do about it. */
+    private fun TestScope.failPage(controller: FakeController) {
+        controller.reportEmbedFailure("Le lecteur web ne répond pas.")
+        runCurrent()
+    }
+
+    /** Lets the providers answer. The player's ticker never ends, so time cannot be run until idle. */
+    private fun TestScope.settle() {
+        advanceTimeBy(60_000)
+        runCurrent()
+    }
+
+    // ------------------------------------------------------------ the viewer's switch
 
     @Test
     fun `the chosen source takes over where the video is, and the one left stays listed`() = play { controller ->
@@ -121,6 +194,7 @@ class SwitchSourceTest {
         assertEquals(listOf("one"), request.alternatives.map { it.id })
         assertEquals(false, request.auto)
         assertNull(controller.state.value.switchingSource)
+        assertEquals("one", controller.state.value.previousSource?.id)
     }
 
     @Test
@@ -132,6 +206,7 @@ class SwitchSourceTest {
         assertEquals("one", controller.state.value.request?.source?.id)
         assertEquals("Lien expiré.", controller.state.value.notice)
         assertNull(controller.state.value.switchingSource)
+        assertNull(controller.state.value.previousSource)
         assertNull(controller.state.value.error)
     }
 
@@ -146,4 +221,339 @@ class SwitchSourceTest {
 
             assertEquals(first.url + "?resolved", controller.loaded.last().first.url)
         }
+
+    @Test
+    fun `switch back returns to the previous source at the same position`() = play { controller ->
+        controller.position = 42_000L
+        controller.switchSource(second)
+        runCurrent()
+        controller.position = 50_000L
+
+        controller.switchBack()
+        runCurrent()
+
+        assertEquals("one", controller.playing())
+        assertEquals(50_000L, controller.loaded.last().second)
+        assertEquals("two", controller.state.value.previousSource?.id)
+    }
+
+    @Test
+    fun `a new player that fails keeps the way back`() = play(
+        request(first, listOf(source("b", "x"), source("c", "z"))),
+        FakeStreamProvider("a"), FakeStreamProvider("b"), FakeStreamProvider("c"),
+    ) { controller ->
+        controller.position = 42_000L
+        controller.switchSource(source("b", "x"))
+        runCurrent()
+
+        controller.fail()
+        runCurrent()
+        // Nothing else from that provider: the error stays.
+        assertEquals("x", controller.playing())
+        assertTrue(controller.state.value.error != null)
+        assertEquals("one", controller.state.value.previousSource?.id)
+
+        // Another player that fails too is not a place to go back to.
+        controller.switchSource(source("c", "z"))
+        runCurrent()
+        assertEquals("one", controller.state.value.previousSource?.id)
+
+        controller.switchBack()
+        runCurrent()
+        assertEquals("one", controller.playing())
+        assertEquals(42_000L, controller.loaded.last().second)
+        assertNull(controller.state.value.error)
+    }
+
+    // ------------------------------------------------------------ switching provider automatically
+
+    @Test
+    fun `switching provider automatically picks its best player`() = play(
+        request(first, listOf(source("b", "low", quality = "480p"), source("b", "best", quality = "1080p")), auto = true),
+        FakeStreamProvider("a"), FakeStreamProvider("b"),
+    ) { controller ->
+        controller.position = 42_000L
+
+        controller.switchProviderAuto("b")
+        runCurrent()
+
+        assertEquals("best", controller.playing())
+        assertEquals(42_000L, controller.loaded.last().second)
+        assertEquals(false, controller.state.value.request?.auto)
+        assertEquals("one", controller.state.value.previousSource?.id)
+        assertNull(controller.state.value.switchingSource)
+    }
+
+    @Test
+    fun `switching provider automatically tries at most three`() {
+        val others = (1..5).map { source("b", "b$it") }
+        play(
+            request(first, others),
+            FakeStreamProvider("a"), FakeStreamProvider("b", failResolve = others.map { it.id }.toSet()),
+        ) { controller ->
+            controller.switchProviderAuto("b")
+            runCurrent()
+
+            assertEquals(listOf("b1", "b2", "b3"), memory.failures)
+            assertEquals(1, controller.loaded.size)
+            assertEquals("one", controller.playing())
+            assertEquals(AppStrings.get(Texts.player_provider_none, "B"), controller.state.value.notice)
+            assertNull(controller.state.value.switchingSource)
+            assertNull(controller.state.value.previousSource)
+            assertNull(controller.state.value.error)
+        }
+    }
+
+    @Test
+    fun `offline, switching provider stops at once and remembers nothing`() {
+        val others = (1..3).map { source("b", "b$it") }
+        play(
+            request(first, others),
+            FakeStreamProvider("a"), FakeStreamProvider("b", failResolve = others.map { it.id }.toSet()),
+        ) { controller ->
+            online = false
+            controller.switchProviderAuto("b")
+            runCurrent()
+
+            assertTrue(memory.failures.isEmpty())
+            assertEquals(AppStrings.get(Texts.no_internet), controller.state.value.notice)
+            assertEquals("one", controller.playing())
+        }
+    }
+
+    // ------------------------------------------------------------ what the player does by itself
+
+    @Test
+    fun `a manual choice never falls back to another provider`() {
+        val others = listOf(page("b", "b1")) + (2..5).map { page("a", "a$it") }
+        play(
+            request(page("a", "a1"), others),
+            FakeStreamProvider("a"), FakeStreamProvider("b"),
+        ) { controller ->
+            val seen = mutableListOf<String?>()
+            repeat(5) {
+                failPage(controller)
+                seen += controller.playing()
+            }
+
+            // Three tries within the provider, then the error stays.
+            assertEquals(listOf("a2", "a3", "a4", "a4", "a4"), seen)
+            val error = controller.state.value.error!!
+            assertEquals(false, error.busy)
+            assertEquals(true, error.canTryNextSource)
+
+            // The viewer may still ask for the next one, and is told where it comes from.
+            controller.nextSource()
+            runCurrent()
+            assertEquals("b1", controller.playing())
+            assertEquals(AppStrings.get(Texts.player_provider_switched, "B"), controller.state.value.notice)
+        }
+    }
+
+    @Test
+    fun `lecture auto changes provider, says which one, and stops after six tries`() {
+        val others = (2..5).map { page("a", "a$it") } + (1..5).map { page("b", "b$it") }
+        play(
+            request(page("a", "a1"), others, auto = true),
+            FakeStreamProvider("a"), FakeStreamProvider("b"),
+        ) { controller ->
+            repeat(3) { failPage(controller) }
+            assertEquals("a4", controller.playing())
+
+            failPage(controller)
+            assertEquals("b1", controller.playing())
+            assertEquals(AppStrings.get(Texts.player_provider_switched, "B"), controller.state.value.notice)
+
+            repeat(4) { failPage(controller) }
+            assertEquals("b3", controller.playing())
+            assertTrue(controller.state.value.error != null)
+        }
+    }
+
+    // ------------------------------------------------------------ while a choice is being prepared
+
+    /** A provider whose links take a while. */
+    private class SlowLinks(private val inner: FakeStreamProvider) : MediaProvider by inner, ResolvableStreams {
+        override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+            delay(2_000)
+            return inner.resolve(source)
+        }
+    }
+
+    @Test
+    fun `a choice still being prepared wins over the player's own fallback`() = play(
+        request(page("a", "a1"), listOf(page("a", "a2"), source("b", "x"))),
+        FakeStreamProvider("a"), SlowLinks(FakeStreamProvider("b")),
+    ) { controller ->
+        controller.switchSource(source("b", "x"))
+        runCurrent()
+
+        failPage(controller)
+
+        assertEquals("a1", controller.playing())
+        assertEquals(false, controller.state.value.error?.busy)
+
+        settle()
+        assertEquals("x", controller.playing())
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `a choice still being prepared is dropped when the episode changes`() {
+        val episodes = listOf(episode(1), episode(2))
+        val a = FakeStreamProvider("a", episodes = episodes, streamsFor = { listOf(source("a", "a-e2")) })
+        val show = series("a", "b", seasons = listOf(season(1, episodes)))
+        play(
+            PlaybackRequest(show, season(1, episodes), episodes[0], source("a", "a-e1")),
+            a, SlowLinks(FakeStreamProvider("b")),
+        ) { controller ->
+            controller.switchSource(source("b", "x"))
+            runCurrent()
+
+            controller.changeEpisode(EpisodeDirection.NEXT)
+            settle()
+
+            assertEquals("a-e2", controller.playing())
+            assertNull(controller.state.value.switchingSource)
+            assertNull(controller.state.value.previousSource)
+        }
+    }
+
+    // ------------------------------------------------------------ the search from the player
+
+    @Test
+    fun `the player searches once per episode and keeps what it finds`() {
+        val a = FakeStreamProvider("a", streamsFor = { listOf(first, second) })
+        val b = FakeStreamProvider("b", streamsFor = { listOf(source("b", "x"), source("b", "mpd", kind = StreamKind.DASH)) })
+        play(request(first, emptyList()), a, b) { controller ->
+            controller.loadSources()
+            assertEquals(true, controller.state.value.searchingSources)
+            controller.loadSources()
+            settle()
+            controller.loadSources()
+            runCurrent()
+
+            assertEquals(1, a.streamRequests.size)
+            assertEquals(false, controller.state.value.searchingSources)
+            val groups = controller.state.value.sourceGroups
+            assertEquals(listOf("a", "b"), groups.map { it.providerId })
+            assertEquals(listOf("one", "two"), groups[0].entries.map { it.source.id })
+            assertEquals(listOf(true, false), groups[0].entries.map { it.current })
+            assertEquals(listOf("x", "mpd"), groups[1].entries.map { it.source.id })
+            assertEquals(AppStrings.get(Texts.source_unsupported_here), groups[1].entries[1].unavailable)
+            // What the device cannot play is shown, never tried.
+            assertEquals(listOf("two", "x"), sessions.get(key)!!.alternatives.map { it.id })
+            assertEquals(listOf("two", "x"), controller.state.value.request!!.alternatives.map { it.id })
+            assertEquals(1, controller.loaded.size)
+        }
+    }
+
+    @Test
+    fun `a provider that failed is searched again`() {
+        var calls = 0
+        val b = FakeStreamProvider("b", streamsFor = { if (calls++ == 0) error("boom") else listOf(source("b", "x")) })
+        play(request(first, emptyList()), FakeStreamProvider("a"), b) { controller ->
+            controller.loadSources()
+            settle()
+            assertEquals(PanelStatus.FAILED, controller.state.value.sourceGroups.single { it.providerId == "b" }.status)
+
+            controller.loadSources()
+            settle()
+
+            assertEquals(2, calls)
+            assertEquals(PanelStatus.READY, controller.state.value.sourceGroups.single { it.providerId == "b" }.status)
+        }
+    }
+
+    @Test
+    fun `a late search result is ignored after an episode change`() {
+        val episodes = listOf(episode(1), episode(2))
+        val a = FakeStreamProvider("a", episodes = episodes, streamsFor = { listOf(source("a", "a-e${it.episode?.number}")) })
+        val b = FakeStreamProvider("b", streamDelay = 5_000, streamsFor = { listOf(source("b", "b-e${it.episode?.number}")) })
+        val show = series("a", "b", seasons = listOf(season(1, episodes)))
+        val current = source("a", "a-e1")
+        play(PlaybackRequest(show, season(1, episodes), episodes[0], current), a, b) { controller ->
+            controller.loadSources()
+            runCurrent()
+
+            controller.changeEpisode(EpisodeDirection.NEXT)
+            runCurrent()
+            assertEquals("a-e2", controller.playing())
+            assertEquals(false, controller.state.value.searchingSources)
+            assertNull(controller.state.value.previousSource)
+            settle()
+
+            val listed = controller.state.value.sourceGroups.flatMap { it.entries }.map { it.source.id }
+            assertEquals(listOf("a-e2"), listed)
+            assertTrue(sessions.get(key)!!.alternatives.none { it.id == "b-e1" })
+
+            controller.loadSources()
+            settle()
+            assertEquals(
+                listOf("a-e2", "b-e2"),
+                controller.state.value.sourceGroups.flatMap { it.entries }.map { it.source.id },
+            )
+        }
+    }
+
+    @Test
+    fun `the next episode found at another provider says so`() {
+        val episodes = listOf(episode(1), episode(2))
+        val a = FakeStreamProvider("a", episodes = episodes, streamsFor = { listOf(source("a", "a-e2")) })
+        val show = series("a", "b", seasons = listOf(season(1, episodes)))
+        play(PlaybackRequest(show, season(1, episodes), episodes[0], source("b", "b-e1")), a, FakeStreamProvider("b")) { controller ->
+            controller.changeEpisode(EpisodeDirection.NEXT)
+            runCurrent()
+
+            assertEquals("a-e2", controller.playing())
+            assertEquals(AppStrings.get(Texts.player_provider_switched, "A"), controller.state.value.notice)
+        }
+    }
+
+    // ------------------------------------------------------------ resuming in another video
+
+    private fun TestScope.watchThenSwitch(controller: FakeController, positionMs: Long) {
+        controller.ready(3_600_000L)
+        controller.position = positionMs
+        advanceTimeBy(600)
+        controller.switchSource(second)
+        runCurrent()
+    }
+
+    @Test
+    fun `a video of the same length goes on without a word`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+
+        controller.ready(3_630_000L)
+
+        assertTrue(controller.seeks.isEmpty())
+        assertNull(controller.state.value.notice)
+    }
+
+    @Test
+    fun `a video of another length is reported`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+
+        controller.ready(2_700_000L)
+
+        assertTrue(controller.seeks.isEmpty())
+        assertEquals(AppStrings.get(Texts.player_other_length), controller.state.value.notice)
+    }
+
+    @Test
+    fun `a video too short starts over, is not finished, and the way back keeps the place`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+
+        // Started past its end, the player says at once that it is over.
+        controller.ready(600_000L, ended = true)
+
+        assertEquals(listOf(0L), controller.seeks)
+        assertEquals(false, controller.state.value.isEnded)
+        assertEquals(AppStrings.get(Texts.player_beyond_end), controller.state.value.notice)
+
+        controller.switchBack()
+        runCurrent()
+        assertEquals("one", controller.playing())
+        assertEquals(1_800_000L, controller.loaded.last().second)
+    }
 }

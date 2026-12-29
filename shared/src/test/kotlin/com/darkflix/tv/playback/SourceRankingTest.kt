@@ -30,7 +30,7 @@ class SourceRankingTest {
     }
 
     @Test
-    fun `native sources first, then language, then quality, then original order`() {
+    fun `language first, then native sources, then quality, then original order`() {
         val embed = source("a", "embed", language = "fr", quality = "1080p", kind = StreamKind.WEB_EMBED)
         val vost = source("b", "vost", language = "VOSTFR", quality = "1080p")
         val vf720 = source("b", "vf720", language = "VF", quality = "720p")
@@ -39,7 +39,8 @@ class SourceRankingTest {
 
         val ranked = SourceRanking.rank(listOf(embed, vost, vf720, vf1080, vf1080bis), "fr")
 
-        assertEquals(listOf("vf1080", "vf1080bis", "vf720", "vost", "embed"), ranked.map { it.id })
+        // A French web page is worth more to a French viewer than a native VOSTFR stream.
+        assertEquals(listOf("vf1080", "vf1080bis", "vf720", "embed", "vost"), ranked.map { it.id })
     }
 
     @Test

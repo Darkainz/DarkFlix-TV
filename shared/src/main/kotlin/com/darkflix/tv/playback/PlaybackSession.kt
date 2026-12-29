@@ -21,6 +21,8 @@ data class PlaybackRequest(
      * by itself when this source fails or does not start.
      */
     val auto: Boolean = false,
+    /** The source is from another provider than before: the player says so once, when it opens it. */
+    val announceProvider: Boolean = false,
 )
 
 /**
