@@ -38,6 +38,7 @@ compose-desktop-material3 = { module = "org.jetbrains.compose.material3:material
 nucleus-application = { module = "dev.nucleusframework:nucleus.nucleus-application", version.ref = "nucleus" }
 nucleus-media-player = { module = "dev.nucleusframework:nucleus.media-player", version.ref = "nucleus" }
 nucleus-webview = { module = "dev.nucleusframework:nucleus.webview", version.ref = "nucleus" }
+nucleus-updater = { module = "dev.nucleusframework:nucleus.updater-runtime", version.ref = "nucleus" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidxActivity" }

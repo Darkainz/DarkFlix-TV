@@ -65,6 +65,7 @@ import com.darkflix.tv.desktop.playback.DesktopPlayerViewModel
 import com.darkflix.tv.desktop.playback.LoopbackRelay
 import com.darkflix.tv.desktop.playback.NucleusEngine
 import com.darkflix.tv.desktop.web.WebControl
+import com.darkflix.tv.desktop.system.WebRuntime
 import com.darkflix.tv.desktop.web.WebFailure
 import com.darkflix.tv.desktop.web.WebReader
 import com.darkflix.tv.desktop.web.WebSession
@@ -352,6 +353,10 @@ private fun WebPage(
         viewModel.reportEmbedPosition(request, it)
     }
     web.onPlayed = viewModel::recordEmbedSuccess
+    if (!WebRuntime.installed) {
+        LaunchedEffect(request.source.url) { viewModel.reportEmbedFailure(AppStrings.get(Texts.pc_webview_missing), sourceAtFault = false) }
+        return
+    }
     WebReader(
         source = request.source,
         blockAds = blockAds,

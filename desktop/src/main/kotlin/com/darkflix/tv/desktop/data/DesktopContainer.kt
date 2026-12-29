@@ -7,6 +7,8 @@ import com.darkflix.tv.core.SetupState
 import com.darkflix.tv.core.StoredSetupState
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.RoomCacheStore
+import com.darkflix.tv.desktop.update.DesktopUpdates
+import com.darkflix.tv.desktop.update.GitHubReleases
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.SourceMemory
@@ -103,6 +105,8 @@ class DesktopContainer(val directory: File) : AppContainer {
     override val sourceMemory: SourceMemory = StoredSourceMemory(settingsFile(StoredSourceMemory.FILE_NAME))
 
     override val playbackSessions = PlaybackSessionStore()
+
+    val updates = DesktopUpdates(GitHubReleases(), applicationScope)
 
     // Windows has no simple equivalent: a failed request says so itself.
     override fun isOnline(): Boolean = true

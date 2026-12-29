@@ -40,3 +40,32 @@ git push origin v0.3.4
 ```
 
 3. The workflow fails early if the tag does not match `versionName`, or if a secret is missing. When it succeeds, the release appears on the [Releases](https://github.com/Darkainz/DarkFlix-TV/releases) page with the signed APK, SHA-256 file, update metadata and automatically generated notes. Keep the metadata schema and `latest.json` filename in sync with the app's update checker.
+
+## The Windows app
+
+The same workflow builds the Windows installer (`darkflix-<version>-win-x64-nsis.exe`) with its bundled Java runtime, and attaches it with `latest.yml`, which the installed app reads to update itself. A stable release is published only when both the APK and the installer were built.
+
+The installer is not signed, so Windows may warn before running it.
+
+### A Windows beta
+
+A tag such as `v0.3.8-beta.1` publishes the Windows installer alone, as a pre-release. The Android app does not see pre-releases. The version in the tag must be above `versionName`, which does not change for a beta.
+
+```powershell
+git tag v0.3.8-beta.1
+git push origin v0.3.8-beta.1
+```
+
+If the workflow fails and you do not re-run it to success, delete the tag (`git push origin :refs/tags/v0.3.8`): an installed beta takes the highest tag for a release, and its update check fails while that tag has none. This holds for stable tags too.
+
+An installed beta updates itself to later betas and to stable releases. The updater looks for betas among the ten most recent releases only.
+
+### Building the installer locally
+
+On Windows only:
+
+```powershell
+.\gradlew.bat :desktop:packageNsis
+```
+
+The installer is written under `desktop/build/compose/binaries/main/nsis/`. The installed app keeps a log in `%LOCALAPPDATA%\DarkFlix\logs\`. Uninstalling keeps the data in `%LOCALAPPDATA%\DarkFlix`.

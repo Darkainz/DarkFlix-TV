@@ -161,6 +161,8 @@ fun DarkFlixApp(container: DesktopContainer, keys: BackKeys, window: PlayerWindo
         androidx.compose.runtime.DisposableEffect(navigator) { onDispose { navigator.close() } }
         keys.back = navigator::back
         Screens(container, navigator, keys, window)
+        // Never over what is being watched.
+        if (navigator.current.route !is Route.Player) UpdatePrompt(container.updates)
     }
 }
 
