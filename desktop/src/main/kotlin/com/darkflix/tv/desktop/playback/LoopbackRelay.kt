@@ -59,6 +59,7 @@ class LoopbackRelay internal constructor(
         val url: HttpUrl,
         val extension: String,
         val headers: Map<String, String>,
+        val rootScheme: String,
         val rootHost: String,
         val rootPort: Int,
         val allowPrivate: Boolean,
@@ -160,8 +161,15 @@ class LoopbackRelay internal constructor(
             val value = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
             if (value != null && value.all { it in ' '..'~' }) kept[name] = value
         }
+        // A sign-in token is only for the viewer's own server, never for a host a web page names.
+        if (allowPrivate) {
+            headers.entries.firstOrNull { it.key.equals(SERVER_TOKEN, ignoreCase = true) }?.value
+                ?.takeIf { value -> value.all { it in ' '..'~' } }
+                ?.let { kept[SERVER_TOKEN] = it }
+        }
         return synchronized(lock) {
-            val entry = Entry(parsed, extension, kept, parsed.host, parsed.port, allowPrivate, generation)
+            val entry =
+                Entry(parsed, extension, kept, parsed.scheme, parsed.host, parsed.port, allowPrivate, generation)
             val known = ids[entry]
             val id = known ?: randomHex(ID_BYTES)
             derived.remove(id)
@@ -322,7 +330,10 @@ class LoopbackRelay internal constructor(
             if (url.hasUserInfo() || (!trusted && isPrivateHost(url.host))) throw IOException("Refused destination.")
             val request = Request.Builder().url(url)
             if (!entry.allowPrivate || entry.isRoot(url)) {
-                entry.headers.forEach { (name, value) -> request.header(name, value) }
+                entry.headers.forEach { (name, value) ->
+                    // Not over another scheme either, which would send the token in clear.
+                    if (name != SERVER_TOKEN || url.scheme == entry.rootScheme) request.header(name, value)
+                }
             }
             range?.let { request.header("Range", it) }
             // Media keeps its real length and ranges; only playlists are worth compressing.
@@ -468,6 +479,7 @@ class LoopbackRelay internal constructor(
         const val BUFFER = 64 * 1024
         const val SNIFF_BYTES = 4096L
         val FORWARDED = listOf("Referer", "Origin", "User-Agent")
+        const val SERVER_TOKEN = "X-Emby-Token"
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
         val MP4_SUFFIXES = setOf("mp4", "m4s", "m4a", "m4v", "cmfv", "cmfa")
         val RANGE = Regex("bytes=\\d*-\\d*")

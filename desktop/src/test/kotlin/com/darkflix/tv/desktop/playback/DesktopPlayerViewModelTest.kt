@@ -186,6 +186,8 @@ class DesktopPlayerViewModelTest {
             assertEquals(2, engine.opened.size)
             assertEquals(5_000L, engine.opened.last().positionMs)
             assertNull(model.state.value.error)
+            // The stalled stream was closed, so that it cannot come back to life behind what follows.
+            assertEquals(1, engine.releases)
 
             advanceTimeBy(30_000)
             runCurrent()

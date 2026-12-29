@@ -345,7 +345,12 @@ private fun WebPage(
         }
     }
     web.onCaptured = viewModel::playCaptured
-    web.onPosition = { viewModel.reportEmbedPosition(request, it) }
+    // A new page plays with sound: it is told the viewer's mute as soon as it has a video to take it.
+    var muteSent by remember(session) { mutableStateOf(false) }
+    web.onPosition = {
+        if (!muteSent) muteSent = !viewModel.state.value.isMuted || session.mute(true, web.events)
+        viewModel.reportEmbedPosition(request, it)
+    }
     web.onPlayed = viewModel::recordEmbedSuccess
     WebReader(
         source = request.source,
@@ -414,7 +419,13 @@ private fun BottomBar(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(PlaybackFormatting.formatTime(state.positionMs), style = MaterialTheme.typography.labelMedium, color = Bone)
                 Slider(
-                    value = if (dragged >= 0f) dragged else (state.positionMs / duration).coerceIn(0f, 1f),
+                    // Nothing to aim at before the length is known: a click would lose the resume position.
+                    enabled = state.durationMs > 0L,
+                    value = when {
+                        dragged >= 0f -> dragged
+                        state.durationMs > 0L -> (state.positionMs / duration).coerceIn(0f, 1f)
+                        else -> 0f
+                    },
                     onValueChange = { dragged = it },
                     onValueChangeFinished = {
                         if (dragged >= 0f) viewModel.seekTo((dragged * duration).toLong())

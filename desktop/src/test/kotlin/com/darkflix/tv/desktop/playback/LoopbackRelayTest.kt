@@ -324,6 +324,34 @@ class LoopbackRelayTest {
     }
 
     @Test
+    fun `the sign-in token reaches the viewer's own server and no other`() {
+        val other = upstream { send(it, "other") }
+        val server = upstream { exchange ->
+            if (exchange.requestURI.path == "/a.m3u8") {
+                send(exchange, "#EXTM3U\n#EXTINF:4,\nown.ts\n#EXTINF:4,\n${other.base}/away.ts\n")
+            } else {
+                send(exchange, "own")
+            }
+        }
+        val relay = openRelay()
+
+        val playlist = get(relay.register("${server.base}/a.m3u8", mapOf("x-emby-token" to "secret"), true, true))
+        lines(playlist.text).forEach { get(it) }
+
+        assertEquals(listOf("secret", "secret"), server.hits.map { it.headers["x-emby-token"] })
+        assertEquals(listOf<String?>(null), other.hits.map { it.headers["x-emby-token"] })
+    }
+
+    @Test
+    fun `no sign-in token is sent to a host the viewer did not set up`() {
+        val host = upstream { send(it, "video") }
+
+        get(openRelay().register("${host.base}/a.mp4", mapOf("X-Emby-Token" to "secret"), hls = false))
+
+        assertNull(host.hits.single().headers["x-emby-token"])
+    }
+
+    @Test
     fun `a playlist disguised as a subtitle is still rewritten`() {
         val host = upstream { send(it, "#EXTM3U\n#EXTINF:4,\nseg.ts\n") }
         val url = relay().registerSubtitle("${host.base}/a.vtt", emptyMap(), allowPrivateOrigin = true)

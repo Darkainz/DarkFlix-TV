@@ -97,6 +97,8 @@ class DesktopPlayerViewModel(
                 delay(STALL_MS)
                 if (!state.value.isBuffering || engine.idle) return@launch
                 rememberPosition(engine.positionMs ?: 0L)
+                // The host may answer again: it must not play on behind the error or over the next source.
+                releasePlayer()
                 onNativeFailure(PlaybackErrors.ERROR_CODE_IO_BAD_HTTP_STATUS, status)
             }
         }
