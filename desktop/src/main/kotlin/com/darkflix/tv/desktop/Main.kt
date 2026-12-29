@@ -20,10 +20,15 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.darkflix.tv.desktop.data.DesktopContainer
 import com.darkflix.tv.desktop.system.FileLog
+import com.darkflix.tv.desktop.system.setWindowIcons
+import com.darkflix.tv.desktop.ui.AppTitleBar
 import com.darkflix.tv.desktop.ui.BackKeys
 import com.darkflix.tv.desktop.ui.DarkFlixApp
 import com.darkflix.tv.desktop.ui.DarkFlixTheme
-import dev.nucleusframework.application.Window
+import dev.nucleusframework.application.DecoratedWindow
+import dev.nucleusframework.window.WindowScaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import dev.nucleusframework.application.nucleusApplication
 import dev.nucleusframework.window.tao.v2.rememberWindowStateWithBounds
 import java.io.File
@@ -65,7 +70,7 @@ fun main(args: Array<String>) {
         androidx.compose.runtime.remember { container.updates.start() }
         val windowState = rememberWindowStateWithBounds(initialSize = DpSize(1280.dp, 800.dp))
         val playerWindow = androidx.compose.runtime.remember(windowState) { NucleusPlayerWindow(windowState) }
-        Window(
+        DecoratedWindow(
             onCloseRequest = ::exitApplication,
             title = "DarkFlix",
             state = windowState,
@@ -73,7 +78,17 @@ fun main(args: Array<String>) {
             onPreviewKeyEvent = { keys.player?.invoke(it) == true },
             onKeyEvent = keys::handle,
         ) {
-            DarkFlixTheme { DarkFlixApp(container, keys, playerWindow) }
+            LaunchedEffect(Unit) {
+                if (Platform.isWindows()) {
+                    runCatching { setWindowIcons(nucleusWindow.unsafe.taoWindow?.nativeHandle ?: 0L, container.directory) }
+                        .onFailure { AppLog.warn("DarkFlixDesktop", "Window icon: ${it.message}") }
+                }
+            }
+            DarkFlixTheme {
+                // No header over a full-screen video.
+                val bar: (@Composable () -> Unit)? = if (state.isFullscreen) null else { { AppTitleBar() } }
+                WindowScaffold(titleBar = bar) { DarkFlixApp(container, keys, playerWindow) }
+            }
         }
     }
 }

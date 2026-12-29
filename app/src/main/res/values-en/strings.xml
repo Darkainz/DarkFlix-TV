@@ -515,4 +515,8 @@
     <string name="pc_update_available_message">DarkFlix %1$s is available.</string>
     <string name="pc_update_install_hint">DarkFlix closes, installs and starts again.</string>
     <string name="pc_webview_missing">The Microsoft Edge WebView2 runtime is missing, and web sources need it. Install it from Microsoft’s site, then restart DarkFlix.</string>
+    <string name="pc_update_installing">Installing. DarkFlix will restart by itself in a moment, leave it open.</string>
+    <string name="pc_update_install_failed">The installation did not finish. Try again, or download the installer from DarkFlix’s GitHub page.</string>
+    <string name="pc_update_installing_slow">The installation is taking longer than expected. You can keep using DarkFlix: it will restart if it succeeds, otherwise you can try again in a few minutes.</string>
+    <string name="pc_update_installing_short">Installing…</string>
 </resources>

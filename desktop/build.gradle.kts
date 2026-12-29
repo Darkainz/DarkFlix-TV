@@ -32,6 +32,8 @@ tasks.processResources {
     from("$appMain/res/values/strings.xml") { into("strings"); rename { "fr.xml" } }
     from("$appMain/res/values-en/strings.xml") { into("strings"); rename { "en.xml" } }
     from("$appMain/res/font") { into("fonts") }
+    // The window's title bar and taskbar show the installer's icon.
+    from("icons") { include("darkflix.ico") }
     val version = appVersion
     inputs.property("version", version)
     filesMatching("version.txt") { expand("version" to version) }
@@ -80,7 +82,13 @@ nucleus.application {
         windows {
             iconFile.set(project.file("icons/darkflix.ico"))
             nsis {
-                oneClick = true
+                // Real pages for installing and uninstalling. No choice of folder: uninstalling erases it.
+                oneClick = false
+                allowToChangeInstallationDirectory = false
+                license.set(rootProject.file("LICENSE"))
+                includeScript.set(project.file("installer/darkflix.nsh"))
+                multiLanguageInstaller = true
+                installerLanguages = listOf("en_US", "fr_FR")
                 perMachine = false
                 allowElevation = false
                 createDesktopShortcut = true
@@ -88,6 +96,8 @@ nucleus.application {
                 runAfterFinish = true
                 deleteAppDataOnUninstall = false
                 installerIcon.set(project.file("icons/darkflix.ico"))
+                installerHeader.set(project.file("installer/header.bmp"))
+                installerSidebar.set(project.file("installer/sidebar.bmp"))
                 uninstallerIcon.set(project.file("icons/darkflix.ico"))
             }
         }

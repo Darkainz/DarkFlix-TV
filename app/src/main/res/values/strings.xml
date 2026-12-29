@@ -516,4 +516,8 @@
     <string name="pc_update_available_message">DarkFlix %1$s est disponible.</string>
     <string name="pc_update_install_hint">DarkFlix se ferme, s’installe puis redémarre.</string>
     <string name="pc_webview_missing">Il manque le composant Microsoft Edge WebView2 pour lire les sources web. Installe-le depuis le site de Microsoft, puis relance DarkFlix.</string>
+    <string name="pc_update_installing">Installation en cours. DarkFlix redémarrera tout seul dans un instant, ne le ferme pas.</string>
+    <string name="pc_update_install_failed">L’installation a échoué. Réessaie, ou télécharge l’installateur depuis la page GitHub de DarkFlix.</string>
+    <string name="pc_update_installing_slow">L’installation prend plus de temps que prévu. Tu peux continuer à utiliser DarkFlix : il redémarrera si elle réussit, sinon tu pourras réessayer dans quelques minutes.</string>
+    <string name="pc_update_installing_short">Installation…</string>
 </resources>

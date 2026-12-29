@@ -233,10 +233,6 @@ private fun SideMenu(navigator: Navigator) {
         Modifier.width(200.dp).fillMaxHeight().background(Umbra).padding(horizontal = 12.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(Modifier.padding(start = 10.dp, bottom = 16.dp)) {
-            Text("○ ", style = LogoStyle, color = Ember)
-            Text("DARKFLIX", style = LogoStyle, color = Bone, maxLines = 1)
-        }
         @Composable
         fun item(label: TextKey, icon: ImageVector, route: Route) =
             MenuItem(AppStrings.get(label), icon, selected == route) { navigator.switchTo(route) }
