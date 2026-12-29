@@ -563,11 +563,12 @@ abstract class PlaybackController(
             cancelPendingSwitch()
             return
         }
+        // Whatever was being prepared is no longer what the viewer wants, even if this one cannot play.
+        cancelPendingSwitch()
         if (!supportsSource(source)) {
             showNotice(AppStrings.get(Texts.source_unsupported_here))
             return
         }
-        cancelPendingSwitch()
         _state.update { it.copy(switchingSource = source.key) }
         switchJob = viewModelScope.launch {
             // A source played before holds a link that may have expired: it is asked for again.
@@ -594,11 +595,11 @@ abstract class PlaybackController(
             pickPreference(), sourceMemory::score, sourceMemory::height,
         )
         val none = AppStrings.get(Texts.player_provider_none, providerName(providerId))
+        cancelPendingSwitch()
         if (candidates.isEmpty()) {
             showNotice(none)
             return
         }
-        cancelPendingSwitch()
         switchJob = viewModelScope.launch {
             var failures = 0
             for (candidate in candidates) {
@@ -955,6 +956,8 @@ abstract class PlaybackController(
         if (handedOver || episodeJob?.isActive == true) return
         val current = _state.value.request ?: return
         cancelCountdown()
+        // A choice still being prepared was for this episode: it must not take over while the next one is found.
+        cancelPendingSwitch()
         episodeJob = viewModelScope.launch {
             _state.update { it.copy(episodeBusy = true) }
             val result = continuation.resolve(current, direction)

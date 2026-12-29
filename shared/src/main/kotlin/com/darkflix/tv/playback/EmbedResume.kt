@@ -18,14 +18,14 @@ class EmbedResume(
     /**
      * A frame's video was chosen: returns how far to seek it, or null. Only forward, since the page may
      * resume by itself. Settled by the first video that can hold the position (an advert cannot); a
-     * full-length video too short for it starts where it is.
+     * full-length video too short for it, or that would only show its end, starts where it is.
      */
     fun seekFor(report: EmbedPlayback, nowMs: Long, fullLengthMs: Long): Long? {
         val target = pendingMs
         if (target == 0L) return null
         if (target >= report.durationMs && report.durationMs < fullLengthMs) return null
         pendingMs = 0L
-        if (target >= report.durationMs || target - report.positionMs <= toleranceMs) return null
+        if (target > report.durationMs - END_MARGIN_MS || target - report.positionMs <= toleranceMs) return null
         seekingToMs = target
         seekSentAtMs = nowMs
         return target - report.positionMs
@@ -44,6 +44,9 @@ class EmbedResume(
 
     private companion object {
         const val TOLERANCE_MS = 5_000L
+
+        /** As in [ResumeCheck]: resuming this close to the end would only show the end. */
+        const val END_MARGIN_MS = 10_000L
 
         /** A page that ignores the seek is followed from then on. */
         const val SETTLE_MS = 10_000L

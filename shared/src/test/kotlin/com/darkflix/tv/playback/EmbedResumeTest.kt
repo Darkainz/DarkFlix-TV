@@ -65,4 +65,12 @@ class EmbedResumeTest {
         assertNull(resume.seekFor(at(1_000L), nowMs = 0L, fullLengthMs = full))
         assertEquals(1_000L, resume.keep(at(1_000L), nowMs = 0L))
     }
+
+    @Test
+    fun `a video which would only show its end is left where it is`() {
+        val resume = EmbedResume(startMs = 1_795_000L)
+        val report = EmbedPlayback(positionMs = 0L, durationMs = 1_800_000L, isPlaying = true)
+        assertNull(resume.seekFor(report, nowMs = 0L, fullLengthMs = 600_000L))
+        assertEquals(0L, resume.keep(report, nowMs = 0L))
+    }
 }
