@@ -34,25 +34,35 @@ object WebScripts {
         const call = Function.prototype.call;
         const stop = call.bind(Event.prototype.stopImmediatePropagation);
         const dataOf = call.bind(Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data').get);
+        // While the app's sources panel is open, the arrows and Enter are its own, in every frame.
+        let panelOpen = false;
         const send = (kind, data) => { try { post({ __dfx: kind, key: KEY, id: id, data: data }, '*'); } catch (e) {} };
         if (window === top) {
           const out = [], frames = new Map();
           Object.defineProperty(window, '__dfxTake', { value: () => JSON.stringify(out.splice(0, out.length)) });
           Object.defineProperty(window, '__dfxSend', { value: (frame, command) => { const w = frames.get(frame); if (w) w.postMessage({ __dfxCommand: command }, '*'); } });
+          const tell = w => { try { w.postMessage({ __dfxPanel: panelOpen }, '*'); } catch (e) {} };
+          Object.defineProperty(window, '__dfxPanel', { value: open => { if (panelOpen === (open === true)) return; panelOpen = open === true; frames.forEach(tell); } });
           window.addEventListener('message', e => {
             const m = dataOf(e);
             if (!m || m.key !== KEY) return;
             // Listening first: the page's own listeners never see the key.
             stop(e);
             if (typeof m.__dfx !== 'string' || typeof m.data !== 'string' || m.data.length > 4000) return;
-            if (e.source && typeof m.id === 'string') frames.set(m.id, e.source);
+            if (e.source && typeof m.id === 'string') {
+              // A frame heard from while the panel is open learns it now.
+              if (panelOpen && !frames.has(m.id)) tell(e.source);
+              frames.set(m.id, e.source);
+            }
             if (out.length < 400) out.push({ kind: m.__dfx, frame: String(m.id), data: m.data });
           }, true);
         }
         // Not on window: a page or advert frame cannot send a video report under the key.
         const darkflixRemote = { postMessage: message => send('video', String(message)), onmessage: null };
         window.addEventListener('message', e => {
-          if (e.source !== top || !e.data || typeof e.data.__dfxCommand !== 'string') return;
+          if (e.source !== top || !e.data) return;
+          if (window !== top && typeof e.data.__dfxPanel === 'boolean') panelOpen = e.data.__dfxPanel;
+          if (typeof e.data.__dfxCommand !== 'string') return;
           const handler = darkflixRemote.onmessage;
           if (handler) handler({ data: e.data.__dfxCommand });
         });
@@ -87,7 +97,8 @@ object WebScripts {
           if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return;
           const k = e.key;
           const film = [...document.querySelectorAll('video')].some(v => v.duration > 120);
-          if (k === 'Escape' || k === '?' || /^[fmn]$/i.test(k) || (film && (k === ' ' || k === 'ArrowLeft' || k === 'ArrowRight'))) {
+          const panel = panelOpen && (k === 'Enter' || k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight');
+          if (panel || k === 'Escape' || k === '?' || /^[fmns]$/i.test(k) || (film && (k === ' ' || k === 'ArrowLeft' || k === 'ArrowRight'))) {
             e.preventDefault();
             e.stopImmediatePropagation();
             send('key', k);

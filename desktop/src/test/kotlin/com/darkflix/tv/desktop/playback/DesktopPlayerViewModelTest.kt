@@ -6,6 +6,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.darkflix.tv.desktop.data.DesktopContainer
 import com.darkflix.tv.desktop.data.JsonSettingsFile
+import com.darkflix.tv.desktop.ui.PanelKey
+import com.darkflix.tv.desktop.ui.SourceActions
+import com.darkflix.tv.desktop.ui.SourceMenu
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -252,6 +255,58 @@ class DesktopPlayerViewModelTest {
             assertNotNull(model.state.value.error)
             assertEquals(false, model.state.value.isBuffering)
         }
+
+    @Test
+    fun `a DASH player is neither switched to nor picked`() {
+        val dash = source(StreamKind.DASH).copy(providerId = "other", id = "dash", url = "https://test.example/a.mpd")
+        play(PlaybackRequest(movie, null, null, source(), alternatives = listOf(dash))) { model ->
+            model.loadSources()
+            runCurrent()
+            val listed = model.state.value.sourceGroups.single { it.providerId == "other" }
+            assertNotNull(listed.entries.single().unavailable)
+            assertNull(listed.auto)
+
+            model.switchSource(dash)
+            model.switchProviderAuto("other")
+            runCurrent()
+
+            assertEquals("one", model.state.value.request?.source?.id)
+            assertEquals(1, engine.opened.size)
+            assertEquals(0, engine.releases)
+            assertNotNull(model.state.value.notice)
+        }
+    }
+
+    @Test
+    fun `the panel's keyboard switches the player where the video is`() {
+        val two = source().copy(id = "two", label = "two", url = "https://test.example/two.m3u8")
+        play(PlaybackRequest(movie, null, null, source(), alternatives = listOf(two))) { model ->
+            engine.durationMs = 6_000_000L
+            engine.positionMs = 90_000L
+            engine.isPlaying = true
+            advanceTimeBy(1_100)
+            model.loadSources()
+            runCurrent()
+            val menu = SourceMenu(model.state.value)
+            val actions = SourceActions(
+                pick = model::switchSource,
+                auto = model::switchProviderAuto,
+                back = model::switchBack,
+                retry = model::retry,
+                close = {},
+            )
+
+            menu.press(PanelKey.DOWN, model.state.value, actions)
+            menu.press(PanelKey.ACTIVATE, model.state.value, actions)
+            runCurrent()
+
+            assertEquals(2, engine.opened.size)
+            assertEquals(90_000L, engine.opened.last().positionMs)
+            assertEquals("two", model.state.value.request?.source?.id)
+            assertTrue(menu.isDone(model.state.value))
+            assertEquals("one", model.state.value.previousSource?.id)
+        }
+    }
 
     @Test
     fun `the chosen subtitle is kept for the next videos`() {

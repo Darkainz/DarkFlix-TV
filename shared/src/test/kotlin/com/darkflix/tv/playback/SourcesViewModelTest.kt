@@ -192,6 +192,39 @@ class SourcesViewModelTest {
     }
 
     @Test
+    fun `a source this device cannot play is never picked automatically`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val manager = managerOf(
+            FakeStreamProvider(
+                "a",
+                streamsFor = {
+                    listOf(
+                        source("a", "dash", language = "fr", quality = "1080p", kind = StreamKind.DASH),
+                        source("a", "hls", language = "fr", quality = "720p"),
+                    )
+                },
+            ),
+        )
+        val sessions = PlaybackSessionStore()
+        val viewModel = SourcesViewModel(
+            movie.id, null, null, manager, library, sessions, preferredLanguage = { "fr" },
+            supports = { it.kind != StreamKind.DASH },
+        )
+        advanceUntilIdle()
+        assertEquals("hls", viewModel.state.value.groups.single().auto?.id)
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+        assertEquals("hls", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
+        viewModel.onPlayHandled()
+
+        viewModel.selectProviderAuto("a")
+        advanceUntilIdle()
+        assertEquals("hls", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
+    }
+
+    @Test
     fun `no provider and unknown title are reported`() = runTest(dispatcher) {
         val library = LibraryRepository(FakeLibraryDao())
         library.remember(movie)

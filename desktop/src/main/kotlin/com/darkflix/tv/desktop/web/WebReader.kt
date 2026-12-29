@@ -3,9 +3,11 @@ package com.darkflix.tv.desktop.web
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.provider.StreamSource
@@ -42,6 +44,8 @@ fun WebReader(
     control: WebControl,
     session: () -> WebSession,
     events: WebSession.Events,
+    /** The app's sources panel is open: the page then hands over the arrows and Enter. */
+    panelOpen: Boolean,
     onFailure: (WebFailure) -> Unit,
     onSilent: (stillSilent: () -> Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -73,8 +77,16 @@ fun WebReader(
     val navigator = rememberWebViewNavigator(rememberCoroutineScope(), interceptor)
     val fail by rememberUpdatedState(onFailure)
     val silent by rememberUpdatedState(onSilent)
+    val panel by rememberUpdatedState(panelOpen)
 
     WebView(state, modifier, navigator)
+
+    // Told at once, so that the first arrow is the panel's.
+    var toldPanel by remember { mutableStateOf(false) }
+    LaunchedEffect(panelOpen) {
+        if (panelOpen || toldPanel) navigator.evaluateJavaScript(panelScript(panelOpen))
+        toldPanel = panelOpen
+    }
 
     LaunchedEffect(source.url) {
         control.send = { frame, command ->
@@ -95,6 +107,8 @@ fun WebReader(
         }
         while (true) {
             delay(POLL_MS)
+            // Said again while it is open: a page loaded meanwhile does not know it.
+            if (panel) navigator.evaluateJavaScript(panelScript(true))
             navigator.evaluateJavaScript("window.__dfxTake ? window.__dfxTake() : '[]'") { result ->
                 session().take(unquote(result), events)
             }
@@ -103,6 +117,8 @@ fun WebReader(
         }
     }
 }
+
+private fun panelScript(open: Boolean) = "window.__dfxPanel && window.__dfxPanel($open)"
 
 /** The web view answers with the result as JSON: a string comes back quoted. */
 internal fun unquote(result: String): String {

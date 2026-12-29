@@ -131,6 +131,8 @@ class DesktopPlayerViewModel(
         if (volume > 0f && state.value.isMuted) toggleMute()
     }
 
+    override fun supportsSource(source: StreamSource) = canPlay(source)
+
     override val nativePositionMs: Long? get() = engine.positionMs
     override val nativeDurationMs: Long? get() = engine.durationMs
     override val nativePlaying: Boolean? get() = engine.isPlaying
@@ -151,7 +153,7 @@ class DesktopPlayerViewModel(
         startJob?.cancel()
         refusal = null
         relay.clear()
-        val address = if (source.kind == StreamKind.DASH) null else runCatching {
+        val address = if (!canPlay(source)) null else runCatching {
             relay.register(source.url, headersFor(source), source.kind == StreamKind.HLS, fromViewersServer(source))
         }.getOrNull()
         if (address == null) {
@@ -225,6 +227,9 @@ class DesktopPlayerViewModel(
     }
 
     companion object {
+        /** Media Foundation reads no DASH. */
+        fun canPlay(source: StreamSource): Boolean = source.kind != StreamKind.DASH
+
         private const val JELLYFIN_ID = "jellyfin"
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
         private const val STALL_MS = 8_000L

@@ -518,6 +518,7 @@
     <string name="pc_shortcut_fullscreen">F: full screen</string>
     <string name="pc_shortcut_mute">M: mute</string>
     <string name="pc_shortcut_next">N: next episode</string>
+    <string name="pc_shortcut_sources">S: open or close the sources (arrows and Enter to choose)</string>
     <string name="pc_shortcut_escape">Esc: leave full screen, then go back</string>
     <string name="pc_shortcut_help">\?: show this list</string>
     <string name="pc_fullscreen">Full screen</string>
@@ -530,7 +531,6 @@
     <string name="pc_cancel">Cancel</string>
     <string name="pc_exit_fullscreen">Exit full screen</string>
     <string name="pc_volume">Volume</string>
-    <string name="pc_all_sources">All sources</string>
     <string name="pc_play_again">Watch again</string>
     <string name="pc_on">On</string>
     <string name="pc_off">Off</string>

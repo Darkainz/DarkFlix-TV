@@ -102,11 +102,13 @@ class NucleusEngine(private val scope: CoroutineScope) : NativeEngine {
                     }
                     continue
                 }
+                // Said before the kept position is applied: a video too short for it has it moved back to the
+                // start (see ResumeCheck), so that the player is never sent past its end.
+                report(state)
                 if (pendingSeekMs > 0L && state.hasMedia && !loading(state) && state.playback.durationMs > 0L) {
                     state.playback.seekToMillis(pendingSeekMs)
                     pendingSeekMs = 0L
                 }
-                report(state)
                 val playing = moving(state)
                 if (playing != wasPlaying) {
                     wasPlaying = playing

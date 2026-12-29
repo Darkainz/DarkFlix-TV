@@ -441,9 +441,9 @@ class SwitchSourceTest {
             assertEquals(listOf(true, false), groups[0].entries.map { it.current })
             assertEquals(listOf("x", "mpd"), groups[1].entries.map { it.source.id })
             assertEquals(AppStrings.get(Texts.source_unsupported_here), groups[1].entries[1].unavailable)
-            // What the device cannot play is shown, never tried.
-            assertEquals(listOf("two", "x"), sessions.get(key)!!.alternatives.map { it.id })
-            assertEquals(listOf("two", "x"), controller.state.value.request!!.alternatives.map { it.id })
+            // What the device cannot play is shown, never tried. Which provider answers first is not fixed.
+            assertEquals(listOf("two", "x"), sessions.get(key)!!.alternatives.map { it.id }.sorted())
+            assertEquals(listOf("two", "x"), controller.state.value.request!!.alternatives.map { it.id }.sorted())
             assertEquals(1, controller.loaded.size)
         }
     }

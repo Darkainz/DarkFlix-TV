@@ -99,6 +99,8 @@ class SourcesViewModel(
     private val isDeadLink: suspend (StreamSource) -> Boolean = { false },
     /** Highest quality wanted, for a provider's "Automatique"; null for no limit. */
     private val maxHeight: () -> Int? = { null },
+    /** What this device can play: nothing else is picked automatically. */
+    private val supports: (StreamSource) -> Boolean = { true },
 ) : ViewModel() {
     private val loader = PlaybackTargetLoader(library::media, providerManager)
     private val _state = MutableStateFlow(SourcesUiState())
@@ -158,7 +160,7 @@ class SourcesViewModel(
             _state.first { !it.searching || it.allSources.any(StreamSource::isPlayable) }
             withTimeoutOrNull(AUTO_WAIT_MS) { _state.first { !it.searching } }
             val ranked = SourceRanking.rank(
-                _state.value.allSources.filter { it.isPlayable },
+                _state.value.allSources.filter { it.isPlayable && supports(it) },
                 preferredLanguage(),
                 memory::score,
                 memory::height,
@@ -285,7 +287,7 @@ class SourcesViewModel(
         }
     }
 
-    private fun pickPreference() = PickPreference(preferredLanguage(), maxHeight())
+    private fun pickPreference() = PickPreference(preferredLanguage(), maxHeight(), supports)
 
     /** Resolves [source] and opens a playback session with every other source as alternatives. */
     fun select(source: StreamSource) {
@@ -380,6 +382,7 @@ class SourcesViewModel(
             seasonId: String?,
             episodeId: String?,
             container: AppContainer,
+            supports: (StreamSource) -> Boolean = { true },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SourcesViewModel(
@@ -395,6 +398,7 @@ class SourcesViewModel(
                     isValidated = container::isNetworkValidated,
                     isDeadLink = HttpDeadLinkChecker(container.httpClient)::isDead,
                     maxHeight = { container.playerPreferences.settings.value.maxVideoHeight },
+                    supports = supports,
                 )
             }
         }

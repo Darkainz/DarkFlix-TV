@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -50,6 +46,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.ContentScale
@@ -76,13 +74,10 @@ import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.VideoFit
 import com.darkflix.tv.playback.key
-import com.darkflix.tv.playback.sameAs
-import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.ui.player.PlayerIcons
 import com.darkflix.tv.ui.player.PlayerUiState
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.Ember
-import com.darkflix.tv.ui.theme.Glass08
 import com.darkflix.tv.ui.theme.Glass15
 import com.darkflix.tv.ui.theme.Mist
 import com.darkflix.tv.ui.theme.Umbra
@@ -116,7 +111,6 @@ fun PlayerScreen(
     keys: BackKeys,
     window: PlayerWindow,
     onBack: () -> Unit,
-    onChooseSource: (PlaybackRequest?) -> Unit,
 ) {
     val viewModel = entryViewModel(entry) {
         val scope = MainScope()
@@ -139,7 +133,17 @@ fun PlayerScreen(
     DisposableEffect(Unit) { onDispose { window.setFullscreen(false) } }
 
     var help by remember { mutableStateOf(false) }
-    var sourcesOpen by remember { mutableStateOf(false) }
+    // The sources panel, when it is open.
+    var sources by remember { mutableStateOf<SourceMenu?>(null) }
+    val sourceActions = remember(viewModel) {
+        SourceActions(
+            pick = viewModel::switchSource,
+            auto = viewModel::switchProviderAuto,
+            back = viewModel::switchBack,
+            retry = viewModel::retry,
+            close = { sources = null },
+        )
+    }
     // How to close each list now open, so that Escape closes it instead of leaving the player.
     val openMenus = remember { mutableStateListOf<() -> Unit>() }
     /** Label of the control under the pointer over a web page, where a tooltip would be hidden. */
@@ -174,6 +178,22 @@ fun PlayerScreen(
         onBack()
     }
 
+    fun openSources() {
+        if (sources != null) return
+        viewModel.loadSources()
+        sources = SourceMenu(viewModel.state.value)
+        help = false
+    }
+
+    fun toggleSources() {
+        if (sources == null) openSources() else sources = null
+    }
+
+    fun pressPanel(panelKey: PanelKey) {
+        moves++
+        sources?.press(panelKey, viewModel.state.value, sourceActions)
+    }
+
     fun run(command: PlayerCommand) {
         moves++
         val page = web.session
@@ -189,10 +209,11 @@ fun PlayerScreen(
             PlayerCommand.NEXT_EPISODE -> if (state.hasNext) viewModel.changeEpisode(EpisodeDirection.NEXT)
             PlayerCommand.HELP -> {
                 help = !help
-                if (help) sourcesOpen = false
+                if (help) sources = null
             }
-            PlayerCommand.ESCAPE -> when (escapeStep(sourcesOpen, window.isFullscreen, help)) {
-                EscapeStep.CLOSE_SOURCES -> sourcesOpen = false
+            PlayerCommand.SOURCES -> toggleSources()
+            PlayerCommand.ESCAPE -> when (escapeStep(sources != null, window.isFullscreen, help)) {
+                EscapeStep.CLOSE_SOURCES -> sources = null
                 EscapeStep.LEAVE_FULLSCREEN -> window.setFullscreen(false)
                 EscapeStep.CLOSE_HELP -> help = false
                 EscapeStep.LEAVE -> leave()
@@ -203,16 +224,28 @@ fun PlayerScreen(
         // While a list of choices is open the keys are its own: Escape closes it, not the player.
         keys.player = { event ->
             val command = shortcutFor(event)
+            // While the sources panel is open, the arrows and Enter are its own.
+            val panelKey = if (sources != null) panelKeyFor(event) else null
             when {
-                openMenus.isEmpty() -> command?.let { run(it); true } == true
-                // The other keys belong to the list.
-                command == PlayerCommand.ESCAPE -> { openMenus.toList().forEach { close -> close() }; true }
-                else -> false
+                openMenus.isNotEmpty() -> {
+                    // The other keys belong to the list.
+                    val closes = command == PlayerCommand.ESCAPE
+                    if (closes) openMenus.toList().forEach { close -> close() }
+                    closes
+                }
+                panelKey != null -> {
+                    if (event.type == KeyEventType.KeyDown) pressPanel(panelKey)
+                    true
+                }
+                else -> command?.let { run(it); true } == true
             }
         }
         onDispose { keys.player = null }
     }
-    web.onKey = { key -> shortcutForPageKey(key)?.let(::run) }
+    web.onKey = { key ->
+        val panelKey = if (sources != null) panelKeyForPageKey(key) else null
+        if (panelKey != null) pressPanel(panelKey) else shortcutForPageKey(key)?.let(::run)
+    }
 
     if (request == null) {
         Message(
@@ -222,12 +255,14 @@ fun PlayerScreen(
         return
     }
 
-    fun toggleSources() {
-        sourcesOpen = !sourcesOpen
-        if (sourcesOpen) help = false
+    val menu = sources
+    if (menu != null) {
+        LaunchedEffect(menu, request.episode?.id, request.source.key, state.isEnded) {
+            if (menu.isDone(state)) sources = null
+        }
     }
 
-    val showBars = !window.isFullscreen || barsShown || sourcesOpen || openMenus.isNotEmpty()
+    val showBars = !window.isFullscreen || barsShown || menu != null || openMenus.isNotEmpty()
     // A tooltip is drawn over the video, but a web page is a window of its own above the app's drawing.
     val onHover: ((String) -> Unit)? = if (state.isEmbed) ({ label: String -> hovered = label }) else null
     val fit = container.playerPreferences.settings.collectAsState().value.videoFit
@@ -250,11 +285,11 @@ fun PlayerScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             PillButton(AppStrings.get(Texts.retry), viewModel::retry, primary = true)
                             if (error.canTryNextSource) PillButton(AppStrings.get(Texts.pc_next_source), viewModel::nextSource)
-                            PillButton(AppStrings.get(Texts.pc_choose_source), { toggleSources() })
+                            PillButton(AppStrings.get(Texts.pc_choose_source), { openSources() })
                         }
                     }
                     state.isEmbed -> key(request.source.key, request.episode?.id) {
-                        WebPage(container, viewModel, request, web, Modifier.fillMaxSize())
+                        WebPage(container, viewModel, request, web, panelOpen = menu != null, Modifier.fillMaxSize())
                     }
                     else -> {
                         // Zoomed, the picture is larger than its place and must not cover the controls.
@@ -264,11 +299,7 @@ fun PlayerScreen(
                 }
             }
             if (help) ShortcutList { help = false }
-            if (sourcesOpen) {
-                SourcePanel(request, state.switchingSource, viewModel::switchSource, onAll = { onChooseSource(request) }) {
-                    sourcesOpen = false
-                }
-            }
+            if (menu != null) SourcePanel(menu, state, sourceActions)
         }
         state.notice?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Bone, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
         state.countdownSeconds?.let {
@@ -326,6 +357,7 @@ private fun WebPage(
     viewModel: DesktopPlayerViewModel,
     request: PlaybackRequest,
     web: WebHolder,
+    panelOpen: Boolean,
     modifier: Modifier,
 ) {
     val blockAds = container.playerPreferences.settings.value.adBlockEnabled
@@ -365,6 +397,7 @@ private fun WebPage(
         control = web.control,
         session = { session },
         events = web.events,
+        panelOpen = panelOpen,
         onFailure = {
             viewModel.reportEmbedFailure(AppStrings.get(if (it == WebFailure.REFUSED) Texts.embed_refused else Texts.embed_timeout))
         },
@@ -613,67 +646,13 @@ private fun MenuButton(icon: ImageVector, label: String, choices: List<MenuChoic
     }
 }
 
-/** The sources of the title, beside the video: the current one first, a click switches to another. */
-@Composable
-private fun SourcePanel(
-    request: PlaybackRequest,
-    switching: String?,
-    onSwitch: (StreamSource) -> Unit,
-    onAll: () -> Unit,
-    onClose: () -> Unit,
-) {
-    Column(Modifier.width(320.dp).fillMaxHeight().background(Glass08).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(AppStrings.get(Texts.pc_choose_source), style = MaterialTheme.typography.titleMedium, color = Bone, modifier = Modifier.weight(1f))
-            Pressable(onClose) { active ->
-                Icon(Icons.Filled.Close, contentDescription = AppStrings.get(Texts.pc_cancel), tint = if (active) Ember else Bone)
-            }
-        }
-        val scroll = rememberScrollState()
-        Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Kept in the order first shown: a switch moves entries in the request, and the list must not jump.
-            val order = remember { mutableListOf<String>() }
-            val listed = listOf(request.source) + request.alternatives.filterNot { it.sameAs(request.source) }
-            listed.forEach { if (it.key !in order) order.add(it.key) }
-            val sources = listed.sortedBy { order.indexOf(it.key) }
-            sources.forEach { source ->
-                val current = source.sameAs(request.source)
-                Pressable({ if (!current && source.isPlayable) onSwitch(source) }, Modifier.fillMaxWidth()) { active ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) Glass15 else Glass08)
-                            .border(1.dp, if (current) Ember else Color.Transparent, RoundedCornerShape(10.dp))
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(source.label, style = MaterialTheme.typography.bodyMedium, color = if (source.isPlayable) Bone else Mist)
-                            val details = source.unavailabilityReason?.takeIf { it.isNotBlank() }
-                                ?: listOfNotNull(source.qualityLabel, PlaybackFormatting.languageLabel(source.language)).joinToString(" · ")
-                            if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall, color = Mist)
-                        }
-                        if (switching == source.key) {
-                            CircularProgressIndicator(Modifier.size(18.dp), color = Ember, strokeWidth = 2.dp)
-                        } else if (current) {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = Ember, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        }
-        PillButton(AppStrings.get(Texts.pc_all_sources), onAll)
-    }
-}
-
 @Composable
 private fun ShortcutList(onClose: () -> Unit) {
     Column(Modifier.width(320.dp).fillMaxHeight().background(Glass15).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(AppStrings.get(Texts.pc_shortcuts_title), style = MaterialTheme.typography.titleMedium, color = Bone)
         val lines: List<TextKey> = listOf(
             Texts.pc_shortcut_play, Texts.pc_shortcut_seek, Texts.pc_shortcut_fullscreen, Texts.pc_shortcut_mute,
-            Texts.pc_shortcut_next, Texts.pc_shortcut_escape, Texts.pc_shortcut_help,
+            Texts.pc_shortcut_next, Texts.pc_shortcut_sources, Texts.pc_shortcut_escape, Texts.pc_shortcut_help,
         )
         lines.forEach { Text(AppStrings.get(it), style = MaterialTheme.typography.bodyMedium, color = Mist) }
         PillButton(AppStrings.get(Texts.pc_cancel), onClose)

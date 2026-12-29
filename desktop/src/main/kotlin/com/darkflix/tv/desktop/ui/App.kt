@@ -216,12 +216,7 @@ private fun ScreenFor(container: DesktopContainer, navigator: Navigator, entry: 
         is Route.Sources -> SourcesScreen(container, entry, route.mediaId, route.seasonId, route.episodeId, navigator::back) {
             navigator.push(Route.Player(it, route))
         }
-        is Route.Player -> PlayerScreen(container, entry, route.sessionKey, keys, window, navigator::back) { request ->
-            // Another source for what is playing now, which may be a later episode than the one opened.
-            navigator.back()
-            val wanted = Route.Sources(route.from.mediaId, request?.season?.id, request?.episode?.id)
-            if (navigator.current.route != wanted) navigator.replaceTop(wanted)
-        }
+        is Route.Player -> PlayerScreen(container, entry, route.sessionKey, keys, window, navigator::back)
     }
 }
 
