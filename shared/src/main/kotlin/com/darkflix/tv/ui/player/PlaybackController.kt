@@ -27,6 +27,7 @@ import com.darkflix.tv.playback.TrackOption
 import com.darkflix.tv.playback.VideoEnhancement
 import com.darkflix.tv.playback.VideoPictureMode
 import com.darkflix.tv.playback.key
+import com.darkflix.tv.playback.sameAs
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.StreamKind
@@ -79,6 +80,8 @@ data class PlayerUiState(
     val notice: String? = null,
     /** Seconds before the next episode starts, while the autoplay countdown runs. */
     val countdownSeconds: Int? = null,
+    /** Key of the source the viewer chose, while its link is being prepared. */
+    val switchingSource: String? = null,
 ) {
     val isEmbed: Boolean get() = request?.source?.kind == StreamKind.WEB_EMBED
     val subtitlesOff: Boolean get() = subtitleOptions.none { it.selected }
@@ -155,6 +158,9 @@ abstract class PlaybackController(
 
     /** The move to another source in progress; only one runs at a time. */
     private var fallbackJob: Job? = null
+
+    /** The viewer's own choice of another source, being prepared while the current one keeps playing. */
+    private var switchJob: Job? = null
 
     /** Recoveries in a row that did not hold, and the source they are about (see [PlaybackRecovery]). */
     private var recoveryAttempts = 0
@@ -322,6 +328,8 @@ abstract class PlaybackController(
         countdownJob?.cancel()
         tickerJob?.cancel()
         startWatchdogJob?.cancel()
+        switchJob?.cancel()
+        _state.update { it.copy(switchingSource = null) }
         releasePlayer()
     }
 
@@ -471,6 +479,39 @@ abstract class PlaybackController(
     fun nextSource() = fallBack(keepPage = false)
 
     /**
+     * The viewer picked [source] in the player: it takes over where the video is, and the one left stays in
+     * the list. When it cannot be prepared, what is playing goes on.
+     */
+    fun switchSource(source: StreamSource) {
+        val request = _state.value.request ?: return
+        if (handedOver || source.sameAs(request.source)) return
+        switchJob?.cancel()
+        _state.update { it.copy(switchingSource = source.key) }
+        switchJob = viewModelScope.launch {
+            // A source played before holds a link that may have expired: it is asked for again.
+            val result = providerManager.resolve(source.unresolved ?: source)
+            _state.update { it.copy(switchingSource = null) }
+            val current = _state.value.request ?: return@launch
+            if (handedOver || current.episode?.id != request.episode?.id) return@launch
+            if (result !is ProviderResult.Success) {
+                showNotice((result as? ProviderResult.Failure)?.error?.message ?: AppStrings.get(Texts.sources_none_prepared))
+                return@launch
+            }
+            // Where the video is now, not when the source was clicked: it kept playing meanwhile.
+            if (!nativeIdle) rememberPosition(nativePositionMs ?: 0L)
+            saveProgress(forced = true)
+            val play = nativePlayWhenReady ?: true
+            // The viewer's choice is never skipped behind their back.
+            val next = SourceFallback.switchTo(pageOf(current) ?: current, result.value, lastPositionMs).copy(auto = false)
+            capturedFrom = null
+            triedSources = triedSources - result.value.key
+            recoveryAttempts = 0
+            sessions.replace(sessionKey, next)
+            load(next, lastPositionMs, resetTries = false, play = play)
+        }
+    }
+
+    /**
      * [keepPage] looks for the next source without touching what is on screen, and leaves it there when
      * none can be prepared.
      */
@@ -507,10 +548,11 @@ abstract class PlaybackController(
     }
 
     /** For web embeds: report that the embedded page failed (timeout, crash). */
-    fun reportEmbedFailure(message: String) {
+    fun reportEmbedFailure(message: String, sourceAtFault: Boolean = true) {
         val request = _state.value.request ?: return
         val online = isOnline()
-        if (isValidated() && !hasStarted(request)) sourceMemory.recordFailure(request.source)
+        // Not held against the source when this computer is what cannot show it.
+        if (sourceAtFault && isValidated() && !hasStarted(request)) sourceMemory.recordFailure(request.source)
         val hasNext = SourceFallback.hasNext(request, triedSources + request.source.key)
         _state.update { it.copy(error = PlayerErrorUi(message, hasNext)) }
         // A dead embed is skipped on its own: the viewer should not have to press "Source suivante" ten times.

@@ -485,4 +485,42 @@
     <string name="provider_bingebang_embed_url_hint">https://bingeapi.st (par défaut)</string>
     <string name="provider_bingebang_servers">Ordre des serveurs</string>
     <string name="provider_bingebang_servers_hint">Optionnel, numéros séparés par des virgules (ex. 87,88,80)</string>
+
+    <!-- The Windows app's player. -->
+    <string name="pc_shortcuts_title">Raccourcis clavier</string>
+    <string name="pc_shortcut_play">Espace : lecture ou pause</string>
+    <string name="pc_shortcut_seek">← → : reculer ou avancer</string>
+    <string name="pc_shortcut_fullscreen">F : plein écran</string>
+    <string name="pc_shortcut_mute">M : couper le son</string>
+    <string name="pc_shortcut_next">N : épisode suivant</string>
+    <string name="pc_shortcut_escape">Échap : quitter le plein écran, puis revenir</string>
+    <string name="pc_shortcut_help">\? : afficher cette liste</string>
+    <string name="pc_fullscreen">Plein écran</string>
+    <string name="pc_shortcuts">Raccourcis</string>
+    <string name="pc_next_episode">Épisode suivant</string>
+    <string name="pc_previous_episode">Épisode précédent</string>
+    <string name="pc_choose_source">Choisir une source</string>
+    <string name="pc_next_source">Source suivante</string>
+    <string name="pc_next_in">Épisode suivant dans %1$d s</string>
+    <string name="pc_cancel">Annuler</string>
+    <string name="pc_exit_fullscreen">Quitter le plein écran</string>
+    <string name="pc_volume">Volume</string>
+    <string name="pc_all_sources">Toutes les sources</string>
+    <string name="pc_play_again">Revoir</string>
+    <string name="pc_on">Activé</string>
+    <string name="pc_off">Désactivé</string>
+    <string name="pc_read_more">Lire la suite</string>
+    <string name="pc_read_less">Réduire</string>
+    <string name="pc_scroll_back">Faire défiler vers la gauche</string>
+    <string name="pc_scroll_forward">Faire défiler vers la droite</string>
+    <string name="pc_seasons_and_episodes">Saisons et épisodes</string>
+    <string name="pc_previous_season">Saison précédente</string>
+    <string name="pc_next_season">Saison suivante</string>
+    <plurals name="pc_episode_count">
+        <item quantity="one">%1$d épisode</item>
+        <item quantity="other">%1$d épisodes</item>
+    </plurals>
+    <string name="pc_update_available_message">DarkFlix %1$s est disponible.</string>
+    <string name="pc_update_install_hint">DarkFlix se ferme, s’installe puis redémarre.</string>
+    <string name="pc_webview_missing">Il manque le composant Microsoft Edge WebView2 pour lire les sources web. Installe-le depuis le site de Microsoft, puis relance DarkFlix.</string>
 </resources>

@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** Replaces Dispatchers.Main (used by viewModelScope) with a test dispatcher. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,6 +91,7 @@ fun testManager(vararg providers: MediaProvider, settings: InMemoryProviderSetti
         settings = settings,
         cache = TwoLevelProviderCache(store = null),
         timeoutMillis = 5_000,
+        workContext = EmptyCoroutineContext,
     )
 
 fun media(
@@ -196,5 +198,5 @@ class FakeLibraryDao : LibraryDao {
 /** A library over [FakeLibraryDao] with a monotonic clock. */
 fun testLibrary(dao: FakeLibraryDao = FakeLibraryDao()): LibraryRepository {
     var now = 1_000L
-    return LibraryRepository(dao, clock = { now++ })
+    return LibraryRepository(dao, clock = { now++ }, decodeContext = EmptyCoroutineContext)
 }

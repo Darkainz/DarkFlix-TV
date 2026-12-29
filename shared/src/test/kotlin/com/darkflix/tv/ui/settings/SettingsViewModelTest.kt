@@ -120,7 +120,7 @@ class SettingsViewModelTest {
     )
 
     private fun tmdbViewModel(settings: ProviderSettingsStore, onSetup: () -> Unit = {}) = SettingsViewModel(
-        providerManager = ProviderManager(listOf(tmdb), settings, TwoLevelProviderCache(store = null), timeoutMillis = 5_000),
+        providerManager = ProviderManager(listOf(tmdb), settings, TwoLevelProviderCache(store = null), timeoutMillis = 5_000, workContext = kotlin.coroutines.EmptyCoroutineContext),
         library = testLibrary(),
         providerChanges = settings.changes,
         playerSettings = MutableStateFlow(PlayerSettings()),

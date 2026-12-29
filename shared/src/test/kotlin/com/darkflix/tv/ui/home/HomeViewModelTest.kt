@@ -282,4 +282,30 @@ class HomeViewModelTest {
         assertEquals(show.id, vm.uiState.value.hero?.media?.id)
         assertTrue(vm.uiState.value.hero!!.playAction.isResume)
     }
+
+    private val french = "Un braqueur prépare un dernier coup pendant qu’un policier de la ville le traque."
+
+    private fun listedIn(synopsis: String, language: String) = heat.copy(synopsis = synopsis, synopsisLanguage = language)
+
+    private fun englishCatalog() = FakeProvider("a", capabilities = setOf(ProviderCapability.CATALOG)).apply {
+        catalogResult = { ProviderResult.Success(listOf(listedIn("A thief plans one last job.", "en"))) }
+    }
+
+    @Test
+    fun `the hero shows at once and takes the app language synopsis when it arrives`() = runTest {
+        val metadata = FakeProvider("b", capabilities = setOf(ProviderCapability.SEARCH, ProviderCapability.METADATA))
+        metadata.searchDelay = 1_000
+        metadata.searchResult = { _, _ ->
+            ProviderResult.Success(listOf(media("b", "Heat", synopsis = french).copy(synopsisLanguage = "fr")))
+        }
+        val vm = HomeViewModel(testManager(englishCatalog(), metadata), testLibrary(), MutableStateFlow(0))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+        assertEquals("A thief plans one last job.", vm.uiState.value.hero?.media?.synopsis)
+
+        advanceTimeBy(1_001)
+        assertEquals(french, vm.uiState.value.hero?.media?.synopsis)
+        assertEquals(heat.id, vm.uiState.value.hero?.media?.id)
+        assertEquals(1, metadata.searchedTypes.size)
+    }
 }

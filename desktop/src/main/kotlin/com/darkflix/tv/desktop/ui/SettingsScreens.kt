@@ -37,6 +37,10 @@ import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.TextKey
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.desktop.data.DesktopContainer
+import com.darkflix.tv.desktop.update.UpdateState
+import com.darkflix.tv.playback.PlayerSettings
+import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
+import com.darkflix.tv.ui.settings.Choice
 import com.darkflix.tv.ui.settings.SettingsViewModel
 import com.darkflix.tv.ui.setup.TmdbSetupViewModel
 import com.darkflix.tv.ui.theme.Bone
@@ -62,6 +66,7 @@ fun ConfirmDialog(confirmation: Confirmation, onDismiss: () -> Unit) {
 
 private enum class Tab(val label: TextKey) {
     SOURCES(Texts.settings_tab_sources),
+    PLAYBACK(Texts.settings_tab_playback),
     LANGUAGE(Texts.settings_tab_language),
     DATA(Texts.settings_tab_data),
     ABOUT(Texts.settings_tab_about),
@@ -130,6 +135,26 @@ fun SettingsScreen(container: DesktopContainer, entry: Entry) {
                         }
                     }
                 }
+                Tab.PLAYBACK -> {
+                    val player = state.player
+                    fun change(transform: (PlayerSettings) -> PlayerSettings) = viewModel.updatePlayerSettings(transform)
+                    Choose(Texts.settings_autoplay_next, onOff(player.autoplayNextEpisode)) {
+                        change { it.copy(autoplayNextEpisode = !it.autoplayNextEpisode) }
+                    }
+                    Choose(Texts.settings_ad_block, onOff(player.adBlockEnabled)) { change(SettingsViewModel::toggleAdBlock) }
+                    Choose(Texts.settings_audio_language, label(SettingsViewModel.LANGUAGE_CHOICES, player.preferredAudioLanguage)) {
+                        change { it.copy(preferredAudioLanguage = SettingsViewModel.next(SettingsViewModel.LANGUAGE_CHOICES, it.preferredAudioLanguage)) }
+                    }
+                    Choose(Texts.settings_subtitles, onOff(player.subtitlesEnabled)) {
+                        change { it.copy(subtitlesEnabled = !it.subtitlesEnabled) }
+                    }
+                    Choose(Texts.settings_subtitle_language, label(SettingsViewModel.LANGUAGE_CHOICES, player.preferredSubtitleLanguage)) {
+                        change { it.copy(preferredSubtitleLanguage = SettingsViewModel.next(SettingsViewModel.LANGUAGE_CHOICES, it.preferredSubtitleLanguage)) }
+                    }
+                    Choose(Texts.player_step, "${player.seekStepSeconds} s") {
+                        change { it.copy(seekStepSeconds = SEEK_STEPS_SECONDS[(SEEK_STEPS_SECONDS.indexOf(it.seekStepSeconds) + 1) % SEEK_STEPS_SECONDS.size]) }
+                    }
+                }
                 Tab.LANGUAGE -> {
                     Hint(AppStrings.get(Texts.settings_language_subtitle))
                     SettingsViewModel.APP_LANGUAGES.forEach { language ->
@@ -163,10 +188,16 @@ fun SettingsScreen(container: DesktopContainer, entry: Entry) {
                         confirm = Confirmation(Texts.confirm_remove_token_title, Texts.confirm_remove_token_message, Texts.confirm_remove, viewModel::removeTmdbToken)
                     }
                 }
-                Tab.ABOUT -> Panel {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(AppStrings.get(Texts.settings_version), style = MaterialTheme.typography.titleMedium, color = Bone)
-                        Text(state.versionName, style = MaterialTheme.typography.titleMedium, color = Mist)
+                Tab.ABOUT -> {
+                    Panel {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(AppStrings.get(Texts.settings_version), style = MaterialTheme.typography.titleMedium, color = Bone)
+                            Text(state.versionName, style = MaterialTheme.typography.titleMedium, color = Mist)
+                        }
+                    }
+                    if (container.updates.supported) {
+                        val update by container.updates.state.collectAsState()
+                        Choose(Texts.settings_updates, updateStatus(update)) { container.updates.check() }
                     }
                 }
             }
@@ -192,6 +223,36 @@ fun SettingsScreen(container: DesktopContainer, entry: Entry) {
         )
     }
     confirm?.let { ConfirmDialog(it) { confirm = null } }
+}
+
+private fun updateStatus(state: UpdateState): String = when (state) {
+    UpdateState.Idle -> ""
+    UpdateState.Checking -> AppStrings.get(Texts.update_checking)
+    UpdateState.UpToDate -> AppStrings.get(Texts.update_up_to_date)
+    UpdateState.CheckFailed -> AppStrings.get(Texts.update_unavailable)
+    is UpdateState.Available -> AppStrings.get(Texts.update_available, state.version)
+    is UpdateState.Downloading -> "${AppStrings.get(Texts.update_downloading)} ${state.percent} %"
+    is UpdateState.Ready -> AppStrings.get(Texts.update_ready)
+    is UpdateState.DownloadFailed -> AppStrings.get(Texts.update_download_failed)
+}
+
+private fun onOff(on: Boolean): String = AppStrings.get(if (on) Texts.pc_on else Texts.pc_off)
+
+private fun <T> label(choices: List<Choice<T>>, value: T): String = choices.firstOrNull { it.value == value }?.label.orEmpty()
+
+/** A setting that moves to its next value when clicked. */
+@Composable
+private fun Choose(title: TextKey, value: String, onClick: () -> Unit) {
+    Pressable(onClick, Modifier.fillMaxWidth()) { active ->
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(if (active) com.darkflix.tv.ui.theme.Glass15 else Glass08).padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(AppStrings.get(title), style = MaterialTheme.typography.titleMedium, color = Bone)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = Mist)
+        }
+    }
 }
 
 @Composable
