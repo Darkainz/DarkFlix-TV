@@ -24,6 +24,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import com.darkflix.tv.desktop.system.ScreenAwake
+import com.darkflix.tv.playback.TrackOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,8 +107,8 @@ interface PlayerWindow {
 
 /**
  * Plays a session: natively when the source gives a stream (or its page's stream could be captured), else
- * in the page of the web reader. Nothing is drawn over the video or the page, which Windows may put above
- * anything of ours.
+ * in the page of the web reader. The controls are drawn over the native video; nothing is drawn over the
+ * page, which Windows puts above anything of ours.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -146,17 +149,27 @@ fun PlayerScreen(
     var hovered by remember { mutableStateOf("") }
     var barsShown by remember { mutableStateOf(true) }
     var moves by remember { mutableStateOf(0) }
+    var overTop by remember { mutableStateOf(false) }
+    var overBottom by remember { mutableStateOf(false) }
     var pointer by remember { mutableStateOf(Offset.Zero) }
     // The web reader of the current page, if any: keys then go to the page's own video.
     val web = remember { WebHolder() }
     web.onMoved = { moves++ }
-    val playing = if (state.isEmbed) web.playing else state.isPlaying
-    LaunchedEffect(moves, window.isFullscreen, playing) {
+    val playing = state.error == null && if (state.isEmbed) web.playing else state.isPlaying
+    // In a window as in full screen: a playing video is left alone once the pointer rests off the controls.
+    val mayHide = barsMayHide(playing, pointerOnBars = overTop || overBottom)
+    LaunchedEffect(moves, window.isFullscreen, mayHide) {
         barsShown = true
-        if (window.isFullscreen && playing) {
+        if (mayHide) {
             delay(BARS_HIDE_MS)
             barsShown = false
         }
+    }
+    // A web page keeps the display on by itself; the native player does not.
+    val watching = !state.isEmbed && playing && !window.isMinimized
+    DisposableEffect(watching) {
+        if (watching) ScreenAwake.set(true)
+        onDispose { if (watching) ScreenAwake.set(false) }
     }
 
     LaunchedEffect(window.isMinimized) {
@@ -227,10 +240,47 @@ fun PlayerScreen(
         if (sourcesOpen) help = false
     }
 
-    val showBars = !window.isFullscreen || barsShown || sourcesOpen || openMenus.isNotEmpty()
+    val showBars = barsShown || sourcesOpen || help || openMenus.isNotEmpty()
+    // Over the video itself; a web page is above anything drawn here, and an error needs the room anyway.
+    val overlaid = !state.isEmbed && state.error == null
     // A tooltip is drawn over the video, but a web page is a window of its own above the app's drawing.
     val onHover: ((String) -> Unit)? = if (state.isEmbed) ({ label: String -> hovered = label }) else null
     val fit = container.playerPreferences.settings.collectAsState().value.videoFit
+    val topControls: @Composable (Modifier) -> Unit = { modifier ->
+        Hoverable(modifier, onOver = { overTop = it }) {
+            TopBar(request, onHover, onBack = ::leave, onHelp = { run(PlayerCommand.HELP) })
+        }
+    }
+    // What is said about the playback stays; only the controls come and go.
+    val bottomControls: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier.fillMaxWidth()) {
+            state.notice?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Bone, modifier = Modifier.background(if (overlaid) Scrim else Color.Transparent).padding(horizontal = 20.dp, vertical = 4.dp)) }
+            state.countdownSeconds?.let {
+                Row(Modifier.background(if (overlaid) Scrim else Color.Transparent).padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(AppStrings.get(Texts.pc_next_in, it), style = MaterialTheme.typography.titleMedium, color = Ember)
+                    PillButton(AppStrings.get(Texts.pc_next_episode), { viewModel.changeEpisode(EpisodeDirection.NEXT) }, primary = true)
+                    PillButton(AppStrings.get(Texts.pc_cancel), viewModel::cancelCountdown)
+                }
+            }
+            if (showBars) {
+                Hoverable(Modifier.background(if (overlaid) Scrim else Color.Transparent), onOver = { overBottom = it }) {
+                    BottomBar(
+                        viewModel, playerState, state,
+                        playing = playing,
+                        fit = fit,
+                        onFit = { chosen -> container.playerPreferences.update { it.copy(videoFit = chosen) } },
+                        fullscreen = window.isFullscreen,
+                        step = (step / 1_000L).toInt(),
+                        hovered = hovered,
+                        onHover = onHover,
+                        onMenu = { close, open -> if (open) openMenus.add(close) else openMenus.remove(close) },
+                        onSources = ::toggleSources,
+                        run = ::run,
+                    )
+                }
+            }
+        }
+    }
     Column(Modifier.fillMaxSize().background(Color.Black).onPointerEvent(PointerEventType.Move) {
         // Compose also sends a move after a new layout: only a pointer that changed place counts.
         val at = it.changes.first().position
@@ -239,7 +289,7 @@ fun PlayerScreen(
             moves++
         }
     }) {
-        if (showBars) TopBar(request, onHover, onBack = ::leave, onHelp = { run(PlayerCommand.HELP) })
+        if (showBars && !overlaid) topControls(Modifier)
         Row(Modifier.weight(1f).fillMaxWidth()) {
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 val error = state.error
@@ -262,6 +312,10 @@ fun PlayerScreen(
                         if (state.isBuffering) Loading(AppStrings.get(Texts.player_loading_stream))
                     }
                 }
+                if (overlaid) {
+                    if (showBars) topControls(Modifier.align(Alignment.TopCenter).background(Scrim))
+                    bottomControls(Modifier.align(Alignment.BottomCenter))
+                }
             }
             if (help) ShortcutList { help = false }
             if (sourcesOpen) {
@@ -270,30 +324,20 @@ fun PlayerScreen(
                 }
             }
         }
-        state.notice?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Bone, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
-        state.countdownSeconds?.let {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(AppStrings.get(Texts.pc_next_in, it), style = MaterialTheme.typography.titleMedium, color = Ember)
-                PillButton(AppStrings.get(Texts.pc_next_episode), { viewModel.changeEpisode(EpisodeDirection.NEXT) }, primary = true)
-                PillButton(AppStrings.get(Texts.pc_cancel), viewModel::cancelCountdown)
-            }
-        }
-        if (showBars) {
-            BottomBar(
-                viewModel, playerState, state,
-                playing = playing,
-                fit = fit,
-                onFit = { chosen -> container.playerPreferences.update { it.copy(videoFit = chosen) } },
-                fullscreen = window.isFullscreen,
-                step = (step / 1_000L).toInt(),
-                hovered = hovered,
-                onHover = onHover,
-                onMenu = { close, open -> if (open) openMenus.add(close) else openMenus.remove(close) },
-                onSources = ::toggleSources,
-                run = ::run,
-            )
-        }
+        if (!overlaid) bottomControls(Modifier)
     }
+}
+
+/** [content], saying whether the pointer is over it. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Hoverable(modifier: Modifier, onOver: (Boolean) -> Unit, content: @Composable () -> Unit) {
+    // Removed under the pointer, it is never told that the pointer left.
+    DisposableEffect(Unit) { onDispose { onOver(false) } }
+    Box(
+        modifier.onPointerEvent(PointerEventType.Enter) { onOver(true) }
+            .onPointerEvent(PointerEventType.Exit) { onOver(false) },
+    ) { content() }
 }
 
 /** The page being shown and how to reach it. */
@@ -417,9 +461,17 @@ private fun BottomBar(
     val subtitles by viewModel.subtitles.collectAsState()
     val subtitle by viewModel.subtitle.collectAsState()
     val volume by viewModel.volume.collectAsState()
+    val audios by viewModel.audios.collectAsState()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!state.isEmbed) {
             var dragged by remember { mutableFloatStateOf(-1f) }
+            // Held off the bar, the slider must not leave from under the drag: it counts as an open menu.
+            val dragging = dragged >= 0f
+            DisposableEffect(dragging) {
+                val release: () -> Unit = {}
+                if (dragging) onMenu(release, true)
+                onDispose { if (dragging) onMenu(release, false) }
+            }
             val duration = state.durationMs.coerceAtLeast(1L).toFloat()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(PlaybackFormatting.formatTime(state.positionMs), style = MaterialTheme.typography.labelMedium, color = Bone)
@@ -495,16 +547,25 @@ private fun BottomBar(
                         onMenu,
                     )
                 }
-                val audio = playerState.tracks.filter { it.type == TrackType.AUDIO }
-                if (audio.size > 1) {
-                    val fallback = AppStrings.get(Texts.player_audio_track)
+                // The tracks of a playlist come from the relay, which serves one at a time; a file's come from the player.
+                val fallback = AppStrings.get(Texts.player_audio_track)
+                val audio = if (audios.options.isNotEmpty()) {
+                    audios.options.map { option -> MenuChoice(option.name, option.name == audios.selected) { viewModel.selectAudio(option) } }
+                } else {
+                    playerState.tracks.filter { it.type == TrackType.AUDIO }.mapIndexed { index, track ->
+                        val name = track.label.orEmpty().ifBlank {
+                            PlaybackFormatting.languageLabel(track.language) ?: "$fallback ${index + 1}"
+                        }
+                        MenuChoice(name, track.selected) { playerState.selectTrack(track) }
+                    }
+                }
+                if (state.error == null && audio.size > 1) MenuButton(PlayerIcons.AudioTrack, fallback, audio, onMenu)
+                if (state.error == null && state.qualities.size > 1) {
+                    val auto = MenuChoice(AppStrings.get(Texts.quality_auto), state.selectedQuality == null) { viewModel.selectQuality(null) }
                     MenuButton(
-                        PlayerIcons.AudioTrack, fallback,
-                        audio.mapIndexed { index, track ->
-                            val name = track.label.orEmpty().ifBlank {
-                                PlaybackFormatting.languageLabel(track.language) ?: "$fallback ${index + 1}"
-                            }
-                            MenuChoice(name, track.selected) { playerState.selectTrack(track) }
+                        Icons.Filled.Settings, AppStrings.get(Texts.player_video_quality),
+                        listOf(auto) + state.qualities.map { height ->
+                            MenuChoice(TrackOptions.qualityLabel(height), height == state.selectedQuality) { viewModel.selectQuality(height) }
                         },
                         onMenu,
                     )
@@ -690,3 +751,6 @@ private val VideoFit.scale: ContentScale
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
 private const val BARS_HIDE_MS = 3_000L
+
+/** Keeps the controls readable over a bright picture. */
+private val Scrim = Color.Black.copy(alpha = 0.6f)

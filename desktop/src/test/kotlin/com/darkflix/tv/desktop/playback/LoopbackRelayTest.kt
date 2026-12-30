@@ -399,4 +399,211 @@ class LoopbackRelayTest {
             assertEquals(502, get(relay.register("${host.base}/a.m3u8", emptyMap(), hls = true)).status)
         }
     }
+
+    private val master = """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+        low.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x800,AUDIO="aac"
+        high.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1920x1080,AUDIO="ac3"
+        surround.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720
+        mid.m3u8
+    """.trimIndent()
+
+    private fun masterRelay(): Pair<LoopbackRelay, String> {
+        val host = upstream { exchange -> send(exchange, master) }
+        val relay = relay()
+        return relay to relay.register("${host.base}/master.m3u8", emptyMap(), hls = true, allowPrivateOrigin = true)
+    }
+
+    @Test
+    fun `tells the qualities of a master playlist and leaves every variant to an automatic player`() {
+        val (relay, address) = masterRelay()
+        var told = emptyList<Int>()
+        relay.onQualities = { told = it }
+
+        val played = get(address).text
+
+        assertEquals(listOf(1080, 720, 360), told)
+        assertEquals(4, lines(played).size)
+    }
+
+    @Test
+    fun `under a maximum height only the best variant within it is served`() {
+        val (relay, address) = masterRelay()
+        relay.maxHeight = 1080
+        val top = get(address).text
+        assertEquals(1, lines(top).size)
+        // The wide film counts as 1080p, and the first audio group wins over a heavier one.
+        assertTrue(top.contains("RESOLUTION=1920x800"))
+
+        relay.maxHeight = 480
+        assertTrue(get(address).text.contains("RESOLUTION=640x360"))
+
+        relay.maxHeight = 100
+        assertTrue(get(address).text.contains("RESOLUTION=640x360"))
+    }
+
+    @Test
+    fun `picks the best height within the limit`() {
+        assertNull(pickHeight(listOf(1080, 720), null))
+        assertEquals(720, pickHeight(listOf(1080, 720), 1000))
+        assertEquals(720, pickHeight(listOf(1080, 720), 480))
+        assertNull(pickHeight(emptyList(), 720))
+    }
+
+    @Test
+    fun `serves a playlist with the wanted audio track alone in its group`() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Deutsch",LANGUAGE="de",DEFAULT=NO,AUTOSELECT=NO,URI="de.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"
+            video.m3u8
+        """.trimIndent()
+        val host = upstream { exchange -> send(exchange, playlist) }
+        val relay = relay()
+        var told = emptyList<String>()
+        var served = ""
+        relay.onAudios = { options, name -> told = options.map { it.name }; served = name }
+        val address = relay.register("${host.base}/master.m3u8", emptyMap(), hls = true, allowPrivateOrigin = true)
+
+        relay.audioLanguage = "fr"
+        val untouched = get(address).text
+        assertEquals(listOf("English", "Deutsch"), told)
+        assertEquals("English", served)
+        assertTrue(untouched.contains("NAME=\"Deutsch\""))
+
+        relay.audioName = "Deutsch"
+        val chosen = get(address).text
+        assertEquals("Deutsch", served)
+        assertFalse(chosen.contains("NAME=\"English\""))
+        assertTrue(Regex("NAME=\"Deutsch\"[^\n]*,DEFAULT=YES,AUTOSELECT=YES").containsMatchIn(chosen))
+    }
+
+    @Test
+    fun `offers the sound inside the video and no track of a variant it leaves out`() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",LANGUAGE="en",DEFAULT=YES
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Deutsch",LANGUAGE="de",DEFAULT=NO,URI="de.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ac3",NAME="Atmos",LANGUAGE="en",URI="atmos.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,AUDIO="aac",CODECS="avc1.4d401e"
+            low.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=640x360,AUDIO="aac",CODECS="hvc1.2.4"
+            hevc.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1920x1080,AUDIO="ac3",CODECS="avc1.640028"
+            high.m3u8
+        """.trimIndent()
+        val host = upstream { exchange -> send(exchange, playlist) }
+        val relay = relay()
+        var told = emptyList<String>()
+        relay.onAudios = { options, _ -> told = options.map { it.name } }
+        relay.maxHeight = 360
+        relay.audioName = "Deutsch"
+
+        val played = get(relay.register("${host.base}/master.m3u8", emptyMap(), hls = true, allowPrivateOrigin = true)).text
+
+        assertEquals(listOf("English", "Deutsch"), told)
+        assertFalse(played.contains("NAME=\"English\""))
+        assertTrue(played.contains("avc1.4d401e"))
+        assertFalse(played.contains("hvc1"))
+    }
+
+    private fun served(playlist: String, set: LoopbackRelay.() -> Unit): String {
+        val host = upstream { exchange -> send(exchange, playlist.trimIndent()) }
+        val relay = relay().apply(set)
+        return get(relay.register("${host.base}/master.m3u8", emptyMap(), hls = true, allowPrivateOrigin = true)).text
+    }
+
+    @Test
+    fun `a maximum quality leaves no sound only variant and no codec Windows may not decode`() {
+        var told = emptyList<Int>()
+        val text = served(
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=3840x2160,CODECS="hvc1.2.4"
+            uhd.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=2048x1080,CODECS="avc1.640028"
+            full.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1280x720,CODECS="avc1.4d401f"
+            mid.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="mp4a.40.2"
+            sound.m3u8
+            """,
+        ) {
+            maxHeight = 1080
+            onQualities = { told = it }
+        }
+
+        assertEquals(listOf(1080, 720), told)
+        assertEquals(1, lines(text).size)
+        assertTrue(text.contains("2048x1080"))
+    }
+
+    private val perLanguage = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="en",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="en.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="fr",NAME="French",LANGUAGE="fr",URI="fr.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,AUDIO="en"
+        a.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,AUDIO="fr"
+        b.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,AUDIO="en"
+        c.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,AUDIO="fr"
+        d.m3u8
+    """
+
+    @Test
+    fun `the wanted language is kept when each language has its own variants`() {
+        val capped = served(perLanguage) {
+            maxHeight = 720
+            audioLanguage = "fr"
+        }
+        assertEquals(1, lines(capped).size)
+        assertTrue(capped.contains("RESOLUTION=1280x720,AUDIO=\"fr\""))
+
+        val automatic = served(perLanguage) { audioLanguage = "fr" }
+        assertEquals(2, lines(automatic).size)
+        assertFalse(automatic.contains("AUDIO=\"en\""))
+    }
+
+    @Test
+    fun `every group keeps the wanted language only, marked as the one to play`() {
+        val text = served(
+            """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="lo",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="lo",NAME="Deutsch",LANGUAGE="de",URI="de.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="English 5.1",LANGUAGE="en",DEFAULT=YES,URI="en6.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="Deutsch 5.1",LANGUAGE="de",URI="de6.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="lo"
+            low.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2,AUDIO="hi"
+            high.m3u8
+            """,
+        ) { audioName = "Deutsch" }
+
+        assertFalse(text.contains("NAME=\"English"))
+        assertEquals(2, Regex("NAME=\"Deutsch[^\n]*,DEFAULT=YES,AUTOSELECT=YES").findAll(text).count())
+    }
+
+    @Test
+    fun `a maximum quality holds even when H264 comes in a single height`() {
+        val text = served(
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,CODECS="avc1.64001f"
+            avc.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=4,RESOLUTION=1920x1080,CODECS="hvc1.1.6"
+            hevc.m3u8
+            """,
+        ) { maxHeight = 1080 }
+
+        assertEquals(1, lines(text).size)
+        assertTrue(text.contains("1280x720"))
+    }
 }

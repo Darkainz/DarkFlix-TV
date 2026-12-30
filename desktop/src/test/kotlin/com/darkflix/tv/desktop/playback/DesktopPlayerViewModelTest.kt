@@ -95,6 +95,11 @@ class DesktopPlayerViewModelTest {
     private class FakeRelay : StreamRelay {
         val registered = mutableListOf<String>()
         override var onRefused: ((status: Int) -> Unit)? = null
+        override var maxHeight: Int? = null
+        override var onQualities: ((List<Int>) -> Unit)? = null
+        override var audioName: String? = null
+        override var audioLanguage: String? = null
+        override var onAudios: ((List<AudioOption>, String) -> Unit)? = null
 
         override fun register(url: String, headers: Map<String, String>, hls: Boolean, allowPrivateOrigin: Boolean): String {
             registered += url
@@ -312,6 +317,160 @@ class DesktopPlayerViewModelTest {
                 }
             }
             assertEquals(1_200_000L, progress.positionMs)
+        }
+    }
+
+    private fun ready() = engine.listener!!.onState(buffering = false, idle = false, ended = false, ready = true, durationMs = 60_000L)
+
+    private fun stall() = engine.listener!!.onState(buffering = true, idle = false, ended = false, ready = false, durationMs = 60_000L)
+
+    @Test
+    fun `picking a quality opens the stream again where it was, at that quality`() =
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            relay.onQualities!!.invoke(listOf(1080, 720, 480))
+            runCurrent()
+            assertEquals(listOf(1080, 720, 480), model.state.value.qualities)
+            assertNull(model.state.value.selectedQuality)
+
+            engine.positionMs = 12_000L
+            engine.pause()
+            model.selectQuality(720)
+
+            assertEquals(720, relay.maxHeight)
+            assertEquals(12_000L, engine.opened.last().positionMs)
+            assertEquals(false, engine.opened.last().playNow)
+            assertEquals(720, model.state.value.selectedQuality)
+        }
+
+    @Test
+    fun `the maximum quality of the settings applies, until the viewer picks another in the player`() {
+        container.playerPreferences.update { it.copy(maxVideoHeight = 480) }
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            assertEquals(480, relay.maxHeight)
+            relay.onQualities!!.invoke(listOf(720, 360))
+            runCurrent()
+            assertEquals(360, model.state.value.selectedQuality)
+
+            engine.positionMs = 1_000L
+            model.selectQuality(null)
+
+            assertNull(relay.maxHeight)
+        }
+    }
+
+    @Test
+    fun `a stream that stops delivering during playback ends in an error, not in an endless wait`() =
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            ready()
+            engine.positionMs = 9_000L
+            stall()
+            advanceTimeBy(29_000)
+            assertNull(model.state.value.error)
+
+            advanceTimeBy(2_000)
+            runCurrent()
+
+            assertNotNull(model.state.value.error)
+            assertEquals(false, model.state.value.isBuffering)
+            assertTrue(engine.releases > 0)
+        }
+
+    @Test
+    fun `a wait that ends, or a paused player, is not a lost stream`() =
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            ready()
+            stall()
+            advanceTimeBy(20_000)
+            ready()
+            advanceTimeBy(20_000)
+            engine.pause()
+            stall()
+            advanceTimeBy(120_000)
+            runCurrent()
+
+            assertNull(model.state.value.error)
+            assertEquals(0, engine.releases)
+        }
+
+    @Test
+    fun `picking an audio track opens the stream again with it, and prefers its language from then on`() =
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            assertEquals("fr", relay.audioLanguage)
+            val english = AudioOption("English", "en", isDefault = true)
+            val spanish = AudioOption("Español", "es")
+            relay.onAudios!!.invoke(listOf(english, spanish), "English")
+            runCurrent()
+            assertEquals("English", model.audios.value.selected)
+
+            engine.positionMs = 7_000L
+            model.selectAudio(spanish)
+
+            assertEquals("Español", relay.audioName)
+            assertEquals("es", relay.audioLanguage)
+            assertEquals(7_000L, engine.opened.last().positionMs)
+        }
+
+    @Test
+    fun `a stream reopened or failed is not said to be playing`() =
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            relay.onQualities!!.invoke(listOf(1080, 720))
+            runCurrent()
+            engine.listener!!.onPlaying(true, pausedByViewer = false)
+            assertTrue(model.state.value.isPlaying)
+
+            engine.positionMs = 3_000L
+            model.selectQuality(720)
+            assertEquals(false, model.state.value.isPlaying)
+
+            engine.listener!!.onPlaying(true, pausedByViewer = false)
+            engine.listener!!.onError(EngineFailure.CODEC.errorCode)
+            assertEquals(false, model.state.value.isPlaying)
+        }
+
+    @Test
+    fun `nothing is reopened behind an error message`() {
+        play(PlaybackRequest(movie, null, null, source())) { model ->
+            advanceTimeBy(31_000)
+            runCurrent()
+            assertNotNull(model.state.value.error)
+            engine.positionMs = 1_000L
+            val opened = engine.opened.size
+
+            model.selectQuality(720)
+            model.selectAudio(AudioOption("Español", "es"))
+
+            assertEquals(opened, engine.opened.size)
+        }
+    }
+
+    @Test
+    fun `an audio track picked on one source is not asked of another by its name`() {
+        val other = source().copy(id = "two", label = "two", url = "https://test.example/two.m3u8")
+        play(PlaybackRequest(movie, null, null, source(), alternatives = listOf(other))) { model ->
+            engine.positionMs = 1_000L
+            model.selectAudio(AudioOption("Audio 2", null))
+            assertEquals("Audio 2", relay.audioName)
+
+            model.switchSource(other)
+            runCurrent()
+
+            assertNull(relay.audioName)
+        }
+    }
+
+    @Test
+    fun `a picked audio track is asked for again on its source, whose link may have been renewed`() {
+        val other = source().copy(id = "two", label = "two", url = "https://test.example/two.m3u8")
+        play(PlaybackRequest(movie, null, null, source(), alternatives = listOf(other))) { model ->
+            engine.positionMs = 1_000L
+            model.selectAudio(AudioOption("Audio 2", null))
+            model.switchSource(other)
+            runCurrent()
+
+            model.switchSource(source().copy(url = "https://test.example/renewed.m3u8"))
+            runCurrent()
+
+            assertEquals("Audio 2", relay.audioName)
         }
     }
 }
