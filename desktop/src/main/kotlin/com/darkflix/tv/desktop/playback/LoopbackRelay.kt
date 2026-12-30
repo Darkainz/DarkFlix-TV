@@ -1,5 +1,6 @@
 package com.darkflix.tv.desktop.playback
 
+import com.darkflix.tv.playback.VidzyToken
 import com.darkflix.tv.core.SafeDns
 import com.darkflix.tv.core.isPrivateOrLocalHost
 import com.sun.net.httpserver.HttpExchange
@@ -40,6 +41,8 @@ class LoopbackRelay internal constructor(
     guardDns: (Dns) -> Dns,
     private val maxEntries: Int,
     private val maxPlaylistBytes: Long,
+    /** Gives a playlist's address the token of the playlist that names it. */
+    private val carryToken: (HttpUrl, HttpUrl) -> HttpUrl = VidzyToken::carry,
 ) : StreamRelay, AutoCloseable {
 
     constructor(client: OkHttpClient) : this(
@@ -267,7 +270,7 @@ class LoopbackRelay internal constructor(
                 if (isPlaylist(source)) {
                     if (status != 200 || source.request(maxPlaylistBytes + 1)) throw IOException("Refused playlist.")
                     val text = source.readUtf8()
-                    val bytes = rewrite(text, response.request.url, entry).toByteArray()
+                    val bytes = rewrite(text, carryToken(response.request.url, entry.url), entry).toByteArray()
                     exchange.responseHeaders.set("Content-Type", "application/vnd.apple.mpegurl")
                     started = true
                     if (exchange.requestMethod == "HEAD") {
@@ -391,7 +394,7 @@ class LoopbackRelay internal constructor(
         var count = 0
         fun local(url: HttpUrl, extension: String): String {
             if (++count > maxEntries) throw IOException("Too many playlist entries.")
-            return addChild(parent, url, extension) ?: throw IOException("Entry forgotten.")
+            return addChild(parent, carryToken(url, base), extension) ?: throw IOException("Entry forgotten.")
         }
 
         val out = StringBuilder()
