@@ -311,7 +311,7 @@ button[aria-selected='true'] {
   flex-direction: column;
 }
 
-@media (max-width: 26rem) {
+@media (max-width: 34rem) {
   .header-row .brand {
     font-size: 1.05rem;
     letter-spacing: 0.2em;

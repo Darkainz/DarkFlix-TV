@@ -279,6 +279,16 @@ for (const [width, height] of [
   });
 }
 
+test('keeps the header on one line', async ({ page }) => {
+  await github(page, []);
+  for (let width = 360; width <= 1600; width += 20) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width === 360) await page.goto('/?3d=off');
+    const height = await page.locator('.site-header').evaluate((header) => (header as HTMLElement).offsetHeight);
+    expect(height, `${width}px`).toBeLessThan(80);
+  }
+});
+
 test('ships the licences of what it bundles', async ({ page }) => {
   await github(page, []);
   await page.goto('/?3d=off');
