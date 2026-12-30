@@ -30,7 +30,11 @@ data class PanelGroup(
     val current: Boolean,
 )
 
-/** Builds what the panel shows. Neither the groups nor their entries move with the order of arrival. */
+/**
+ * Builds what the panel shows. The providers with players come first, the current one ahead, then those
+ * still searched, then those with nothing; otherwise neither the groups nor their entries move with the
+ * order of arrival.
+ */
 object PanelModel {
 
     fun groups(
@@ -66,7 +70,13 @@ object PanelModel {
                     ?.let { SourcePick.reason(it, preference, memory, playedHeight) },
                 current = current.providerId == id,
             )
-        }
+        }.sortedBy(::rank)
+    }
+
+    private fun rank(group: PanelGroup): Int = when {
+        group.entries.isNotEmpty() -> if (group.current) 0 else 1
+        group.status == PanelStatus.SEARCHING -> 2
+        else -> 3
     }
 
     private fun shortName(source: StreamSource, providerName: String) = source.label.removePrefix("$providerName · ")

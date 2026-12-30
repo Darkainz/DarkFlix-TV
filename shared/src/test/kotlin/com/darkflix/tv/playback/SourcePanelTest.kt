@@ -75,16 +75,32 @@ class SourcePanelTest {
             failed = setOf("d"),
         )
 
+        assertEquals(listOf("a", "e", "b", "c", "d"), groups.map { it.providerId })
         assertEquals(
-            listOf(PanelStatus.SEARCHING, PanelStatus.SEARCHING, PanelStatus.EMPTY, PanelStatus.FAILED, PanelStatus.READY),
+            listOf(PanelStatus.SEARCHING, PanelStatus.READY, PanelStatus.SEARCHING, PanelStatus.EMPTY, PanelStatus.FAILED),
             groups.map { it.status },
         )
         // What is already known stays listed while its provider is asked again.
         assertEquals(1, groups[0].entries.size)
         // Nothing playable: listed, with nothing to pick automatically.
-        assertNull(groups[4].auto)
-        assertNull(groups[4].reason)
         assertNull(groups[1].auto)
+        assertNull(groups[1].reason)
+        assertNull(groups[2].auto)
+    }
+
+    @Test
+    fun `providers with players come first, the current one before the others`() {
+        val playing = source("d", "one")
+
+        val groups = groups(
+            listOf(playing, source("c", "x")),
+            current = playing,
+            providers = listOf("a", "b", "c", "d", "e"),
+            pending = setOf("b"),
+            failed = setOf("e"),
+        )
+
+        assertEquals(listOf("d", "c", "b", "a", "e"), groups.map { it.providerId })
     }
 
     @Test
@@ -93,6 +109,6 @@ class SourcePanelTest {
 
         val groups = groups(listOf(playing), current = playing, providers = listOf("a"))
 
-        assertEquals(listOf("a", "z"), groups.map { it.providerId })
+        assertEquals(listOf("z", "a"), groups.map { it.providerId })
     }
 }
