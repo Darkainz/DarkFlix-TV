@@ -48,6 +48,11 @@ class DownloadRepository(
     private val skipTimesSource: SkipTimesSource = SkipTimesSource.None,
     /** How long a film/series probe waits for slower providers once a usable source is probed. */
     private val probeGraceMillis: Long = DEFAULT_PROBE_GRACE_MILLIS,
+    /**
+     * Providers used to get a fresh link when a failed download is retried. Null keeps the stored
+     * source (tests and platforms without streaming providers).
+     */
+    private val providerManager: ProviderManager? = null,
 ) {
     @Volatile
     private var engine: DownloadEngine = DownloadEngine.None
@@ -366,14 +371,83 @@ class DownloadRepository(
         return EnqueueResult.Queued(id)
     }
 
-    /** Queues a failed download again. */
+    /**
+     * Queues a failed download again. When streaming providers are available, the source is resolved
+     * freshly first: signed links expire and hosts rotate them, so replaying the stored URL would fail
+     * again. The same language and resolution are kept, preferring another reader/URL over the one
+     * that failed. Falls back to the stored source when no fresh candidate can be found.
+     */
     suspend fun retry(id: String) {
         val row = dao.download(id) ?: return
         if (row.status == DownloadStatus.COMPLETED.name) return
         val payload = decodePayload(row.payload) ?: return
+        val manager = providerManager
+        val refreshed = if (manager != null) {
+            attempt { freshPayload(payload, manager, failedUrl = payload.source.url) }
+        } else {
+            null
+        }
+        val chosen = refreshed ?: payload
+        val source = chosen.source
         val now = clock()
-        dao.updateStatus(id, DownloadStatus.QUEUED.name, 0L, -1L, 0, null, now)
-        engine.enqueue(payload.toDownloadTask(row.id))
+        val encoded = json.encodeToString(DownloadPayload.serializer(), chosen)
+        val updated = row.copy(
+            qualityLabel = source.qualityLabel?.takeIf { it.isNotBlank() } ?: row.qualityLabel,
+            status = DownloadStatus.QUEUED.name,
+            bytesDownloaded = 0L,
+            totalBytes = -1L,
+            percentDownloaded = 0,
+            errorMessage = null,
+            payload = encoded,
+            updatedAt = now,
+        )
+        dao.upsert(updated)
+        engine.enqueue(chosen.toDownloadTask(row.id))
+    }
+
+    /** Same title/episode with a freshly resolved source at the stored language and quality. */
+    private suspend fun freshPayload(
+        payload: DownloadPayload,
+        manager: ProviderManager,
+        failedUrl: String,
+    ): DownloadPayload? {
+        val probe = probe(payload.media, payload.season, payload.episode, manager)
+        if (probe.isEmpty) return null
+        val language = payload.source.language
+        val pool = probe.candidatesFor(language).filter { !it.pending }
+        if (pool.isEmpty()) return null
+        val quality = DownloadQuality(SourceRanking.qualityHeight(payload.source.qualityLabel).takeIf { it > 0 })
+        val selected = selectRefreshCandidate(pool, quality, failedUrl) ?: return null
+        val source = selected.source.copy(
+            qualityLabel = selected.qualityLabel ?: selected.source.qualityLabel,
+        )
+        return payload.copy(source = source)
+    }
+
+    /**
+     * Picks the closest candidate to [quality] like [DownloadProbe.select]; when another URL exists
+     * (fresh link or another reader of the same language), it is preferred over [failedUrl].
+     */
+    private fun selectRefreshCandidate(
+        pool: List<DownloadCandidate>,
+        quality: DownloadQuality,
+        failedUrl: String,
+    ): DownloadCandidate? {
+        fun pick(candidates: List<DownloadCandidate>): DownloadCandidate? {
+            if (candidates.isEmpty()) return null
+            val best = candidates.first()
+            val target = quality.height ?: return best
+            val heights = candidates.flatMap { it.availableHeights }.distinct()
+            val chosenHeight = when {
+                target in heights -> target
+                else -> heights.filter { it in 1 until target }.maxOrNull()
+                    ?: heights.filter { it > target }.minOrNull()
+            } ?: return best
+            return candidates.firstOrNull { chosenHeight in it.availableHeights }
+                ?: candidates.firstOrNull { it.height == chosenHeight }
+                ?: best
+        }
+        return pick(pool.filter { it.source.url != failedUrl }) ?: pick(pool)
     }
 
     /** Pauses an active download; the engine reports the PAUSED state back. */

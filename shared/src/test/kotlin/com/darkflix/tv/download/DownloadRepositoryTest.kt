@@ -374,6 +374,77 @@ class DownloadRepositoryTest {
         assertNull(repo.item(film.id))
     }
 
+    @Test
+    fun `retry resolves a fresh source at the stored language and quality and prefers another reader`() = runTest {
+        var streams = listOf(source("a", "r1", language = "VF", quality = "480p"))
+        val fake = FakeStreamProvider("a", streamsFor = { streams })
+        val manager = managerOf(fake)
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(show, s1, s1.episodes[0], DownloadQuality.P480, manager) as EnqueueResult.Queued
+        assertEquals("https://a.example/r1.m3u8?resolved", engine.enqueued.single().url)
+
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "Erreur serveur (500)")
+        streams = listOf(
+            source("a", "r1", language = "VF", quality = "480p"),
+            source("a", "r2", language = "VF", quality = "480p"),
+        )
+        repo.retry(queued.id)
+
+        val item = repo.item(queued.id)!!
+        assertEquals(DownloadStatus.QUEUED, item.status)
+        assertEquals("VF", item.language)
+        val task = engine.enqueued.last()
+        assertEquals("https://a.example/r2.m3u8?resolved", task.url)
+        assertEquals(480, task.height)
+
+        // The fresh source is stored in the payload for offline playback.
+        repo.updateFromEngine(queued.id, DownloadStatus.COMPLETED, 10L, 10L, null)
+        assertEquals("https://a.example/r2.m3u8?resolved", repo.playbackRequest(queued.id, 0L)!!.source.url)
+    }
+
+    @Test
+    fun `retry resolves the same reader again to get a new signed link`() = runTest {
+        var generation = 0
+        val embed = source("a", "embed", language = "VOSTFR", kind = StreamKind.WEB_EMBED)
+        val fake = ResolvingProvider(
+            streamsFor = { listOf(embed) },
+            resolver = {
+                generation++
+                ProviderResult.Success(
+                    source("a", "hls-$generation", language = "VOSTFR", quality = "720p")
+                        .copy(url = "https://a.example/live-$generation.m3u8", resolverKey = null),
+                )
+            },
+        )
+        val manager = managerOf(fake)
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        assertEquals("https://a.example/live-1.m3u8", engine.enqueued.single().url)
+
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "Erreur serveur (500)")
+        repo.retry(queued.id)
+
+        assertEquals("https://a.example/live-2.m3u8", engine.enqueued.last().url)
+        repo.updateFromEngine(queued.id, DownloadStatus.COMPLETED, 1L, 1L, null)
+        assertEquals("https://a.example/live-2.m3u8", repo.playbackRequest(queued.id, 0L)!!.source.url)
+    }
+
+    @Test
+    fun `retry falls back to the stored source when providers find nothing`() = runTest {
+        var streams = listOf(source("a", "r1", language = "VF", quality = "720p"))
+        val fake = FakeStreamProvider("a", streamsFor = { streams })
+        val manager = managerOf(fake)
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "Erreur")
+
+        streams = emptyList()
+        repo.retry(queued.id)
+
+        assertEquals(DownloadStatus.QUEUED, repo.item(queued.id)!!.status)
+        assertEquals(engine.enqueued[0], engine.enqueued[1])
+    }
+
     /** Provider whose embeds resolve to a different stream; records stream requests. */
     private class ResolvingProvider(
         private val streamsFor: (StreamRequest) -> List<StreamSource>,

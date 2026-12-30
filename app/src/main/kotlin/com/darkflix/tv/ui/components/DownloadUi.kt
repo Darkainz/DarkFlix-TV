@@ -7,13 +7,21 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,8 +46,14 @@ import com.darkflix.tv.core.NoticeCenter
 import com.darkflix.tv.download.DownloadQuality
 import com.darkflix.tv.download.DownloadQualityUiState
 import com.darkflix.tv.download.DownloadStatus
+import com.darkflix.tv.ui.theme.Bone
+import com.darkflix.tv.ui.theme.BoneSoft
+import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixShapes
 import com.darkflix.tv.ui.theme.Ember
+import com.darkflix.tv.ui.theme.Glass08
+import com.darkflix.tv.ui.theme.Glass10
+import com.darkflix.tv.ui.theme.Glass15
 import com.darkflix.tv.ui.theme.Mist
 import com.darkflix.tv.ui.theme.OnEmber
 import com.darkflix.tv.ui.theme.Success
@@ -59,10 +73,14 @@ fun downloadStatusLabel(status: DownloadStatus): String = stringResource(
 
 /**
  * Asks in which language and quality to keep a film, a season or the picked episodes offline. While
- * the providers are probed it shows a loading line; afterwards the user explicitly picks one of the
- * available language tracks (the last saved preference is preselected), then one of the real heights
- * advertised for that language. When providers gave no language at all, only resolutions are listed.
+ * the providers are probed it shows a loading panel; afterwards the user explicitly picks one of the
+ * available language tracks (the last saved preference is preselected) and one of the real heights
+ * advertised for that language, then confirms with the button. When providers gave no language at
+ * all, only resolutions are listed. For episodes lacking the chosen language, a dedicated step
+ * asks their fallback language before confirming. An outside press or Back never dismisses the
+ * dialog: only "Annuler" or "Confirmer" closes it.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DownloadQualityDialog(
     state: DownloadQualityUiState,
@@ -70,84 +88,272 @@ fun DownloadQualityDialog(
     onSelect: (DownloadQuality) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    DarkFlixDialog(title = stringResource(R.string.download_quality_title), onDismiss = onDismiss) {
+    var selectedMissing by remember(state.missingLanguageEpisodes, state.missingLanguageOptions) {
+        mutableStateOf<String?>(null)
+    }
+    var selectedQuality by remember { mutableStateOf<DownloadQuality?>(null) }
+    LaunchedEffect(state.options) {
+        if (state.options.isEmpty()) {
+            selectedQuality = null
+        } else if (selectedQuality == null || state.options.none { it.height == selectedQuality?.height }) {
+            selectedQuality = state.options.first()
+        }
+    }
+    val askingMissing = state.askingMissingLanguage
+    val canConfirm = when {
+        state.preparing -> false
+        askingMissing -> selectedMissing != null
+        state.needsLanguage -> false
+        else -> selectedQuality != null && state.options.any { it.height == selectedQuality?.height }
+    }
+
+    DarkFlixDialog(
+        title = stringResource(R.string.download_quality_title),
+        onDismiss = onDismiss,
+        dismissOnBackPress = false,
+        dismissOnClickOutside = false,
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.preparing) {
-                DialogLoadingLine(stringResource(R.string.download_quality_probing))
-            } else if (state.askingMissingLanguage) {
-                val episodeLabels = mutableListOf<String>()
-                for (number in state.missingLanguageEpisodes) {
-                    episodeLabels += stringResource(R.string.episode_short, number)
-                }
-                val episodes = episodeLabels.joinToString(", ")
-                Text(
-                    text = stringResource(R.string.download_language_missing_title, episodes),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Mist,
+            Text(
+                text = stringResource(R.string.download_dialog_eyebrow).uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Ember,
+            )
+            when {
+                state.preparing -> DownloadDialogLoadingPanel(
+                    title = stringResource(R.string.download_quality_probing),
+                    hint = stringResource(R.string.download_quality_probing_hint),
                 )
-                Text(
-                    text = stringResource(R.string.download_language_missing_hint),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Mist,
+                askingMissing -> MissingLanguageSection(
+                    state = state,
+                    selected = selectedMissing,
+                    onSelect = { selectedMissing = it },
                 )
-                state.missingLanguageOptions.forEach { language ->
-                    DarkFlixButton(
-                        text = language,
-                        onClick = { onLanguage(language) },
-                        style = DarkFlixButtonStyle.Secondary,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                if (state.languages.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.download_language_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Mist,
-                    )
-                    state.languages.forEach { language ->
-                        val selected = state.selectedLanguage?.equals(language, ignoreCase = true) == true
-                        DarkFlixButton(
-                            text = if (selected) "✓ $language" else language,
-                            onClick = { onLanguage(language) },
-                            style = if (selected) DarkFlixButtonStyle.Primary else DarkFlixButtonStyle.Secondary,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                else -> {
+                    if (state.languages.isNotEmpty()) {
+                        DownloadDialogSection(
+                            title = stringResource(R.string.download_language_title),
+                            hint = if (state.needsLanguage) stringResource(R.string.download_language_hint) else null,
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                state.languages.forEach { language ->
+                                    val selected = state.selectedLanguage?.equals(language, ignoreCase = true) == true
+                                    DarkFlixChip(
+                                        text = language,
+                                        selected = selected,
+                                        onClick = { if (!selected) onLanguage(language) },
+                                    )
+                                }
+                            }
+                        }
                     }
-                    if (state.needsLanguage) {
-                        Text(
-                            text = stringResource(R.string.download_language_hint),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Mist,
-                        )
-                    }
-                }
-                if (!state.needsLanguage) {
-                    if (state.options.isNotEmpty() || state.probingQuality) {
-                        Text(
-                            text = stringResource(R.string.download_quality_label),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Mist,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    state.options.forEachIndexed { index, quality ->
-                        DarkFlixButton(
-                            text = quality.label,
-                            onClick = { onSelect(quality) },
-                            style = if (index == 0) DarkFlixButtonStyle.Primary else DarkFlixButtonStyle.Secondary,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (state.probingQuality) {
-                        DialogLoadingLine(stringResource(R.string.download_quality_resolutions))
+                    if (!state.needsLanguage) {
+                        DownloadDialogSection(
+                            title = stringResource(R.string.download_quality_label),
+                            hint = if (state.options.isNotEmpty()) {
+                                stringResource(R.string.download_dialog_choose_quality_hint)
+                            } else {
+                                null
+                            },
+                        ) {
+                            state.options.forEachIndexed { index, quality ->
+                                DownloadQualityOption(
+                                    quality = quality,
+                                    selected = selectedQuality?.height == quality.height,
+                                    recommended = index == 0,
+                                    onClick = { selectedQuality = quality },
+                                )
+                            }
+                            if (state.probingQuality) {
+                                DialogLoadingLine(stringResource(R.string.download_quality_resolutions))
+                            }
+                        }
                     }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DarkFlixButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = onDismiss,
+                )
+                DarkFlixButton(
+                    text = stringResource(R.string.download_confirm),
+                    onClick = {
+                        if (askingMissing) {
+                            selectedMissing?.let(onLanguage)
+                        } else {
+                            selectedQuality?.let(onSelect)
+                        }
+                    },
+                    style = DarkFlixButtonStyle.Primary,
+                    enabled = canConfirm,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun DownloadDialogSection(
+    title: String,
+    hint: String? = null,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = BoneSoft,
+        )
+        if (hint != null) {
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelMedium,
+                color = Mist,
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun MissingLanguageSection(
+    state: DownloadQualityUiState,
+    selected: String?,
+    onSelect: (String) -> Unit,
+) {
+    val episodeLabels = state.missingLanguageEpisodes.map { number ->
+        stringResource(R.string.episode_short, number)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = stringResource(R.string.download_language_missing_header).uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Ember,
+            )
+            Text(
+                text = stringResource(R.string.download_language_missing_title, episodeLabels.joinToString(", ")),
+                style = MaterialTheme.typography.titleMedium,
+                color = Bone,
+            )
+            Text(
+                text = stringResource(R.string.download_language_missing_hint),
+                style = MaterialTheme.typography.labelMedium,
+                color = Mist,
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            state.missingLanguageOptions.forEach { language ->
+                DarkFlixChip(
+                    text = language,
+                    selected = selected == language,
+                    onClick = { onSelect(language) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadQualityOption(
+    quality: DownloadQuality,
+    selected: Boolean,
+    recommended: Boolean,
+    onClick: () -> Unit,
+) {
+    DarkFlixCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = DarkFlixShapes.Card,
+        focusedScale = DarkFlixFocus.CardScale,
+        containerColor = if (selected) Ember.copy(alpha = 0.16f) else Glass08,
+        focusedContainerColor = if (selected) Ember.copy(alpha = 0.24f) else Glass15,
+        baseRingWidth = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Ember else Glass10),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = OnEmber,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = quality.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Bone,
+                )
+                if (quality.height == null) {
+                    Text(
+                        text = stringResource(R.string.download_quality_best_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Mist,
+                    )
+                }
+            }
+            if (recommended) {
+                DarkFlixBadge(
+                    text = stringResource(R.string.download_quality_recommended),
+                    containerColor = Ember,
+                    contentColor = OnEmber,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadDialogLoadingPanel(title: String, hint: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DarkFlixShapes.Card)
+            .background(Glass08)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        DialogLoadingLine(title)
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.labelMedium,
+            color = Mist,
+        )
     }
 }
 

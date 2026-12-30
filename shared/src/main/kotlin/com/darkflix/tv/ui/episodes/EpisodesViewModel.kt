@@ -214,6 +214,17 @@ class EpisodesViewModel(
         }
     }
 
+    /** Selects every loaded episode of the season, or clears them all when they already are. */
+    fun toggleSelectAll() {
+        val loaded = selectedEpisodesLoaded().orEmpty()
+        selection.update { current ->
+            if (!current.mode || loaded.isEmpty()) return@update current
+            val allIds = loaded.map { it.id }.toSet()
+            val next = if (allIds.all { it in current.selected }) emptySet() else allIds
+            current.copy(selected = next, message = null)
+        }
+    }
+
     /** Probes every provider for the selected season, then opens the quality dialog. */
     fun requestSeasonDownload() {
         val episodes = selectedEpisodesLoaded() ?: return

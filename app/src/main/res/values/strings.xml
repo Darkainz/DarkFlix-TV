@@ -562,7 +562,9 @@
     <string name="pc_update_installing_slow">L’installation prend plus de temps que prévu. Tu peux continuer à utiliser DarkFlix : il redémarrera si elle réussit, sinon tu pourras réessayer dans quelques minutes.</string>
     <string name="pc_update_installing_short">Installation…</string>
     <string name="library_empty_downloads">Les films et épisodes téléchargés apparaîtront ici.</string>
-    <string name="download_quality_title">Choisir la qualité</string>
+    <string name="download_quality_title">Options de téléchargement</string>
+    <string name="download_dialog_eyebrow">Téléchargement</string>
+    <string name="download_confirm">Confirmer</string>
     <string name="download_quality_best">Meilleure disponible</string>
     <string name="download_no_source">Aucune source téléchargeable pour ce titre.</string>
     <string name="download_season">Télécharger la saison</string>
@@ -582,12 +584,24 @@
     <string name="download_remove_title">Supprimer le téléchargement ?</string>
     <string name="download_remove_message">« %1$s » sera supprimé de cet appareil.</string>
     <string name="download_quality_probing">Recherche des sources disponibles…</string>
+    <string name="download_quality_probing_hint">Analyse des langues et des résolutions proposées…</string>
     <string name="download_quality_resolutions">Recherche des qualités disponibles…</string>
     <string name="download_language_title">Choisir la langue</string>
     <string name="download_language_hint">Sélectionnez une langue pour voir les qualités disponibles.</string>
-    <string name="download_language_missing_title">Langue pour les épisodes %1$s</string>
-    <string name="download_language_missing_hint">Ces épisodes ne proposent pas la langue choisie. Sélectionnez celle à télécharger pour eux.</string>
+    <string name="download_language_missing_header">Langue manquante</string>
+    <string name="download_language_missing_title">Épisodes concernés : %1$s</string>
+    <string name="download_language_missing_hint">Ces épisodes ne proposent pas la langue choisie. Choisissez celle à télécharger pour eux, puis confirmez.</string>
     <string name="download_quality_label">Qualité</string>
+    <string name="download_quality_best_hint">Qualité maximale proposée par la source</string>
+    <string name="download_quality_recommended">Recommandé</string>
+    <string name="download_dialog_choose_quality_hint">Choisissez une qualité pour lancer le téléchargement.</string>
+    <string name="download_selection_title">Sélection des épisodes</string>
+    <string name="download_select_all">Tout sélectionner</string>
+    <string name="download_deselect_all">Tout désélectionner</string>
+    <string name="download_failed_network">Connexion à la source interrompue. Vérifiez votre réseau puis réessayez.</string>
+    <string name="download_failed_expired">Le lien de la source a expiré. Réessayez pour en obtenir un nouveau.</string>
+    <string name="download_failed_server">Le serveur de la source est indisponible (HTTP %1$d).</string>
+    <string name="download_failed_http">La source a refusé la requête (HTTP %1$d).</string>
     <string name="download_language_unavailable">Cette langue n’est plus disponible pour ce titre.</string>
     <string name="download_started">Téléchargement lancé</string>
     <string name="download_started_many">Téléchargements lancés : %1$d</string>
@@ -612,4 +626,8 @@
     <string name="downloads_title_queued">En attente</string>
     <string name="downloads_title_paused">En pause</string>
     <string name="downloads_title_failed">Échec</string>
+    <plurals name="download_selected_count">
+        <item quantity="one">%1$d épisode sélectionné</item>
+        <item quantity="other">%1$d épisodes sélectionnés</item>
+    </plurals>
 </resources>

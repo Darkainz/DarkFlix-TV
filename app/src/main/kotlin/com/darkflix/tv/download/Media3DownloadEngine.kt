@@ -9,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
@@ -27,8 +28,11 @@ import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.playback.ImageUnframingDataSource
 import com.darkflix.tv.playback.StreamMedia
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
@@ -36,6 +40,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
 import java.net.ConnectException
 import java.net.UnknownHostException
 import java.util.concurrent.Executor
@@ -118,6 +123,10 @@ internal class Media3DownloadEngine(
 
     override fun enqueue(task: DownloadTask) {
         onMain {
+            // A new task (or a manual retry) starts a fresh automatic-retry budget; an automatic
+            // retry keeps its count so a hopeless download stops after the planned attempts.
+            if (task.id !in autoRetryIds) retryAttempts.remove(task.id)
+            pendingRetries.remove(task.id)?.cancel()
             val request = DownloadRequest.Builder(task.id, Uri.parse(task.url))
                 .setMimeType(StreamMedia.mimeTypeFor(task.kind))
                 .setData(encodeRequestData(RequestData(task.headers, task.height)))
@@ -127,7 +136,11 @@ internal class Media3DownloadEngine(
     }
 
     override fun remove(id: String) {
-        onMain { downloadManager.removeDownload(id) }
+        onMain {
+            pendingRetries.remove(id)?.cancel()
+            retryAttempts.remove(id)
+            downloadManager.removeDownload(id)
+        }
     }
 
     override fun pause(id: String) {
@@ -222,9 +235,57 @@ internal class Media3DownloadEngine(
             TAG,
             "changed state=${snapshot.status} bytes=${snapshot.bytesDownloaded} total=${snapshot.totalBytes} " +
                 "percent=${snapshot.percent} reason=${download.failureReason} " +
-                "exception=${finalException?.javaClass?.simpleName}",
+                "exception=${finalException?.javaClass?.simpleName} message=${finalException?.message}",
         )
         applicationScope.launch(writeDispatcher) { writeSnapshot(snapshot, error) }
+        when (snapshot.status) {
+            DownloadStatus.FAILED -> scheduleAutoRetry(download.request.id, finalException)
+            DownloadStatus.DOWNLOADING, DownloadStatus.COMPLETED -> {
+                retryAttempts.remove(download.request.id)
+                pendingRetries.remove(download.request.id)?.cancel()
+            }
+            else -> Unit
+        }
+    }
+
+    /**
+     * A host that refused a link (5xx, expired signature) or a connection cut is retried a couple
+     * of times with a fresh link, so a transient outage does not leave the download failed. The
+     * delay lets a flaky host or the network come back; the user can still retry manually.
+     */
+    private fun scheduleAutoRetry(id: String, error: Exception?) {
+        if (!isTransient(error)) return
+        if (pendingRetries[id]?.isActive == true) return
+        val attempt = retryAttempts[id] ?: 0
+        if (attempt >= AUTO_RETRY_DELAYS_MS.size) return
+        val wait = AUTO_RETRY_DELAYS_MS[attempt]
+        retryAttempts[id] = attempt + 1
+        Log.i(TAG, "auto retry ${attempt + 1}/${AUTO_RETRY_DELAYS_MS.size} in ${wait}ms")
+        pendingRetries[id] = applicationScope.launch {
+            delay(wait)
+            onMain {
+                pendingRetries.remove(id)
+                autoRetryIds += id
+            }
+            try {
+                repository.retry(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "auto retry failed: ${failure.javaClass.simpleName}: ${failure.message}")
+            } finally {
+                onMain { autoRetryIds -= id }
+            }
+        }
+    }
+
+    private fun isTransient(error: Exception?): Boolean = when (error) {
+        is HttpDataSource.InvalidResponseCodeException -> {
+            val code = error.responseCode
+            code in 500..599 || code == 401 || code == 403 || code == 408 || code == 410 || code == 429
+        }
+        is IOException -> true
+        else -> false
     }
 
     override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
@@ -325,15 +386,29 @@ internal class Media3DownloadEngine(
         else -> DownloadStatus.FAILED
     }
 
-    private fun failureMessage(finalException: Exception?): String {
-        val key = when (finalException) {
-            is UnknownHostException, is ConnectException -> Texts.error_network
-            else -> Texts.download_failed_generic
+    private fun failureMessage(finalException: Exception?): String = when (finalException) {
+        is UnknownHostException, is ConnectException -> AppStrings.get(Texts.download_failed_network)
+        is HttpDataSource.InvalidResponseCodeException -> {
+            val code = finalException.responseCode
+            when {
+                code == 401 || code == 403 || code == 404 || code == 410 ->
+                    AppStrings.get(Texts.download_failed_expired)
+                code >= 500 -> AppStrings.get(Texts.download_failed_server, code)
+                else -> AppStrings.get(Texts.download_failed_http, code)
+            }
         }
-        return AppStrings.get(key)
+        is IOException -> AppStrings.get(Texts.download_failed_network)
+        else -> AppStrings.get(Texts.download_failed_generic)
     }
 
+    /** Automatic retries still represented as failed to the user while a fresh link is resolved. */
+    private val retryAttempts = mutableMapOf<String, Int>()
+    private val pendingRetries = mutableMapOf<String, Job>()
+    private val autoRetryIds = mutableSetOf<String>()
+
     private companion object {
+        /** Waits before each automatic retry with a freshly resolved link. */
+        val AUTO_RETRY_DELAYS_MS = longArrayOf(2_000L, 6_000L, 15_000L)
         /** Stop reason of a download paused by the user from the app. */
         const val STOP_REASON_PAUSED_BY_APP = 1
         const val TAG = "DarkFlixDownload"

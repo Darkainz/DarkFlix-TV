@@ -46,15 +46,27 @@ import com.darkflix.tv.ui.theme.Glass15
 import com.darkflix.tv.ui.theme.Umbra
 import kotlinx.coroutines.launch
 
-/** Base dialog: dark rounded panel, title, content. Back dismisses it. */
+/**
+ * Base dialog: dark rounded panel, title, content. Back dismisses it unless [dismissOnBackPress]
+ * is false; an outside press or Back only reaches [onDismiss] when the matching flag is true.
+ */
 @Composable
 fun DarkFlixDialog(
     title: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    dismissOnBackPress: Boolean = true,
+    dismissOnClickOutside: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = dismissOnBackPress,
+            dismissOnClickOutside = dismissOnClickOutside,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
         Column(
             modifier = modifier
                 .width(640.dp)

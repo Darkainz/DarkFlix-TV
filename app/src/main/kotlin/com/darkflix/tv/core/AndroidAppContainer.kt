@@ -120,6 +120,7 @@ class AndroidAppContainer(context: Context) : AppContainer {
         json = json,
         streamProbe = com.darkflix.tv.download.HttpStreamProbe(httpClient),
         skipTimesSource = com.darkflix.tv.download.AniSkipClient(httpClient, json),
+        providerManager = providerManager,
     )
 
     /** Media3 download stack; its cache is shared with the player for offline playback. */

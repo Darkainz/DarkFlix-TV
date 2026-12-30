@@ -190,6 +190,28 @@ class EpisodesViewModelTest {
     }
 
     @Test
+    fun `select all toggles every loaded episode of the season in selection mode`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = provider()
+        val vm = EpisodesViewModel(show.id, null, testManager(fake), library, DownloadRepository.unavailable())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.toggleSelectAll()
+        assertTrue(vm.uiState.value.selectedEpisodeIds.isEmpty())
+
+        vm.setSelectionMode(true)
+        vm.toggleSelectAll()
+        assertEquals(setOf("s1e1", "s1e2", "s1e3"), vm.uiState.value.selectedEpisodeIds)
+        assertEquals(3, vm.uiState.value.selectedCount)
+
+        vm.toggleSelectAll()
+        assertTrue(vm.uiState.value.selectedEpisodeIds.isEmpty())
+        assertTrue(vm.uiState.value.selectionMode)
+    }
+
+    @Test
     fun `leaving selection mode clears the picked episodes and switching season resets it`() = runTest {
         val library = testLibrary()
         library.remember(show)

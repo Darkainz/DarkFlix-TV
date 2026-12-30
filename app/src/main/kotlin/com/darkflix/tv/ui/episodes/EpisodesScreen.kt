@@ -1,8 +1,10 @@
 package com.darkflix.tv.ui.episodes
 
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.R
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -155,6 +158,7 @@ private fun EpisodesBody(
             onDownloadSelected = onDownloadSelected,
             onToggleSelectionMode = { viewModel.setSelectionMode(!state.selectionMode) },
             onToggleEpisodeSelection = viewModel::toggleSelection,
+            onToggleSelectAll = viewModel::toggleSelectAll,
         )
     }
 }
@@ -170,6 +174,7 @@ private fun EpisodesContent(
     onDownloadSelected: () -> Unit,
     onToggleSelectionMode: () -> Unit,
     onToggleEpisodeSelection: (String) -> Unit,
+    onToggleSelectAll: () -> Unit,
 ) {
     // Above the season states, so the last focused card survives loading and back navigation.
     val focus = rememberFocusMemory()
@@ -189,6 +194,7 @@ private fun EpisodesContent(
             onDownloadSeason = onDownloadSeason,
             onDownloadSelected = onDownloadSelected,
             onToggleSelectionMode = onToggleSelectionMode,
+            onToggleSelectAll = onToggleSelectAll,
         )
         if (state.seasons.size > 1) {
             LazyRow(
@@ -242,8 +248,10 @@ private fun EpisodeDownloadBar(
     onDownloadSeason: () -> Unit,
     onDownloadSelected: () -> Unit,
     onToggleSelectionMode: () -> Unit,
+    onToggleSelectAll: () -> Unit,
 ) {
-    val hasEpisodes = !state.selectedEpisodes.dataOrNull.isNullOrEmpty()
+    val loaded = state.selectedEpisodes.dataOrNull.orEmpty()
+    val hasEpisodes = loaded.isNotEmpty()
     if (!hasEpisodes && state.downloadMessage == null) return
     val phone = LocalFormFactor.current == FormFactor.PHONE
     Column(
@@ -251,20 +259,60 @@ private fun EpisodeDownloadBar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (hasEpisodes) {
-            val buttons: @Composable () -> Unit = {
-                if (state.selectionMode) {
-                    DarkFlixButton(
-                        text = stringResource(R.string.download_selected, state.selectedCount),
-                        onClick = onDownloadSelected,
-                        icon = Icons.Filled.Add,
-                        style = if (state.selectedCount > 0) DarkFlixButtonStyle.Primary else DarkFlixButtonStyle.Secondary,
-                        enabled = state.selectedCount > 0,
-                    )
-                    DarkFlixButton(
-                        text = stringResource(R.string.download_select_cancel),
-                        onClick = onToggleSelectionMode,
-                    )
-                } else {
+            if (state.selectionMode) {
+                val allSelected = loaded.all { it.id in state.selectedEpisodeIds }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DarkFlixShapes.Card)
+                        .background(Glass08)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.download_selection_title).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Ember,
+                        )
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.download_selected_count,
+                                state.selectedCount,
+                                state.selectedCount,
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Bone,
+                        )
+                    }
+                    val buttons: @Composable () -> Unit = {
+                        DarkFlixButton(
+                            text = stringResource(
+                                if (allSelected) R.string.download_deselect_all else R.string.download_select_all,
+                            ),
+                            onClick = onToggleSelectAll,
+                            icon = Icons.Filled.Check,
+                        )
+                        DarkFlixButton(
+                            text = stringResource(R.string.download_selected, state.selectedCount),
+                            onClick = onDownloadSelected,
+                            icon = Icons.Filled.Add,
+                            style = if (state.selectedCount > 0) DarkFlixButtonStyle.Primary else DarkFlixButtonStyle.Secondary,
+                            enabled = state.selectedCount > 0,
+                        )
+                        DarkFlixButton(
+                            text = stringResource(R.string.download_select_cancel),
+                            onClick = onToggleSelectionMode,
+                        )
+                    }
+                    if (phone) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
+                    }
+                }
+            } else {
+                val buttons: @Composable () -> Unit = {
                     DarkFlixButton(
                         text = stringResource(R.string.download_season),
                         onClick = onDownloadSeason,
@@ -276,11 +324,11 @@ private fun EpisodeDownloadBar(
                         icon = Icons.Filled.Check,
                     )
                 }
-            }
-            if (phone) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
+                if (phone) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
+                }
             }
         }
         state.downloadMessage?.let { message ->
@@ -427,18 +475,23 @@ private fun EpisodeCard(
                             .matchParentSize()
                             .background(Color.Black.copy(alpha = 0.45f)),
                     )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .clip(CircleShape)
-                            .background(Ember)
-                            .padding(8.dp),
-                    ) {
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) Ember else Color.Black.copy(alpha = 0.55f))
+                        .border(1.5.dp, if (selected) Ember else Bone.copy(alpha = 0.75f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
                         Icon(
                             imageVector = Icons.Filled.Check,
                             contentDescription = stringResource(R.string.download_select),
                             tint = OnEmber,
-                            modifier = Modifier.width(20.dp).height(20.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -480,7 +533,11 @@ private fun EpisodeCard(
     }
     DarkFlixCard(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = if (selectionMode && selected) {
+            modifier.fillMaxWidth().border(2.dp, Ember, DarkFlixShapes.Card)
+        } else {
+            modifier.fillMaxWidth()
+        },
         focusedScale = if (phone) 1f else DarkFlixFocus.CardScale,
     ) {
         if (phone) {
