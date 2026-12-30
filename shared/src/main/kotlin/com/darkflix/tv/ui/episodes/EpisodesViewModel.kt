@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** Episodes screen state: the title, its seasons, and the episodes of the selected season. */
 data class EpisodesUiState(
@@ -279,18 +281,30 @@ class EpisodesViewModel(
     fun confirmDownload(quality: DownloadQuality) {
         val pending = pendingDownload ?: return
         val dialog = selection.value.dialog ?: return
-        if (pending.probing) {
-            pendingConfirmQuality = quality
-            return
-        }
         if (dialog.preparing || dialog.askingMissingLanguage) return
         val languages = allLanguagesOf(pending)
         val main = dialog.selectedLanguage
         if (languages.isNotEmpty() && main == null) return
+        if (pending.probing) {
+            // Confirm right away when the chosen language already has a resolved candidate for every
+            // probed episode; defer only while the selection itself is still being resolved.
+            val readyNow = pending.episodes.all { episode ->
+                val probe = pending.probes[episode.id]
+                probe == null || probe.languages.isEmpty() ||
+                    (main != null && probe.optionsFor(main).isNotEmpty())
+            }
+            if (!readyNow) {
+                pendingConfirmQuality = quality
+                return
+            }
+        }
         val assigned = mutableMapOf<String, String?>()
         for (episode in pending.episodes) {
-            val probe = pending.probes[episode.id] ?: continue
-            if (probe.languages.isEmpty()) {
+            val probe = pending.probes[episode.id]
+            if (probe == null) {
+                // Episode not probed within the bounded season window: resolve it at enqueue time.
+                assigned[episode.id] = if (languages.isEmpty()) null else main
+            } else if (probe.languages.isEmpty()) {
                 assigned[episode.id] = null
             } else {
                 assigned[episode.id] = episodeAssignedLanguage(episode, pending, main) ?: return
@@ -334,35 +348,53 @@ class EpisodesViewModel(
         pendingDownload = PendingDownload(targets, emptyMap(), clearSelection, probing = true)
         probeJob = viewModelScope.launch {
             val first = targets.first()
-            // Every selected episode is probed in parallel; the first one streams its partial results
-            // so its language is shown as soon as a source is found, before its resolution is read.
-            val firstJob = async {
-                first.id to attempt {
-                    downloads.probe(media, season, first, providerManager) { partial ->
-                        applyPartialProbe(first.id, partial)
+            // Bound concurrency: probing a whole season in parallel saturates provider HTTP pools and the
+            // WebView capture bridge, which used to make tagged VF routes miss their collection window.
+            // A hard overall budget keeps the dialog loading short: episodes still unprobed at the budget
+            // stay selected and are resolved on demand when confirming.
+            kotlinx.coroutines.coroutineScope {
+                val probePermits = Semaphore(MAX_CONCURRENT_EPISODE_PROBES)
+                val jobs = targets.mapIndexed { index, episode ->
+                    async {
+                        probePermits.withPermit {
+                            episode.id to attempt {
+                                if (index == 0) {
+                                    downloads.probe(media, season, episode, providerManager) { partial ->
+                                        applyPartialProbe(first.id, partial)
+                                    }
+                                } else {
+                                    downloads.probe(media, season, episode, providerManager)
+                                }
+                            }.getOrNull()
+                        }
                     }
-                }.getOrNull()
-            }
-            val otherJobs = targets.drop(1).map { episode ->
-                async {
-                    episode.id to attempt { downloads.probe(media, season, episode, providerManager) }.getOrNull()
                 }
-            }
-            for (job in listOf(firstJob) + otherJobs) {
-                val (episodeId, probe) = job.await()
-                val current = pendingDownload ?: return@launch
-                if (probe == null || probe.isEmpty) {
-                    if (current.probing) updatePending(current.copy(probes = current.probes - episodeId))
-                } else {
-                    applyPartialProbe(episodeId, probe)
+                kotlinx.coroutines.withTimeoutOrNull(SEASON_PROBE_TOTAL_MILLIS) {
+                    for (job in jobs) {
+                        val (episodeId, probe) = job.await()
+                        val current = pendingDownload ?: return@withTimeoutOrNull
+                        if (probe != null && !probe.isEmpty) {
+                            applyPartialProbe(episodeId, probe)
+                        } else {
+                            // The final answer is empty: never keep an earlier partial snapshot whose
+                            // candidates are still flagged pending (that froze the spinner forever).
+                            val next = current.copy(probes = current.probes - episodeId)
+                            pendingDownload = next
+                            selection.update { it.copy(dialog = buildDownloadDialog(next) ?: DownloadQualityUiState(preparing = true)) }
+                        }
+                    }
                 }
+                jobs.forEach { it.cancel() }
             }
             val current = pendingDownload ?: return@launch
-            val usable = current.probes.filterValues { !it.isEmpty }
-            val usableEpisodes = current.episodes.filter { it.id in usable }
-            val settled = current.copy(episodes = usableEpisodes, probes = usable, probing = false)
+            // Any snapshot left from an interrupted probe must not keep pending candidates alive.
+            val settledProbes = current.probes.mapNotNull { (id, probe) ->
+                val ready = probe.candidates.filter { !it.pending }
+                if (ready.isEmpty()) null else id to probe.copy(candidates = ready)
+            }.toMap()
+            val settled = current.copy(probes = settledProbes, probing = false)
             val dialog = buildDownloadDialog(settled)
-            if (usableEpisodes.isEmpty() || dialog == null) {
+            if (settled.probes.isEmpty() || dialog == null) {
                 pendingDownload = null
                 pendingConfirmQuality = null
                 selection.update {
@@ -453,14 +485,17 @@ class EpisodesViewModel(
                 missingLanguageOptions = orderLanguages(unassigned.flatMap { (_, probe) -> probe.languages }),
             )
         }
-        val heights = probed.flatMap { (episode, probe) ->
-            probe.optionsFor(episodeAssignedLanguage(episode, pending, main)).mapNotNull { it.height }
-        }.distinct().sortedDescending()
+        val langChoices = probed.flatMap { (episode, probe) ->
+            probe.optionsFor(episodeAssignedLanguage(episode, pending, main))
+        }
+        val heights = langChoices.mapNotNull { it.height }.distinct().sortedDescending()
+        val hasUnknownHeight = langChoices.any { it.unknown }
         return DownloadQualityUiState(
             languages = languages,
             selectedLanguage = main,
-            options = listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) },
-            probingQuality = pending.probing || probed.any { (episode, probe) ->
+            options = listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) } +
+                if (hasUnknownHeight) listOf(DownloadQuality.UNKNOWN) else emptyList(),
+            probingQuality = pending.probing && probed.any { (episode, probe) ->
                 probe.hasPending(episodeAssignedLanguage(episode, pending, main))
             },
         )
@@ -576,6 +611,8 @@ class EpisodesViewModel(
         val MISSING_MESSAGE: String get() = AppStrings.get(Texts.title_missing)
         val SEASONS_ERROR_MESSAGE: String get() = AppStrings.get(Texts.seasons_error)
         private const val STOP_TIMEOUT_MILLIS = 5_000L
+        private const val MAX_CONCURRENT_EPISODE_PROBES = 3
+        private const val SEASON_PROBE_TOTAL_MILLIS = 20_000L
 
         /** First regular season (number > 0), specials only when nothing else exists. */
         fun defaultSeason(seasons: List<Season>): Season = seasons.firstOrNull { it.number > 0 } ?: seasons.first()

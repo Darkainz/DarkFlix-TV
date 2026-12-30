@@ -84,7 +84,9 @@ class StreamBertProvider internal constructor(
                         label = route.source.displayName,
                         url = url,
                         kind = StreamKind.WEB_EMBED,
-                        language = request.season?.language,
+                        // A StreamBert route's audio track is not declared by the embed URL: never copy
+                        // Season.language (whose default is VOSTFR, even on non-anime series).
+                        language = null,
                         navigationAllowedHosts = setOf(route.source.host),
                     )
                 } ?: StreamSource(
@@ -93,7 +95,7 @@ class StreamBertProvider internal constructor(
                     label = route.source.displayName,
                     url = "",
                     kind = StreamKind.WEB_EMBED,
-                    language = request.season?.language,
+                    language = null,
                     unavailabilityReason = route.unavailableReason,
                     navigationAllowedHosts = setOf(route.source.host),
                 )

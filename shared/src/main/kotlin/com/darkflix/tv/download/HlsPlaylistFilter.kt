@@ -10,6 +10,7 @@ package com.darkflix.tv.download
  */
 object HlsPlaylistFilter {
     private val RESOLUTION = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
+    private val BANDWIDTH = Regex("""(?:^|[:,])\s*BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
 
     /**
      * Rewritten playlist, or null when [text] is not a multivariant playlist (a media playlist or
@@ -54,18 +55,22 @@ object HlsPlaylistFilter {
     private fun choose(variants: List<Variant>, targetHeight: Int?): List<Variant> {
         val known = variants.filter { it.height > 0 }
         if (targetHeight == null || targetHeight <= 0) {
-            // BEST: every variant of the highest known height (all of them when none is known).
+            // BEST: one variant at the highest known height (all variants only when none is known).
             val best = known.maxOfOrNull { it.height } ?: return variants
-            return variants.filter { it.height == best }
+            return listOf(bestOf(variants.filter { it.height == best }))
         }
         val exact = variants.filter { it.height == targetHeight }
-        if (exact.isNotEmpty()) return exact
-        val below = known.filter { it.height < targetHeight }.maxByOrNull { it.height }
-        if (below != null) return variants.filter { it.height == below.height }
-        val above = known.filter { it.height > targetHeight }.minByOrNull { it.height }
-        if (above != null) return variants.filter { it.height == above.height }
+        if (exact.isNotEmpty()) return listOf(bestOf(exact))
+        val below = known.filter { it.height < targetHeight }.maxOfOrNull { it.height }
+        if (below != null) return listOf(bestOf(variants.filter { it.height == below }))
+        val above = known.filter { it.height > targetHeight }.minOfOrNull { it.height }
+        if (above != null) return listOf(bestOf(variants.filter { it.height == above }))
         return variants
     }
+
+    private fun bestOf(candidates: List<Variant>): Variant = candidates.maxByOrNull { variant ->
+        BANDWIDTH.find(variant.tags.first())?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    } ?: candidates.first()
 
     private fun heightOf(streamInf: String): Int =
         RESOLUTION.find(streamInf)?.groupValues?.get(2)?.toIntOrNull() ?: 0

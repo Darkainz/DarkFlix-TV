@@ -306,6 +306,74 @@ class DownloadProbeTest {
     }
 
     @Test
+    fun `mixed known and unknown languages expose an explicit Inconnue choice for untagged sources`() = runTest {
+        val a = FakeStreamProvider(
+            "a",
+            streamsFor = {
+                listOf(
+                    direct("a", "vf", quality = "1080p").copy(language = "VFF"),
+                    direct("a", "untagged", quality = "720p").copy(language = null),
+                )
+            },
+        )
+        val repo = repository(StreamProbe { src, _ ->
+            StreamProbeResult(height = if (src.url.contains("/vf")) 1080 else 720)
+        })
+        val fetched = repo.probe(film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null, managerOf(a))
+
+        assertEquals(listOf("VF", AppStrings.get(Texts.download_language_unknown)), fetched.languages)
+        assertEquals(listOf(1080), fetched.optionsFor("VF").mapNotNull { it.height })
+        // VFF shares the canonical VF group, while the Inconnue group holds only the untagged source.
+        assertEquals("https://a.example/vf.m3u8", fetched.select(DownloadQuality(1080), language = "VFF")?.source?.url)
+        val unknownChoice = fetched.select(DownloadQuality(720), language = AppStrings.get(Texts.download_language_unknown))
+        assertEquals("https://a.example/untagged.m3u8", unknownChoice?.source?.url)
+
+        val result = repo.enqueue(
+            film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null,
+            DownloadQuality(720), managerOf(a), probe = fetched,
+            language = AppStrings.get(Texts.download_language_unknown),
+        )
+        assertEquals(EnqueueResult.Queued(film.id), result)
+        assertEquals("https://a.example/untagged.m3u8", engine.enqueued.single().url)
+    }
+
+    @Test
+    fun `unprobed HD label stays unknown quality and never invents 720p`() = runTest {
+        val a = FakeStreamProvider("a", streamsFor = { listOf(direct("a", "hd", quality = "HD")) })
+        val fetched = repository(StreamProbe { _, _ -> StreamProbeResult() })
+            .probe(film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null, managerOf(a))
+
+        assertTrue(fetched.languages.isEmpty())
+        assertEquals(listOf(DownloadQuality.UNKNOWN), fetched.options)
+        assertEquals("HD", fetched.select(DownloadQuality.UNKNOWN)?.qualityLabel)
+    }
+
+    @Test
+    fun `manifest audio and subtitle tracks identify VOSTFR on an untagged source`() = runTest {
+        val a = FakeStreamProvider("a", streamsFor = { listOf(direct("a", "ja", quality = "Auto")) })
+        val fetched = repository(StreamProbe { _, _ ->
+            StreamProbeResult(heights = listOf(1080), audioLanguages = listOf("ja"), subtitleLanguages = listOf("fr"))
+        }).probe(film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null, managerOf(a))
+
+        assertEquals(listOf("VOSTFR"), fetched.languages)
+        assertEquals("VOSTFR", fetched.candidates.single().language)
+    }
+
+    @Test
+    fun `film probe window allows a provider answering after 2 seconds`() = runTest {
+        val fast = FakeStreamProvider("a", streamsFor = { listOf(direct("a", "fast", quality = "720p")) })
+        val slower = FakeStreamProvider("b", streamDelay = 2_000, streamsFor = { listOf(direct("b", "slow", quality = "1080p")) })
+        val repo = repository(StreamProbe { src, _ ->
+            StreamProbeResult(height = if (src.url.contains("/fast")) 720 else 1080)
+        })
+
+        val fetched = repo.probe(film.copy(sources = listOf(ProviderRef("a", "Heat"), ProviderRef("b", "Heat"))), null, null, managerOf(fast, slower))
+
+        assertEquals(setOf("https://a.example/fast.m3u8", "https://b.example/slow.m3u8"), fetched.candidates.map { it.source.url }.toSet())
+        assertEquals(2_000L, testScheduler.currentTime)
+    }
+
+    @Test
     fun `probe without any downloadable stream is empty and explains the failure`() = runTest {
         val embedOnly = EmbedProvider(listOf(source("a", "embed", kind = StreamKind.WEB_EMBED)), resolved = null)
         val repo = repository()
@@ -669,5 +737,186 @@ class DownloadProbeTest {
             resolveCalls++
             return resolved?.let { ProviderResult.Success(it) } ?: ProviderResult.Failure(ProviderError.Network("Lien expiré"))
         }
+    }
+
+    @Test
+    fun `film probe captures WEB_EMBED without resolverKey into native variants without dropping mirrors`() = runTest {
+        fun nativeStream(id: String, url: String) = StreamSource(
+            providerId = "captured",
+            id = id,
+            label = id,
+            url = url,
+            kind = StreamKind.HLS,
+            resolverKey = null,
+        )
+        val bridge = EmbedCaptureBridge { route ->
+            when (route.id) {
+                "embed-vf" -> listOf(
+                    nativeStream("cap-vf-1", "https://cdn.example/vf1.m3u8"),
+                    nativeStream("cap-vf-2", "https://cdn.example/vf2.m3u8"),
+                )
+                "embed-vostfr" -> listOf(nativeStream("cap-vostfr", "https://cdn.example/vostfr.m3u8"))
+                else -> emptyList()
+            }
+        }
+        val a = FakeStreamProvider(
+            "a",
+            streamsFor = {
+                listOf(
+                    direct("a", "direct", quality = "1080p").copy(language = "VF"),
+                    source("a", "embed-vf", language = "VF", kind = StreamKind.WEB_EMBED).copy(resolverKey = null),
+                    source("a", "embed-vostfr", language = "VOSTFR", kind = StreamKind.WEB_EMBED).copy(resolverKey = null),
+                )
+            },
+        )
+        val streamProbe = StreamProbe { src, _ ->
+            when (src.url) {
+                "https://cdn.example/vf1.m3u8" -> StreamProbeResult(heights = listOf(1080, 720), audioLanguages = listOf("fr"))
+                "https://cdn.example/vf2.m3u8" -> StreamProbeResult(heights = listOf(480), audioLanguages = listOf("fr"))
+                "https://cdn.example/vostfr.m3u8" -> StreamProbeResult(
+                    heights = listOf(1080),
+                    audioLanguages = listOf("ja"),
+                    subtitleLanguages = listOf("fr"),
+                )
+                else -> StreamProbeResult(height = 1080)
+            }
+        }
+        val repo = DownloadRepository(
+            dao,
+            clock = { 1_000L },
+            streamProbe = streamProbe,
+            embedCaptureBridge = bridge,
+        ).also { it.attachEngine(engine) }
+
+        val fetched = repo.probe(film, null, null, managerOf(a))
+
+        // The menu pool keeps the direct stream AND every captured mirror (VF 1080/720 and VF 480 backup).
+        assertTrue(fetched.candidates.none { it.pending })
+        assertTrue(fetched.candidates.none { it.source.kind == StreamKind.WEB_EMBED })
+        assertEquals(
+            setOf(
+                "https://a.example/direct.m3u8",
+                "https://cdn.example/vf1.m3u8",
+                "https://cdn.example/vf2.m3u8",
+                "https://cdn.example/vostfr.m3u8",
+            ),
+            fetched.candidates.map { it.source.url }.toSet(),
+        )
+        assertTrue(fetched.languages.contains("VF"))
+        assertTrue(fetched.languages.contains("VOSTFR"))
+        assertEquals(listOf(1080, 720), fetched.candidates.first { it.source.url.contains("vf1") }.availableHeights)
+        assertEquals(listOf(480), fetched.candidates.first { it.source.url.contains("vf2") }.availableHeights)
+    }
+
+    @Test
+    fun `probe timeout cancels a hanging embed capture and keeps already resolved streams`() = runTest {
+        val bridgeCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val bridge = EmbedCaptureBridge {
+            try {
+                kotlinx.coroutines.delay(60_000)
+                emptyList()
+            } finally {
+                bridgeCancelled.set(true)
+            }
+        }
+        val a = FakeStreamProvider(
+            "a",
+            streamsFor = {
+                listOf(
+                    direct("a", "fast", quality = "720p"),
+                    source("a", "hanging-embed", language = "VF", kind = StreamKind.WEB_EMBED).copy(resolverKey = null),
+                )
+            },
+        )
+        val repo = DownloadRepository(
+            dao,
+            clock = { 1_000L },
+            streamProbe = StreamProbe { _, _ -> StreamProbeResult(height = 720) },
+            probeGraceMillis = 500,
+            embedCaptureBridge = bridge,
+        ).also { it.attachEngine(engine) }
+
+        val fetched = repo.probe(film, null, null, managerOf(a))
+
+        assertTrue(testScheduler.currentTime < 4_000)
+        assertEquals(listOf("https://a.example/fast.m3u8"), fetched.candidates.map { it.source.url })
+        assertTrue(bridgeCancelled.get())
+    }
+
+    @Test
+    fun `anime Vidmoly shortcut never waits on or starts the embed bridge`() = runTest {
+        val bridgeCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val bridge = EmbedCaptureBridge {
+            bridgeCalls.incrementAndGet()
+            emptyList()
+        }
+        val a = ReaderProvider(
+            "anime-sama",
+            listOf(
+                source("anime-sama", "vidmoly-vostfr", language = "VOSTFR", kind = StreamKind.WEB_EMBED, label = "Lecteur 2 · Vidmoly"),
+                source("anime-sama", "extra-embed", language = "VF", kind = StreamKind.WEB_EMBED, label = "Web Embed").copy(resolverKey = null),
+            ),
+        )
+        val repo = DownloadRepository(
+            dao,
+            clock = { 1_000L },
+            streamProbe = StreamProbe { _, _ -> StreamProbeResult(height = 1080) },
+            embedCaptureBridge = bridge,
+        ).also { it.attachEngine(engine) }
+        val anime = Media(
+            id = "kitsu:9",
+            title = "Anime",
+            type = MediaType.ANIME,
+            sources = listOf(ProviderRef("anime-sama", "Anime")),
+        )
+
+        val fetched = repo.probe(anime, null, null, managerOf(a))
+
+        assertTrue(!fetched.isEmpty)
+        assertEquals(0, bridgeCalls.get())
+    }
+
+    @Test
+    fun `early untagged embeds never starve a tagged VF embed arriving slightly later`() = runTest {
+        val capturedIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val bridge = EmbedCaptureBridge { route ->
+            capturedIds += route.id
+            if (route.id == "embed-vf") {
+                listOf(
+                    StreamSource(
+                        providerId = "cap",
+                        id = "vf-hls",
+                        label = "VF HLS",
+                        url = "https://cdn.example/vf.m3u8",
+                        kind = StreamKind.HLS,
+                        resolverKey = null,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        }
+        val untagged = (1..6).map { index ->
+            source("a", "untagged-$index", language = null, kind = StreamKind.WEB_EMBED).copy(resolverKey = null)
+        }
+        val taggedVf = source("b", "embed-vf", language = "VF", kind = StreamKind.WEB_EMBED).copy(resolverKey = null)
+        val fast = FakeStreamProvider("a", streamsFor = { untagged })
+        val slower = FakeStreamProvider("b", streamDelay = 300, streamsFor = { listOf(taggedVf) })
+        val repo = DownloadRepository(
+            dao,
+            clock = { 1_000L },
+            streamProbe = StreamProbe { _, _ -> StreamProbeResult(height = 1080) },
+            probeGraceMillis = 5_000,
+            embedCaptureBridge = bridge,
+        ).also { it.attachEngine(engine) }
+
+        val fetched = repo.probe(film, null, null, managerOf(fast, slower))
+
+        assertTrue("VF tagged route must be captured, captured=$capturedIds" , "embed-vf" in capturedIds)
+        assertTrue("VF" in fetched.languages)
+        assertTrue(
+            "at most MAX_UNKNOWN_EMBED_LAUNCHES untagged routes captured, captured=$capturedIds",
+            capturedIds.count { it.startsWith("untagged-") } <= 2,
+        )
     }
 }

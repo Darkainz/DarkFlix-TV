@@ -123,10 +123,35 @@ internal suspend fun buildEpisodeArtwork(
  */
 internal fun matchSeasonForRequest(seasons: List<Season>, requested: Season?, wantsFilm: Boolean): Season? {
     if (requested?.providerId == ANIME_SAMA_ID && requested.sourceUrl != null) return requested
-    if (wantsFilm || requested == null) return seasons.firstOrNull { it.contentType == "Film" }
+    if (wantsFilm || requested?.contentType == "Film") {
+        val films = seasons.filter { it.contentType == "Film" }
+        if (requested != null && films.size > 1) {
+            val wantedNumber = movieNumberOf(requested.title)
+                ?: (requested.sourceSeasonNumber ?: requested.number).takeIf { it in 1..50 }
+            wantedNumber?.let { number ->
+                films.firstOrNull { movieNumberOf(it.title) == number }?.let { return it }
+            }
+        }
+        return films.firstOrNull()
+    }
+    if (requested == null) return seasons.firstOrNull { it.contentType == "Film" }
+    if (requested.contentType == "OAV") {
+        val oavs = seasons.filter { it.contentType == "OAV" }
+        return oavs.firstOrNull { (it.sourceSeasonNumber ?: it.number) == requested.number }
+            ?: oavs.firstOrNull { it.title.trim().equals(requested.title.trim(), ignoreCase = true) }
+            ?: oavs.firstOrNull()
+    }
     return seasons.firstOrNull { season ->
         season.contentType == "Série" && (season.sourceSeasonNumber ?: season.number) == requested.number
     }
+}
+
+private fun movieNumberOf(title: String): Int? {
+    val explicit = Regex("""(?:film|movie)\s*([0-9]{1,2})(?![0-9])""", RegexOption.IGNORE_CASE)
+        .find(title)?.groupValues?.get(1)?.toIntOrNull()
+    if (explicit != null) return explicit
+    val trimmed = title.trim()
+    return trimmed.toIntOrNull()?.takeIf { it in 1..50 }
 }
 
 /** `[Episode 62 à 143]` or `[Episode 1156 à ...]` in a season name: the absolute episodes the page holds. */
@@ -171,12 +196,14 @@ internal data class ResolverKey(val seasonUrl: String, val episodeNumber: Int, v
     }
 }
 
-/** HLS for `.m3u8`, progressive for `.mp4` (judged on the path, not the query), web embed otherwise. */
+/** HLS for `.m3u8`, DASH for `.mpd`, progressive for known video files (path only), web embed otherwise. */
 internal fun classifyStreamUrl(url: String): StreamKind {
     val path = runCatching { URI(url).path }.getOrNull().orEmpty().lowercase()
     return when {
         path.endsWith(".m3u8") -> StreamKind.HLS
-        path.endsWith(".mp4") -> StreamKind.PROGRESSIVE
+        path.endsWith(".mpd") -> StreamKind.DASH
+        path.endsWith(".mp4") || path.endsWith(".m4v") || path.endsWith(".webm") ||
+            path.endsWith(".mov") || path.endsWith(".mkv") -> StreamKind.PROGRESSIVE
         else -> StreamKind.WEB_EMBED
     }
 }

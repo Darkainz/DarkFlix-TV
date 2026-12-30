@@ -566,6 +566,8 @@
     <string name="download_dialog_eyebrow">Téléchargement</string>
     <string name="download_confirm">Confirmer</string>
     <string name="download_quality_best">Meilleure disponible</string>
+    <string name="download_quality_unknown">Inconnue</string>
+    <string name="download_language_unknown">Inconnue</string>
     <string name="download_no_source">Aucune source téléchargeable pour ce titre.</string>
     <string name="download_season">Télécharger la saison</string>
     <string name="download_select">Sélectionner</string>

@@ -8,7 +8,6 @@ import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.SkipTime
-import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
@@ -23,11 +22,17 @@ enum class DownloadStatus { QUEUED, DOWNLOADING, PAUSED, COMPLETED, FAILED }
  * Resolution the user asks for: [height] is a pixel height (1080, 720...) or null for the best
  * resolution the sources offer. The planner takes the closest source available when it is missing.
  */
-data class DownloadQuality(val height: Int?) {
-    val label: String get() = height?.let { "${it}p" } ?: AppStrings.get(Texts.download_quality_best)
+data class DownloadQuality(val height: Int?, val unknown: Boolean = false) {
+    val label: String
+        get() = when {
+            height != null -> "${height}p"
+            unknown -> AppStrings.get(Texts.download_quality_unknown)
+            else -> AppStrings.get(Texts.download_quality_best)
+        }
 
     companion object {
         val BEST = DownloadQuality(null)
+        val UNKNOWN = DownloadQuality(null, unknown = true)
         val P1080 = DownloadQuality(1080)
         val P720 = DownloadQuality(720)
         val P480 = DownloadQuality(480)
@@ -49,8 +54,10 @@ data class DownloadCandidate(
     val heights: List<Int> = emptyList(),
     /** True while the source was found but its web embed / manifest has not been probed yet. */
     val pending: Boolean = false,
+    /** The manifest advertised at least one video variant whose height is unknown. */
+    val hasUnknownHeights: Boolean = false,
 ) {
-    /** Every real height of this candidate, highest first. */
+    /** Every height of this candidate (manifest heights first, then a non-empty initial height), highest first. */
     val availableHeights: List<Int>
         get() = (if (heights.isNotEmpty()) heights else listOf(height))
             .filter { it > 0 }
@@ -58,24 +65,36 @@ data class DownloadCandidate(
             .sortedDescending()
 
     val qualityLabel: String? get() = availableHeights.firstOrNull()?.let { "${it}p" }
+        ?: source.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }
 
-    /** Language track offered by the source ("VOSTFR", "VF"...), null when the provider gave none. */
-    val language: String? get() = source.language?.trim()?.takeIf { it.isNotEmpty() }
+    val hasUnknownResolution: Boolean get() = availableHeights.isEmpty() || hasUnknownHeights
+
+    /** Canonical language tag offered by the source ("VOSTFR", "VF", "VO", "MULTI"...), null when unknown. */
+    val language: String? get() = SourceMetadataParser.canonicalLanguageTag(source.language)
 }
 
-/** Case-insensitive identity of a language label. */
-internal fun languageKey(language: String): String = language.trim().lowercase(Locale.ROOT)
+private const val UNKNOWN_LANGUAGE_KEY = "__unknown_language__"
 
-/** Display order of language tracks: VOSTFR, French dubs, original version, multi, then the rest. */
+fun unknownLanguageLabel(): String = AppStrings.get(Texts.download_language_unknown)
+
+/** Canonical, alias-insensitive identity of a language choice (VFF/VFQ/VF share the VF key). */
+internal fun languageKey(language: String): String {
+    if (language.trim().equals(unknownLanguageLabel(), ignoreCase = true)) return UNKNOWN_LANGUAGE_KEY
+    return SourceMetadataParser.canonicalLanguageTag(language)?.lowercase(Locale.ROOT)
+        ?: language.trim().lowercase(Locale.ROOT)
+}
+
+/** Display order of language tracks: VOSTFR, French dubs, original version, multi, then the rest, unknown last. */
 private fun languageRank(language: String): Int = when (languageKey(language)) {
-    "vostfr", "vostfr.", "stfr" -> 0
-    "vf", "vff", "vfq", "truefrench", "french" -> 1
-    "vo", "vost", "original", "original version" -> 2
+    "vostfr" -> 0
+    "vf" -> 1
+    "vo" -> 2
     "multi" -> 3
+    UNKNOWN_LANGUAGE_KEY -> 5
     else -> 4
 }
 
-/** Distinct languages in display order (VOSTFR, VF, VO, multi, then the rest). */
+/** Distinct canonical languages in display order. */
 fun orderLanguages(languages: Collection<String>): List<String> =
     languages.map { it.trim() }
         .filter { it.isNotEmpty() }
@@ -98,8 +117,17 @@ data class DownloadProbe(
 
     val isEmpty: Boolean get() = candidates.isEmpty()
 
-    /** Every language track available among the candidates, in display order. */
-    val languages: List<String> get() = orderLanguages(candidates.mapNotNull { it.language })
+    /**
+     * Every language tag available among the candidates. When tags exist alongside untagged sources,
+     * an explicit "Inconnue" choice exposes the untagged ones too; when every source is untagged the
+     * list is empty so the dialog can go straight to resolutions.
+     */
+    val languages: List<String>
+        get() = if (candidates.any { it.language != null }) {
+            orderLanguages(candidates.map { it.language ?: unknownLanguageLabel() })
+        } else {
+            emptyList()
+        }
 
     /** True while at least one source is still waiting for its resolution probe. */
     val hasPending: Boolean get() = hasPending(null)
@@ -111,31 +139,40 @@ data class DownloadProbe(
     fun candidatesFor(language: String?): List<DownloadCandidate> {
         if (language == null) return candidates
         val key = languageKey(language)
-        return candidates.filter { candidate -> candidate.language?.let(::languageKey) == key }
+        return candidates.filter { candidate ->
+            (candidate.language?.let(::languageKey) ?: UNKNOWN_LANGUAGE_KEY) == key
+        }
     }
 
     /** Choices offered for every language: best first, then every real height found (descending). */
     val options: List<DownloadQuality> get() = optionsFor(null)
 
     /**
-     * Choices offered for [language]: [DownloadQuality.BEST] then every real height advertised by
-     * the candidates of that language, highest first. Empty when no candidate offers it.
+     * Choices offered for [language]: [DownloadQuality.BEST], every height advertised by candidates of
+     * that language, and an explicit [DownloadQuality.UNKNOWN] when some candidates lack a known height.
      */
     fun optionsFor(language: String?): List<DownloadQuality> {
-        // Sources still being probed cannot be chosen yet: wait until their real heights are known.
         val pool = candidatesFor(language).filter { !it.pending }
         if (pool.isEmpty()) return emptyList()
         val heights = pool.flatMap { it.availableHeights }.distinct().sortedDescending()
-        return listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) }
+        val unknown = if (pool.any { it.hasUnknownResolution }) listOf(DownloadQuality.UNKNOWN) else emptyList()
+        return if (heights.isEmpty()) listOf(DownloadQuality.UNKNOWN)
+        else listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) } + unknown
     }
 
     /**
-     * Same rule as [DownloadPlanner.select] inside the candidates of [language]: BEST takes the
-     * highest available height, else exact height, else closest below, else smallest above.
+     * Resolves the user's manual (quality, language) choice to a candidate. Every source/mirror of
+     * the chosen pool stays in [DownloadProbe.candidates] for retry fallback.
      */
     fun select(quality: DownloadQuality, language: String? = null): DownloadCandidate? {
         val pool = candidatesFor(language).filter { !it.pending }
         if (pool.isEmpty()) return null
+        if (quality.unknown) {
+            val unknown = pool.firstOrNull { it.availableHeights.isEmpty() }
+                ?: pool.firstOrNull { it.hasUnknownHeights }
+                ?: return null
+            return unknown.copy(height = 0, heights = emptyList(), hasUnknownHeights = false)
+        }
         val best = pool.first()
         val target = quality.height ?: return best.copy(heights = best.availableHeights)
         val heights = pool.flatMap { it.availableHeights }.distinct()
@@ -369,8 +406,11 @@ object DownloadPlanner {
      * target, else the lowest above it. [DownloadQuality.BEST] takes the highest known quality.
      */
     fun select(sources: List<StreamSource>, quality: DownloadQuality): StreamSource? {
+        if (quality.unknown) {
+            return candidates(sources).firstOrNull { SourceMetadataParser.qualityInfo(it.qualityLabel).height == null }
+        }
         val ranked = candidates(sources)
-            .map { it to SourceRanking.qualityHeight(it.qualityLabel) }
+            .map { it to (SourceMetadataParser.qualityInfo(it.qualityLabel).height ?: 0) }
             .withIndex()
             .sortedWith(
                 compareBy<IndexedValue<Pair<StreamSource, Int>>> { if (it.value.second > 0) 0 else 1 }
@@ -388,8 +428,8 @@ object DownloadPlanner {
 
     /** What the downloads tab shows for the source that was kept: its real height when known. */
     fun qualityLabel(source: StreamSource, requested: DownloadQuality): String {
-        val height = SourceRanking.qualityHeight(source.qualityLabel)
-        if (height > 0) return "${height}p"
-        return source.qualityLabel?.takeIf { it.isNotBlank() } ?: requested.label
+        val height = SourceMetadataParser.qualityInfo(source.qualityLabel).height
+        if (height != null) return "${height}p"
+        return source.qualityLabel?.trim()?.takeIf { it.isNotEmpty() } ?: requested.label
     }
 }

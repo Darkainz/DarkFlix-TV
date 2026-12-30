@@ -118,9 +118,10 @@ class AndroidAppContainer(context: Context) : AppContainer {
     override val downloads = DownloadRepository(
         dao = database.downloadDao(),
         json = json,
-        streamProbe = com.darkflix.tv.download.HttpStreamProbe(httpClient),
+        streamProbe = com.darkflix.tv.download.HttpStreamProbe(httpClient, timeoutMillis = 4_500L),
         skipTimesSource = com.darkflix.tv.download.AniSkipClient(httpClient, json),
         providerManager = providerManager,
+        embedCaptureBridge = com.darkflix.tv.download.WebViewEmbedCaptureBridge(appContext, httpClient),
     )
 
     /** Media3 download stack; its cache is shared with the player for offline playback. */

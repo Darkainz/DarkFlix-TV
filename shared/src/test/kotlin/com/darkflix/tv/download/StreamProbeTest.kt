@@ -107,6 +107,61 @@ class StreamProbeTest {
     }
 
     @Test
+    fun `hls reads audio and subtitle languages and scope class heights`() {
+        val manifest = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Français, VF",LANGUAGE="fra",DEFAULT=YES,URI="fr.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",URI="en.m3u8"
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="FR",LANGUAGE="fr",URI="fr.vtt"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x804,AUDIO="aud"
+            video-1080.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,AUDIO="aud"
+            video-360.m3u8
+        """.trimIndent()
+        val result = ManifestParsing.hls(manifest)
+        assertEquals(listOf(1080, 360), result.heights)
+        assertEquals(listOf("fr", "en"), result.audioLanguages)
+        assertEquals(listOf("fr"), result.subtitleLanguages)
+        assertEquals(false, result.hasUnknownHeightVariants)
+    }
+
+    @Test
+    fun `dash inherits adaptation height and collects audio and subtitle languages separately`() {
+        val mpd = """
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+              <Period>
+                <AdaptationSet mimeType="video/mp4" height="480">
+                  <Representation id="v1" bandwidth="900000"/>
+                </AdaptationSet>
+                <AdaptationSet mimeType="video/mp4">
+                  <Representation id="v2" width="1920" height="804" bandwidth="4000000"/>
+                </AdaptationSet>
+                <AdaptationSet mimeType="audio/mp4" lang="fr">
+                  <Representation id="a1" bandwidth="128000"/>
+                </AdaptationSet>
+                <AdaptationSet contentType="text" lang="en">
+                  <Representation id="s1" bandwidth="1000"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val result = ManifestParsing.dash(mpd)
+        assertEquals(listOf(1080, 480), result.heights)
+        assertEquals(4_000_000L, result.bitrateBps)
+        assertEquals(listOf("fr"), result.audioLanguages)
+        assertEquals(listOf("en"), result.subtitleLanguages)
+    }
+
+    @Test
+    fun `dash ignores doctype declarations rather than fetching external entities`() {
+        val malicious = """
+            <!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+            <MPD><Period><AdaptationSet mimeType="video/mp4"><Representation height="720" bandwidth="10"/></AdaptationSet></Period></MPD>
+        """.trimIndent()
+        assertEquals(StreamProbeResult(), ManifestParsing.dash(malicious))
+    }
+
+    @Test
     fun `aniskip answer is converted to sorted and valid millisecond intervals`() {
         val body = """
             {
@@ -191,6 +246,20 @@ class StreamProbeTest {
         assertTrue(HlsPlaylistFilter.selectVariant(master, 600)!!.contains("low/index.m3u8"))
         assertTrue(HlsPlaylistFilter.selectVariant(master, 1440)!!.contains("high/index.m3u8"))
         assertTrue(HlsPlaylistFilter.selectVariant(master, 360)!!.contains("low/index.m3u8"))
+    }
+
+    @Test
+    fun `hls master filter downloads only one video variant when several share the height`() {
+        val duplicated = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1920x1080
+            1080-low.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080
+            1080-high.m3u8
+        """.trimIndent()
+        val kept = HlsPlaylistFilter.selectVariant(duplicated, targetHeight = 1080)!!
+        assertTrue(kept.contains("1080-high.m3u8"))
+        assertTrue(!kept.contains("1080-low.m3u8"))
     }
 
     @Test

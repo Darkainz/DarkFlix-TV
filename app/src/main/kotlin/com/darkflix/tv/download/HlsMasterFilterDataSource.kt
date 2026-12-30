@@ -37,8 +37,10 @@ internal class HlsMasterFilterDataSource(
         }
         upstream.close()
         val text = String(bytes, Charsets.UTF_8)
-        val rewritten = HlsPlaylistFilter.selectVariant(text, targetHeight)
-        val source = ByteArrayDataSource(rewritten?.toByteArray(Charsets.UTF_8) ?: bytes)
+        // Signed Vidzy /hls/ links: keep s and e on every variant, segment and key URL.
+        val signedText = VidzyHls.rewritePlaylist(text, dataSpec.uri.toString())
+        val rewritten = HlsPlaylistFilter.selectVariant(signedText, targetHeight) ?: signedText
+        val source = ByteArrayDataSource(rewritten.toByteArray(Charsets.UTF_8))
         served = source
         return source.open(dataSpec)
     }
@@ -46,7 +48,8 @@ internal class HlsMasterFilterDataSource(
     private fun isPlaylist(dataSpec: DataSpec): Boolean {
         if (dataSpec.position != 0L || dataSpec.length != C.LENGTH_UNSET.toLong()) return false
         val path = dataSpec.uri.path.orEmpty().lowercase()
-        return path.endsWith(".m3u8") || path.endsWith(".m3u")
+        return path.endsWith(".m3u8") || path.endsWith(".m3u") ||
+            (dataSpec.uri.host?.contains("vidzy") == true && path.startsWith("/hls/"))
     }
 
     private fun readAll(knownLength: Long): ByteArray {

@@ -72,7 +72,7 @@ class DownloadPlannerTest {
     @Test
     fun `quality label shows the real height or falls back to the provider label`() {
         assertEquals("1080p", DownloadPlanner.qualityLabel(hls("x", "1080p"), DownloadQuality.P720))
-        assertEquals("720p", DownloadPlanner.qualityLabel(hls("x", "HD"), DownloadQuality.P720))
+        assertEquals("HD", DownloadPlanner.qualityLabel(hls("x", "HD"), DownloadQuality.P720))
         assertEquals("Auto", DownloadPlanner.qualityLabel(hls("x", "Auto"), DownloadQuality.P720))
         assertEquals("720p", DownloadPlanner.qualityLabel(hls("x", null), DownloadQuality.P720))
         assertEquals(DownloadQuality.BEST.label, DownloadPlanner.qualityLabel(hls("x", "  "), DownloadQuality.BEST))

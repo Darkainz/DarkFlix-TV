@@ -1,5 +1,6 @@
 package com.darkflix.tv.download
 
+import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.local.DownloadDao
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 /**
@@ -46,13 +49,20 @@ class DownloadRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     private val streamProbe: StreamProbe = StreamProbe.None,
     private val skipTimesSource: SkipTimesSource = SkipTimesSource.None,
-    /** How long a film/series probe waits for slower providers once a usable source is probed. */
+    /** Maximum collection window for films/series; partial results are emitted as soon as found. */
     private val probeGraceMillis: Long = DEFAULT_PROBE_GRACE_MILLIS,
+    /** Hard upper bound for an anime probe (including reader fallbacks). */
+    private val animeProbeDeadlineMillis: Long = DEFAULT_ANIME_PROBE_DEADLINE_MILLIS,
     /**
      * Providers used to get a fresh link when a failed download is retried. Null keeps the stored
      * source (tests and platforms without streaming providers).
      */
     private val providerManager: ProviderManager? = null,
+    /**
+     * Optional WebView bridge turning unresolvable WEB_EMBED pages (Movix, StreamBert, BingeBang...)
+     * into verified native HLS/DASH streams without ever listing sources in the download menu.
+     */
+    private val embedCaptureBridge: EmbedCaptureBridge = EmbedCaptureBridge.None,
 ) {
     @Volatile
     private var engine: DownloadEngine = DownloadEngine.None
@@ -72,14 +82,12 @@ class DownloadRepository(
     suspend fun item(id: String): DownloadItem? = dao.download(id)?.toDomain()
 
     /**
-     * Finds the downloadable sources of this title/season/episode without waiting for every provider:
+     * Finds the downloadable sources of this title/season/episode without waiting forever:
      * results arrive as providers answer ([onProgress] is called with growing snapshots). For an anime,
-     * the Vidmoly player is chosen as soon as it is offered and the other sources are not browsed;
-     * without Vidmoly, Anime-Sama's best reader per language is taken as soon as it answers. For films
-     * and series, slower providers only get a short grace once a usable source is resolved and probed.
-     * Each source's language is exposed before its resolution is read, then its real heights replace
-     * the preliminary candidate. Never throws for a provider failure: an empty probe means nothing
-     * can be downloaded.
+     * Vidmoly (or one Anime-Sama reader per language) is tried first and remaining readers serve as
+     * fallbacks; films and series collect every provider within one hard window. Each source's language
+     * is exposed before its resolution is read, then manifest heights and audio languages enrich it.
+     * Never throws for a provider failure: an empty probe means nothing can be downloaded.
      */
     suspend fun probe(
         media: Media,
@@ -113,21 +121,50 @@ class DownloadRepository(
         val anime = media.type == MediaType.ANIME
         val durationSeconds = episode?.durationMinutes?.times(60)
         val rawOrder = LinkedHashMap<String, StreamSource>()
-        val rawIndex = HashMap<String, Int>()
+        // Anime-Sama's lien.php calls pass a global 3 s spacing limiter: stacking 4-6 concurrent reader
+        // resolves makes them expire together, and cancelled calls still push the next limiter slot by 3 s.
+        val animeResolvePermits = kotlinx.coroutines.sync.Semaphore(2)
+        val embedOrder = LinkedHashMap<String, StreamSource>()
+        val candidateOrder = HashMap<String, Int>()
+        var nextCandidateOrder = 0
+        var launchedEmbedCount = 0
+        var embedSettled = false
+        val launchedEmbedByGroup = mutableMapOf<String, Int>()
         val chosen = LinkedHashSet<String>()
         val failedKeys = mutableSetOf<String>()
         val candidates = LinkedHashMap<String, DownloadCandidate>()
         val workers = mutableListOf<Job>()
         var pendingWork = 0
+        val pendingKeys = mutableSetOf<String>()
         var streamsDone = false
         var animeChosen = false
-        var graceJob: Job? = null
+        var animeEmbedFallbackTried = false
+        var deadlineReached = false
+        val graceJob: Job = launch {
+            delay(if (anime) animeProbeDeadlineMillis else probeGraceMillis)
+            events.send(ProbeEvent.GraceElapsed)
+        }
+        val embedStarterJob: Job? = if (!anime && embedCaptureBridge !== EmbedCaptureBridge.None) {
+            launch {
+                delay(EMBED_INITIAL_SETTLE_MILLIS)
+                events.send(ProbeEvent.EmbedBatchReady)
+            }
+        } else {
+            null
+        }
 
         fun rawKeyOf(source: StreamSource): String =
-            "${source.providerId}|${source.id}|${source.resolverKey ?: source.url}"
+            "${source.providerId}|${source.id}|${source.language.orEmpty()}|${source.resolverKey ?: source.url}"
+
+        fun embedTaskKeyOf(source: StreamSource): String = "embed|" + rawKeyOf(source)
+
+        fun embedGroupKey(source: StreamSource): String =
+            SourceMetadataParser.canonicalLanguageTag(source.language) ?: "__unknown__"
 
         fun currentProbe(): DownloadProbe {
-            val indexed = candidates.mapNotNull { (key, candidate) -> rawIndex[key]?.let { it to candidate } }
+            val indexed = candidates.mapNotNull { (key, candidate) -> candidateOrder[key]?.let { it to candidate } }
+            // Keep every source/mirror variant: the dialog derives its language and height sets from this
+            // pool, while retry and selection can fall back to a secondary source at the same quality.
             val sorted = indexed.sortedWith(
                 compareBy<Pair<Int, DownloadCandidate>> { if (it.second.height > 0) 0 else 1 }
                     .thenByDescending { it.second.height }
@@ -136,9 +173,6 @@ class DownloadRepository(
                     }
                     .thenBy { it.first },
             ).map { it.second }
-                .distinctBy { candidate ->
-                    if (candidate.pending) "pending|${candidate.source.providerId}|${candidate.source.language}" else "${candidate.source.kind.name}|${candidate.source.url}"
-                }
             return DownloadProbe(
                 mediaId = media.id,
                 seasonId = season?.id,
@@ -150,6 +184,25 @@ class DownloadRepository(
         fun emitProgress() {
             val snapshot = currentProbe()
             if (!snapshot.isEmpty) onProgress(snapshot)
+        }
+
+        fun toCandidate(usable: StreamSource, inspected: StreamProbeResult?): DownloadCandidate {
+            val real = inspected?.let { info ->
+                info.heights.filter { it > 0 }
+                    .ifEmpty { listOfNotNull(info.height.takeIf { it > 0 }) }
+                    .distinct()
+                    .sortedDescending()
+            }.orEmpty()
+            val heights = real.ifEmpty {
+                listOfNotNull(SourceMetadataParser.qualityInfo(usable.qualityLabel).height)
+            }
+            return DownloadCandidate(
+                source = usable.toDownloadSource(),
+                height = heights.firstOrNull() ?: 0,
+                heights = heights,
+                pending = false,
+                hasUnknownHeights = inspected?.hasUnknownHeightVariants == true,
+            )
         }
 
         val streamJob = launch {
@@ -167,32 +220,89 @@ class DownloadRepository(
         fun register(sources: List<StreamSource>) {
             for (source in sources) {
                 if (!source.isPlayable || !StreamMedia.isAllowedUrl(source.url, source.kind)) continue
+                if (source.kind == StreamKind.WEB_EMBED && source.resolverKey.isNullOrBlank()) {
+                    // Captured through a temporary WebView by the platform bridge, never listed as a source.
+                    if (embedCaptureBridge !== EmbedCaptureBridge.None) {
+                        val embedKey = rawKeyOf(source)
+                        if (embedKey !in embedOrder) embedOrder[embedKey] = source
+                    }
+                    continue
+                }
                 if (source.kind !in DownloadPlanner.nativeKinds && source.resolverKey.isNullOrBlank()) continue
                 val key = rawKeyOf(source)
-                if (key !in rawOrder) {
-                    rawIndex[key] = rawOrder.size
-                    rawOrder[key] = source
-                }
+                if (key !in rawOrder) rawOrder[key] = source
             }
         }
 
         fun launchRaw(key: String, raw: StreamSource) {
-            if (key in chosen) return
+            if (key in chosen || key in failedKeys) return
             chosen += key
+            val initialSource = raw.toDownloadSource()
             candidates[key] = DownloadCandidate(
-                source = raw.toDownloadSource(),
-                height = SourceRanking.qualityHeight(raw.qualityLabel),
+                source = initialSource,
+                height = SourceMetadataParser.qualityInfo(raw.qualityLabel).height ?: 0,
                 heights = emptyList(),
                 pending = true,
             )
-            pendingWork++
+            candidateOrder[key] = nextCandidateOrder++
+            pendingKeys += key
+            pendingWork = pendingKeys.size
             val job = launch {
-                val resolved = if (raw.resolverKey.isNullOrBlank()) raw else {
+                val resolvedRaw = if (raw.resolverKey.isNullOrBlank()) {
+                    raw
+                } else if (anime) {
+                    animeResolvePermits.withPermit {
+                        withTimeoutOrNull(ANIME_RESOLVER_TIMEOUT_MILLIS) {
+                            (attempt { providerManager.resolve(raw) } as? ProviderResult.Success)?.value
+                        }
+                    }
+                } else {
                     (attempt { providerManager.resolve(raw) } as? ProviderResult.Success)?.value
+                }
+                val resolved = resolvedRaw?.let { value ->
+                    // Some resolvers return a fresh StreamSource without copying the route's tags.
+                    value.copy(
+                        language = value.language ?: raw.language,
+                        qualityLabel = value.qualityLabel ?: raw.qualityLabel,
+                        subtitles = value.subtitles.ifEmpty { raw.subtitles },
+                    )
                 }
                 val usable = resolved?.takeIf { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
                 if (usable == null) {
-                    events.send(ProbeEvent.Resolved(key, null, null))
+                    // Vidmoly/Fsvid HTML is often obfuscated: when direct extraction leaves the embed page
+                    // URL, capture its real HLS through the WebView bridge instead of discarding the reader.
+                    if (anime && resolved != null && resolved.kind == StreamKind.WEB_EMBED &&
+                        embedCaptureBridge !== EmbedCaptureBridge.None &&
+                        StreamMedia.isAllowedUrl(resolved.url, resolved.kind)
+                    ) {
+                        val nativeStreams = attempt { embedCaptureBridge.capture(resolved) }.orEmpty()
+                            .filter { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
+                            .distinctBy { it.url }
+                            .take(MAX_CAPTURED_STREAMS_PER_ROUTE)
+                        val probed = coroutineScope {
+                            nativeStreams.map { stream ->
+                                async {
+                                    val inspected = if (stream.kind == StreamKind.HLS || stream.kind == StreamKind.DASH) {
+                                        attempt { streamProbe.inspect(stream, durationSeconds) }
+                                    } else {
+                                        null
+                                    }
+                                    val language = SourceMetadataParser.inferLanguage(
+                                        providerLanguage = stream.language ?: raw.language,
+                                        label = stream.label,
+                                        url = stream.url,
+                                        subtitles = stream.subtitles,
+                                        manifestAudioLanguages = inspected?.audioLanguages.orEmpty(),
+                                        manifestSubtitleLanguages = inspected?.subtitleLanguages.orEmpty(),
+                                    ) ?: raw.language
+                                    ProbedStream(stream.copy(language = language), inspected)
+                                }
+                            }.awaitAll()
+                        }
+                        events.send(ProbeEvent.Captured(key, probed))
+                    } else {
+                        events.send(ProbeEvent.Resolved(key, null, null))
+                    }
                     return@launch
                 }
                 val inspected = if (usable.kind == StreamKind.HLS || usable.kind == StreamKind.DASH) {
@@ -200,9 +310,79 @@ class DownloadRepository(
                 } else {
                     null
                 }
-                events.send(ProbeEvent.Resolved(key, usable, inspected))
+                val language = SourceMetadataParser.inferLanguage(
+                    providerLanguage = usable.language,
+                    label = usable.label,
+                    url = usable.url,
+                    subtitles = usable.subtitles,
+                    manifestAudioLanguages = inspected?.audioLanguages.orEmpty(),
+                    manifestSubtitleLanguages = inspected?.subtitleLanguages.orEmpty(),
+                ) ?: initialSource.language
+                events.send(ProbeEvent.Resolved(key, usable.copy(language = language), inspected))
             }
             workers += job
+        }
+
+        fun launchEmbed(raw: StreamSource) {
+            val taskKey = embedTaskKeyOf(raw)
+            if (taskKey in chosen || taskKey in failedKeys) return
+            chosen += taskKey
+            launchedEmbedCount++
+            launchedEmbedByGroup[embedGroupKey(raw)] = (launchedEmbedByGroup[embedGroupKey(raw)] ?: 0) + 1
+            candidates[taskKey] = DownloadCandidate(
+                source = raw.toDownloadSource(),
+                height = SourceMetadataParser.qualityInfo(raw.qualityLabel).height ?: 0,
+                heights = emptyList(),
+                pending = true,
+            )
+            candidateOrder[taskKey] = nextCandidateOrder++
+            pendingKeys += taskKey
+            pendingWork = pendingKeys.size
+            val job = launch {
+                val nativeStreams = attempt { embedCaptureBridge.capture(raw) }.orEmpty()
+                    .filter { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
+                    .distinctBy { it.url }
+                    .take(MAX_CAPTURED_STREAMS_PER_ROUTE)
+                val probed = coroutineScope {
+                    nativeStreams.map { stream ->
+                        async {
+                            val enriched = stream.copy(
+                                qualityLabel = stream.qualityLabel ?: raw.qualityLabel,
+                                subtitles = stream.subtitles.ifEmpty { raw.subtitles },
+                            )
+                            val inspected = if (enriched.kind == StreamKind.HLS || enriched.kind == StreamKind.DASH) {
+                                attempt { streamProbe.inspect(enriched, durationSeconds) }
+                            } else {
+                                null
+                            }
+                            val language = SourceMetadataParser.inferLanguage(
+                                providerLanguage = enriched.language ?: raw.language,
+                                label = enriched.label,
+                                url = enriched.url,
+                                subtitles = enriched.subtitles,
+                                manifestAudioLanguages = inspected?.audioLanguages.orEmpty(),
+                                manifestSubtitleLanguages = inspected?.subtitleLanguages.orEmpty(),
+                            ) ?: enriched.language
+                            ProbedStream(enriched.copy(language = language), inspected)
+                        }
+                    }.awaitAll()
+                }
+                events.send(ProbeEvent.Captured(taskKey, probed))
+            }
+            workers += job
+        }
+
+        fun launchEmbeds(limit: Int = MAX_EMBED_ROUTES_PER_PROBE, allowUnknown: Boolean = true) {
+            if (embedCaptureBridge === EmbedCaptureBridge.None || launchedEmbedCount >= limit) return
+            for (raw in embedLaunchOrder(embedOrder.values.toList())) {
+                if (launchedEmbedCount >= limit) break
+                val taskKey = embedTaskKeyOf(raw)
+                val group = embedGroupKey(raw)
+                if (!allowUnknown && group == "__unknown__") continue
+                val groupCap = if (group == "__unknown__") MAX_UNKNOWN_EMBED_LAUNCHES else MAX_EMBED_LAUNCHES_PER_GROUP
+                if ((launchedEmbedByGroup[group] ?: 0) >= groupCap) continue
+                if (taskKey !in chosen && taskKey !in failedKeys) launchEmbed(raw)
+            }
         }
 
         fun chooseAnimeFallback(): Boolean {
@@ -235,7 +415,12 @@ class DownloadRepository(
                             if (vidmoly.isNotEmpty()) {
                                 // Vidmoly is the anime player to take: stop browsing the other sources right away.
                                 animeChosen = true
-                                vidmoly.forEach { (key, source) -> launchRaw(key, source) }
+                                // One Vidmoly reader per language first: Anime-Sama's rate limiter spaces
+                                // liens.php calls by 3 s, so queuing every mirror slows the initial answer.
+                                vidmoly.groupBy { languageKey(it.value.language.orEmpty()) }.values.forEach { group ->
+                                    val (key, source) = group.first()
+                                    launchRaw(key, source)
+                                }
                                 streamsDone = true
                                 streamJob.cancel()
                                 emitProgress()
@@ -253,66 +438,110 @@ class DownloadRepository(
                         } else {
                             val newOnes = rawOrder.entries.filter { it.key !in chosen && it.key !in failedKeys }
                             newOnes.forEach { (key, source) -> launchRaw(key, source) }
+                            // Only launch embeds immediately once the source list is complete; early fast
+                            // providers (untagged BingeBang/StreamBert) otherwise monopolize the WebViews before
+                            // tagged VF/VOSTFR/MULTI routes from slower providers have been collected.
+                            if (event.done) launchEmbeds(allowUnknown = embedSettled)
                             if (newOnes.isNotEmpty()) emitProgress()
                         }
                     }
                     if (event.done) streamsDone = true
                 }
-                ProbeEvent.StreamsFinished -> streamsDone = true
+                ProbeEvent.StreamsFinished -> {
+                    streamsDone = true
+                    if (!anime) launchEmbeds(allowUnknown = false)
+                }
+                ProbeEvent.EmbedBatchReady -> if (!anime && !deadlineReached) {
+                    embedSettled = true
+                    launchEmbeds()
+                }
                 ProbeEvent.GraceElapsed -> {
-                    // Slower providers and unfinished probes are dropped: enough was found already.
+                    AppLog.info("DarkFlixProbe", "GRACE raw=${rawOrder.size} embeds=${embedOrder.size} pending=${candidates.values.count { it.pending }} pendingLangs=${candidates.values.filter { it.pending }.groupingBy { it.source.language ?: "null" }.eachCount()} keptLangs=${candidates.values.filter { !it.pending }.groupingBy { it.source.language ?: "null" }.eachCount()}")
+                    // Bounded window reached: stop late providers and unfinished probes/captures, keep what resolved.
+                    deadlineReached = true
                     streamsDone = true
                     streamJob.cancel()
                     candidates.filterValues { it.pending }.keys.toList().forEach { key ->
                         candidates.remove(key)
+                        candidateOrder.remove(key)
                         chosen -= key
                         failedKeys += key
                     }
+                    pendingKeys.clear()
                     pendingWork = 0
                     workers.forEach { it.cancel() }
                     workers.clear()
+                    embedStarterJob?.cancel()
                     emitProgress()
                 }
                 is ProbeEvent.Resolved -> {
-                    pendingWork--
-                    val usable = event.source
-                    if (usable == null) {
-                        candidates.remove(event.key)
-                        failedKeys += event.key
-                        emitProgress()
-                    } else {
-                        val real = event.inspected?.let { inspected ->
-                            inspected.heights.filter { it > 0 }
-                                .ifEmpty { listOfNotNull(inspected.height.takeIf { it > 0 }) }
-                                .distinct()
-                                .sortedDescending()
-                        }.orEmpty()
-                        val heights = real.ifEmpty {
-                            listOfNotNull(SourceRanking.qualityHeight(usable.qualityLabel).takeIf { it > 0 })
-                        }
-                        candidates[event.key] = DownloadCandidate(
-                            source = usable.toDownloadSource(),
-                            height = heights.firstOrNull() ?: 0,
-                            heights = heights,
-                            pending = false,
-                        )
-                        emitProgress()
-                        // Once a real resolution is known, slower providers only get a short grace.
-                        if (!includeAlternatives && !streamsDone && graceJob?.isActive != true) {
-                            graceJob = launch {
-                                delay(probeGraceMillis)
-                                events.send(ProbeEvent.GraceElapsed)
-                            }
+                    if (pendingKeys.remove(event.key)) {
+                        pendingWork = pendingKeys.size
+                        val usable = event.source
+                        if (usable == null) {
+                            candidates.remove(event.key)
+                            failedKeys += event.key
+                            emitProgress()
+                        } else {
+                            candidates[event.key] = toCandidate(usable, event.inspected)
+                            emitProgress()
                         }
                     }
                 }
+                is ProbeEvent.Captured -> {
+                    if (pendingKeys.remove(event.key)) {
+                        pendingWork = pendingKeys.size
+                        candidates.remove(event.key)
+                        candidateOrder.remove(event.key)
+                        if (event.results.isEmpty()) {
+                            failedKeys += event.key
+                        } else {
+                            event.results.forEachIndexed { index, captured ->
+                                val childKey = "${event.key}#$index"
+                                candidates[childKey] = toCandidate(captured.source, captured.inspected)
+                                candidateOrder[childKey] = nextCandidateOrder++
+                            }
+                        }
+                        emitProgress()
+                    }
+                }
             }
-            if (streamsDone && pendingWork == 0) {
-                if (!chooseAnimeFallback()) result = currentProbe()
+            // Anime fast path: stop as soon as every language we launched has at least one resolved
+            // candidate. Remaining pending jobs are then only slower mirrors of already-covered languages
+            // and must not hold the resolution spinner (or the Confirm button) hostage.
+            if (anime && animeChosen && !deadlineReached && result == null && pendingWork > 0) {
+                val readyLanguages = candidates.values.filter { !it.pending }.map { languageKey(it.source.language.orEmpty()) }.toSet()
+                val stillPendingLanguages = candidates.values.filter { it.pending }.map { languageKey(it.source.language.orEmpty()) }.toSet()
+                if (readyLanguages.isNotEmpty() && stillPendingLanguages.all { it in readyLanguages }) {
+                    candidates.filterValues { it.pending }.keys.toList().forEach { key ->
+                        candidates.remove(key)
+                        candidateOrder.remove(key)
+                        pendingKeys.remove(key)
+                    }
+                    pendingWork = pendingKeys.size
+                    workers.forEach { it.cancel() }
+                    workers.clear()
+                    result = currentProbe()
+                }
+            }
+            if (result == null && streamsDone && pendingWork == 0) {
+                val fallbackLaunched = if (deadlineReached) false else chooseAnimeFallback()
+                when {
+                    deadlineReached -> result = currentProbe()
+                    fallbackLaunched -> Unit
+                    // Normal anime path stays instant: only capture embeds when no native/resolved stream worked.
+                    anime && candidates.isEmpty() && !animeEmbedFallbackTried && embedOrder.isNotEmpty() -> {
+                        animeEmbedFallbackTried = true
+                        launchEmbeds(MAX_ANIME_EMBED_ROUTES_PER_PROBE)
+                        if (pendingWork == 0) result = currentProbe()
+                    }
+                    else -> result = currentProbe()
+                }
             }
         }
         streamJob.cancel()
-        graceJob?.cancel()
+        graceJob.cancel()
+        embedStarterJob?.cancel()
         workers.forEach { it.cancel() }
         if (!result.isEmpty) onProgress(result)
         result
@@ -444,9 +673,10 @@ class DownloadRepository(
         )
         if (probe.isEmpty) return null
         val language = failed.language
-        val pool = probe.candidatesFor(language).filter { !it.pending }
+        val pool = (if (language == null) probe.candidates.filter { it.language == null } else probe.candidatesFor(language))
+            .filter { !it.pending }
         if (pool.isEmpty()) return null
-        val quality = DownloadQuality(SourceRanking.qualityHeight(failed.qualityLabel).takeIf { it > 0 })
+        val quality = DownloadQuality(SourceMetadataParser.qualityInfo(failed.qualityLabel).height)
         val selected = selectRefreshCandidate(pool, quality, failed) ?: return null
         val source = selected.source.copy(
             qualityLabel = selected.qualityLabel ?: selected.source.qualityLabel,
@@ -541,7 +771,7 @@ class DownloadRepository(
         url = source.url,
         kind = source.kind,
         headers = source.headers,
-        height = SourceRanking.qualityHeight(source.qualityLabel).takeIf { it > 0 },
+        height = SourceMetadataParser.qualityInfo(source.qualityLabel).height,
     )
 
     // ------------------------------------------------------------ engine callbacks
@@ -599,9 +829,23 @@ class DownloadRepository(
                 }.awaitAll()
             }.filterNotNull().filter { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
         }
-        return (direct + resolved)
-            .distinctBy { it.kind.name + "|" + it.url }
-            .map { source -> DownloadCandidate(source.toDownloadSource(), SourceRanking.qualityHeight(source.qualityLabel)) }
+        val embedRoutes = playable.filter { it.kind == StreamKind.WEB_EMBED && it.resolverKey.isNullOrBlank() }
+        val captured = if (embedRoutes.isEmpty() || embedCaptureBridge === EmbedCaptureBridge.None) {
+            emptyList()
+        } else {
+            coroutineScope {
+                embedLaunchOrder(embedRoutes).take(MAX_EMBED_ROUTES_PER_PROBE).map { route ->
+                    async {
+                        withTimeoutOrNull(EMBED_BATCH_TIMEOUT_MILLIS) { attempt { embedCaptureBridge.capture(route) }.orEmpty() }.orEmpty()
+                    }
+                }.awaitAll().flatten()
+            }.filter { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
+        }
+        return (direct + resolved + captured)
+            .distinctBy { "${it.kind.name}|${it.url}|${it.language.orEmpty()}" }
+            .map { source ->
+                DownloadCandidate(source.toDownloadSource(), SourceMetadataParser.qualityInfo(source.qualityLabel).height ?: 0)
+            }
     }
 
     /** AniSkip intervals of an anime episode, when its provider gave a MyAnimeList id. Never fails. */
@@ -611,17 +855,25 @@ class DownloadRepository(
         return attempt { skipTimesSource.fetch(malId, episode.number) }.orEmpty()
     }
 
-    private fun StreamSource.toDownloadSource(): DownloadSource = DownloadSource(
-        providerId = providerId,
-        id = id,
-        label = label,
-        url = url,
-        kind = kind,
-        qualityLabel = qualityLabel,
-        language = language,
-        subtitles = subtitles.map { DownloadSubtitle(it.url, it.language, it.label, it.mimeType) },
-        headers = headers,
-    )
+    private fun StreamSource.toDownloadSource(): DownloadSource {
+        val detectedLanguage = SourceMetadataParser.inferLanguage(
+            providerLanguage = language,
+            label = label,
+            url = url,
+            subtitles = subtitles,
+        ) ?: language?.trim()?.takeIf { it.isNotEmpty() && it != "?" }
+        return DownloadSource(
+            providerId = providerId,
+            id = id,
+            label = label,
+            url = url,
+            kind = kind,
+            qualityLabel = qualityLabel,
+            language = detectedLanguage,
+            subtitles = subtitles.map { DownloadSubtitle(it.url, it.language, it.label, it.mimeType) },
+            headers = headers,
+        )
+    }
 
     private fun snapshotSeason(season: Season, episode: Episode?): Season {
         val episodes = when {
@@ -671,8 +923,20 @@ class DownloadRepository(
     }
 
     companion object {
-        /** Grace given to slower providers once a film/series source is resolved and probed. */
-        const val DEFAULT_PROBE_GRACE_MILLIS = 1_200L
+        /** Hard collection window for films/series; partial languages and heights are shown from the start. */
+        const val DEFAULT_PROBE_GRACE_MILLIS = 12_000L
+
+        private const val EMBED_BATCH_TIMEOUT_MILLIS = 8_000L
+        private const val EMBED_INITIAL_SETTLE_MILLIS = 1_800L
+        private const val MAX_EMBED_ROUTES_PER_PROBE = 8
+        private const val MAX_EMBED_LAUNCHES_PER_GROUP = 3
+        private const val MAX_UNKNOWN_EMBED_LAUNCHES = 2
+        private const val MAX_ANIME_EMBED_ROUTES_PER_PROBE = 6
+        private const val MAX_CAPTURED_STREAMS_PER_ROUTE = 8
+
+        /** Hard upper bound for an anime probe including sequential reader fallbacks. */
+        const val DEFAULT_ANIME_PROBE_DEADLINE_MILLIS = 14_000L
+        private const val ANIME_RESOLVER_TIMEOUT_MILLIS = 12_000L
 
         private val ACTIVE_STATUSES = setOf(
             DownloadStatus.QUEUED.name,
@@ -727,8 +991,12 @@ private sealed interface ProbeEvent {
     data class Streams(val sources: List<StreamSource>, val done: Boolean) : ProbeEvent
     data object StreamsFinished : ProbeEvent
     data class Resolved(val key: String, val source: StreamSource?, val inspected: StreamProbeResult?) : ProbeEvent
+    data class Captured(val key: String, val results: List<ProbedStream>) : ProbeEvent
     data object GraceElapsed : ProbeEvent
+    data object EmbedBatchReady : ProbeEvent
 }
+
+private data class ProbedStream(val source: StreamSource, val inspected: StreamProbeResult?)
 
 /** Empty [DownloadDao] backing [DownloadRepository.unavailable]. */
 internal object NoDownloadDao : DownloadDao {

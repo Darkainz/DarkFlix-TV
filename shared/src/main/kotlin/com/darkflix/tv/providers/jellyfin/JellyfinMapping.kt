@@ -155,6 +155,17 @@ internal fun streamsFrom(server: JellyfinServer, itemId: String, mediaSources: L
         val streams = source["MediaStreams"].asArray().orEmpty().mapNotNull { it.asObject() }
         val quality = streams.firstOrNull { it["Type"].text() == "Video" }?.get("Height").int()?.let { "${it}p" }
         val subtitles = subtitlesFrom(server, itemId, sourceId, streams)
+        val audioTracks = streams.filter { it["Type"].text() == "Audio" }
+        val defaultAudioLanguages = (audioTracks.firstOrNull { it["IsDefault"].bool() == true } ?: audioTracks.firstOrNull())
+            ?.let { listOfNotNull(it["Language"].text()) }.orEmpty()
+        val directLanguage = com.darkflix.tv.download.SourceMetadataParser.fromAudioTracks(
+            audioTracks.mapNotNull { it["Language"].text() },
+            subtitles.map { it.language },
+        )
+        val hlsLanguage = com.darkflix.tv.download.SourceMetadataParser.fromAudioTracks(
+            defaultAudioLanguages,
+            subtitles.map { it.language },
+        )
         val versionName = source["Name"].text()
         val direct = StreamSource(
             providerId = JELLYFIN_PROVIDER_ID,
@@ -166,6 +177,7 @@ internal fun streamsFrom(server: JellyfinServer, itemId: String, mediaSources: L
             ).toString(),
             kind = StreamKind.PROGRESSIVE,
             qualityLabel = quality,
+            language = directLanguage,
             subtitles = subtitles,
             headers = server.authHeaders,
         )
@@ -179,6 +191,7 @@ internal fun streamsFrom(server: JellyfinServer, itemId: String, mediaSources: L
             ).toString(),
             kind = StreamKind.HLS,
             qualityLabel = quality,
+            language = hlsLanguage,
             subtitles = subtitles,
             headers = server.authHeaders,
         )

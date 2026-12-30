@@ -802,13 +802,15 @@ class MovixProviderTest {
                  {"lang":"km","label":"Khmer","proxyUrl":"https://sub.example/km.srt","cipher":{"mode":"aes"}}]}"""
         }
 
-        val source = sources.single()
+        assertEquals(2, sources.size)
+        val source = sources.first { it.kind == StreamKind.HLS }
         assertEquals("Movix · KissKH", source.label)
-        assertEquals(StreamKind.HLS, source.kind)
         assertEquals("VOSTFR", source.language)
         assertEquals(listOf("fr", "en"), source.subtitles.map { it.language })
         assertEquals("application/x-subrip", source.subtitles.first().mimeType)
         assertTrue(source.headers.isEmpty())
+        val dash = sources.first { it.kind == StreamKind.DASH }
+        assertEquals("https://cdn.example/a.mpd", dash.url)
         assertEquals(2, calls)
     }
 

@@ -34,6 +34,25 @@ class AnimeSamaPlaybackParsingTest {
     }
 
     @Test
+    fun readerParserDiscoversReadersBeyondEightAndDoesNotGuessLanguageOrEpisode() {
+        val html = """
+            var epsMeta = {"101":["host9.example"],"102":["host10.example"]};
+            var hebergeursInfos = {"host9.example":{"nom":"Miroir 9","pub":1},"host10.example":{"nom":"Miroir 10","pub":1}};
+            var eps10 = ['lien:102'];
+            var eps9 = ["lien:101"];
+        """.trimIndent()
+        val provider = AnimeSamaPlaybackProvider()
+        val readers = provider.parseReaders(html, "https://anime-sama.example/catalogue/demo/saison1/", 1)
+        assertEquals(listOf("reader-9-101", "reader-10-102"), readers.map { it.id })
+        assertEquals("", readers.first().language)
+
+        val vostfr = provider.parseReaders(html, "https://anime-sama.example/catalogue/demo/saison1/vostfr/", 1)
+        assertEquals("VOSTFR", vostfr.first().language)
+        assertTrue(provider.parseReaders(html, "https://anime-sama.example/catalogue/demo/saison1/vostfr/", 0).isEmpty())
+        assertTrue(provider.parseReaders(html, "https://anime-sama.example/catalogue/demo/saison1/vostfr/", 2).isEmpty())
+    }
+
+    @Test
     fun acceptsPlainHttp() {
         assertEquals("http://cdn.example.com/a.mp4", parseLienUrl("""{"u":"http:\/\/cdn.example.com\/a.mp4"}"""))
     }

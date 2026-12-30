@@ -135,7 +135,10 @@ class AnimeSamaHttpClient(
             .header("Accept", "text/html,application/xhtml+xml")
             .header("User-Agent", ANIME_SAMA_USER_AGENT)
             .build()
-        return fetchWithRetry { fetchOnce(request, readerClient) }
+        // Reader pages live on third-party hosts (Vidmoly, etc.), not on Anime-Sama: putting them
+        // through the site's 3-second spacing limiter serializes every reader behind each other and
+        // multiplied download-probe times by 10 s per reader. Redirects are still strictly checked.
+        return fetchWithRetry { fetchReaderOnce(request, readerClient) }
     }
 
     /** Posts a form to the catalogue (search). Throws [IllegalArgumentException] for a non-official URL. */
@@ -178,7 +181,15 @@ class AnimeSamaHttpClient(
             "Anime-Sama catalogue requests must use an official HTTPS URL."
         }
 
-    /** One request through the limiter, body read inside the lock so the next request waits for it. */
+    private suspend fun fetchReaderOnce(request: Request, client: OkHttpClient): String =
+        client.await(request).use { response ->
+            if (!response.isSuccessful) {
+                throw AnimeSamaHttpException(response.code, response.header("Retry-After")?.let(::parseRetryAfterMillis))
+            }
+            response.body?.string()?.takeIf { it.isNotBlank() } ?: throw EmptyResponseException()
+        }
+
+    /** One catalogue request through the limiter, body read inside the lock so the next request waits for it. */
     private suspend fun fetchOnce(request: Request, client: OkHttpClient): String = limiter.serialized {
         client.await(request).use { response ->
             if (!response.isSuccessful) {
