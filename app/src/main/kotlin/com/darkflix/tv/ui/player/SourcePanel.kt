@@ -228,9 +228,10 @@ internal fun SourcePanel(
                     is PanelRow.Provider -> PanelItem(
                         title = row.group.providerName,
                         subtitle = providerSummary(row.group),
-                        // A failed provider is searched again from its line; with nothing, there is nothing to unfold.
+                        // A failed provider is searched again from its line, once the search running is over;
+                        // with nothing, there is nothing to unfold.
                         trailing = when (row.group.status) {
-                            PanelStatus.FAILED -> stringResource(R.string.retry)
+                            PanelStatus.FAILED -> if (state.searching) null else stringResource(R.string.retry)
                             PanelStatus.EMPTY -> null
                             else -> if (row.expanded) "−" else "+"
                         },

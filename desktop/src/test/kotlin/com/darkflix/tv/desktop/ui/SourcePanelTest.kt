@@ -206,9 +206,11 @@ class SourcePanelTest {
         menu.choose(PanelRow.Provider(empty, false), now, actions)
 
         assertEquals(listOf("search"), calls)
-        assertEquals("+", providerMark(PanelRow.Provider(group("b", one), false)))
-        assertEquals(AppStrings.get(Texts.retry), providerMark(PanelRow.Provider(failed, false)))
-        assertEquals(null, providerMark(PanelRow.Provider(empty, false)))
+        assertEquals("+", providerMark(PanelRow.Provider(group("b", one), false), searching = false))
+        assertEquals(AppStrings.get(Texts.retry), providerMark(PanelRow.Provider(failed, false), searching = false))
+        // The search still runs: nothing would be asked again.
+        assertEquals(null, providerMark(PanelRow.Provider(failed, false), searching = true))
+        assertEquals(null, providerMark(PanelRow.Provider(empty, false), searching = false))
     }
 
     @Test

@@ -151,6 +151,15 @@ class SourcePanelTest {
     }
 
     @Test
+    fun `a failed provider does not offer to search again while others are still searched`() {
+        state = state.copy(searching = true, groups = listOf(movix, group("jellyfin").copy(status = PanelStatus.FAILED)))
+        show()
+
+        compose.onNodeWithTag(SOURCE_PANEL_LIST).performScrollToNode(hasText("JELLYFIN", substring = true))
+        row("JELLYFIN").assert(hasText("Failed", substring = true) and !hasText("Retry", substring = true))
+    }
+
+    @Test
     fun `a provider with nothing has no mark to unfold it`() {
         state = state.copy(groups = listOf(movix, group("jellyfin").copy(status = PanelStatus.EMPTY)))
         show()

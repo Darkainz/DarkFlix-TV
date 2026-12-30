@@ -282,7 +282,7 @@ private fun Line(row: PanelRow, state: PlayerUiState, highlighted: Boolean, modi
         is PanelRow.Provider -> PanelItem(
             row.group.providerName, onClick, highlighted, modifier,
             subtitle = providerSummary(row.group),
-            trailing = providerMark(row),
+            trailing = providerMark(row, state.searchingSources),
             current = row.group.current,
         )
         is PanelRow.Auto -> PanelItem(
@@ -366,9 +366,12 @@ private fun PanelItem(
     }
 }
 
-/** What a provider's line offers: another search when it failed, unfolding when it has something. */
-internal fun providerMark(row: PanelRow.Provider): String? = when (row.group.status) {
-    PanelStatus.FAILED -> AppStrings.get(Texts.retry)
+/**
+ * What a provider's line offers: another search when it failed and none is running, unfolding when it has
+ * something.
+ */
+internal fun providerMark(row: PanelRow.Provider, searching: Boolean): String? = when (row.group.status) {
+    PanelStatus.FAILED -> AppStrings.get(Texts.retry).takeUnless { searching }
     PanelStatus.EMPTY -> null
     else -> if (row.expanded) "−" else "+"
 }
