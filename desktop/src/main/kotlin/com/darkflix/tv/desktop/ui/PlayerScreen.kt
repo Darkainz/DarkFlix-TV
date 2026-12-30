@@ -484,7 +484,7 @@ private fun TopBar(request: PlaybackRequest, onHover: ((String) -> Unit)?, onBac
  * offered with the episodes, the sources and full screen.
  */
 @Composable
-private fun BottomBar(
+internal fun BottomBar(
     viewModel: DesktopPlayerViewModel,
     playerState: VideoPlayerState,
     state: PlayerUiState,
@@ -570,7 +570,8 @@ private fun BottomBar(
                 AppStrings.get(if (state.isMuted) Texts.player_unmute else Texts.player_mute),
                 { run(PlayerCommand.MUTE) }, onHover,
             )
-            if (!state.isEmbed) {
+            // Beside a panel, the spinner of an episode being searched takes the slider's room, not a button's.
+            if (!state.isEmbed && !(narrow && state.episodeBusy)) {
                 val label = AppStrings.get(Texts.pc_volume)
                 Slider(
                     value = if (state.isMuted) 0f else volume,

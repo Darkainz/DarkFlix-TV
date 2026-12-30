@@ -45,7 +45,7 @@ import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DesktopPlayerViewModelTest {
-    private class FakeEngine : NativeEngine {
+    internal class FakeEngine : NativeEngine {
         class Opened(val url: String, val positionMs: Long, val playNow: Boolean)
 
         val opened = mutableListOf<Opened>()
@@ -95,7 +95,7 @@ class DesktopPlayerViewModelTest {
         }
     }
 
-    private class FakeRelay : StreamRelay {
+    internal class FakeRelay : StreamRelay {
         val registered = mutableListOf<String>()
         override var onRefused: ((status: Int) -> Unit)? = null
         override var maxHeight: Int? = null
