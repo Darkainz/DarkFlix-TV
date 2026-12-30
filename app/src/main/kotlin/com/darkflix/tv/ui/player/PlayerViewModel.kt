@@ -20,9 +20,11 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.MediaSession
+import com.darkflix.tv.core.AndroidAppContainer
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.download.DownloadRepository
 import com.darkflix.tv.playback.Media3Tracks
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
@@ -74,9 +76,10 @@ class PlayerViewModel internal constructor(
     sourceMemory: SourceMemory = SourceMemory.None,
     isOnline: () -> Boolean = { true },
     isValidated: () -> Boolean = isOnline,
+    downloads: DownloadRepository = DownloadRepository.unavailable(),
 ) : PlaybackController(
     sessionKey, sessions, providerManager, library, preferences, applicationScope,
-    onEpisodeChanged, clock, sourceMemory, isOnline, isValidated,
+    onEpisodeChanged, clock, sourceMemory, isOnline, isValidated, downloads,
 ) {
 
     /**
@@ -572,7 +575,10 @@ class PlayerViewModel internal constructor(
             viewModelFactory {
                 initializer {
                     PlayerViewModel(
-                        engine = Media3PlayerEngine(context.applicationContext),
+                        engine = Media3PlayerEngine(
+                            appContext = context.applicationContext,
+                            downloadCache = (container as? AndroidAppContainer)?.downloadCache,
+                        ),
                         sessionKey = sessionKey,
                         sessions = container.playbackSessions,
                         providerManager = container.providerManager,
@@ -584,6 +590,7 @@ class PlayerViewModel internal constructor(
                         sourceMemory = container.sourceMemory,
                         isOnline = container::isOnline,
                         isValidated = container::isNetworkValidated,
+                        downloads = container.downloads,
                     )
                 }
             }

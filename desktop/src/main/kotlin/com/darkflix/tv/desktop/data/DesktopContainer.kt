@@ -9,6 +9,8 @@ import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.RoomCacheStore
 import com.darkflix.tv.desktop.update.DesktopUpdates
 import com.darkflix.tv.desktop.update.GitHubReleases
+import com.darkflix.tv.download.DownloadLanguagePreference
+import com.darkflix.tv.download.DownloadRepository
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.SourceMemory
@@ -99,6 +101,13 @@ class DesktopContainer(val directory: File) : AppContainer {
     )
 
     override val library = LibraryRepository(libraryDatabase.libraryDao(), json)
+
+    // The PC app has no offline player: the downloads tab stays empty.
+    override val downloads: DownloadRepository = DownloadRepository.unavailable()
+
+    override val downloadLanguage = DownloadLanguagePreference(settingsFile(DownloadLanguagePreference.FILE_NAME))
+
+    override val notices = com.darkflix.tv.core.NoticeCenter()
 
     override val playerPreferences = PlayerPreferences(settingsFile(PlayerPreferences.FILE_NAME))
 

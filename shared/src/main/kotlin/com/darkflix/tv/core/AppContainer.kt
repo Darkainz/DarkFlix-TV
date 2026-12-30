@@ -1,6 +1,8 @@
 package com.darkflix.tv.core
 
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.download.DownloadLanguagePreference
+import com.darkflix.tv.download.DownloadRepository
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.SourceMemory
@@ -23,6 +25,12 @@ interface AppContainer {
     val providerSettings: ProviderSettingsStore
     val providerManager: ProviderManager
     val library: LibraryRepository
+    /** Offline downloads: titles kept on the device, playable without a network. */
+    val downloads: DownloadRepository
+    /** Last language explicitly chosen in the download dialog, remembered across sessions. */
+    val downloadLanguage: DownloadLanguagePreference
+    /** Short in-app notices (a download that really started...), shown above every screen. */
+    val notices: NoticeCenter
     val playerPreferences: PlayerPreferences
 
     /** Which sources played or failed to start, for the order of the list and "Lecture auto". */

@@ -6,6 +6,8 @@ import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.download.DownloadItem
+import com.darkflix.tv.download.DownloadRepository
 import com.darkflix.tv.playback.CapturedStream
 import com.darkflix.tv.playback.ContinuationResult
 import com.darkflix.tv.playback.EmbedPlayback
@@ -133,6 +135,8 @@ abstract class PlaybackController(
     private val isOnline: () -> Boolean,
     /** A failure is only remembered against a source on a network known to reach the Internet. */
     private val isValidated: () -> Boolean,
+    /** Offline downloads table: "previous/next" on an offline session stays inside the downloaded episodes. */
+    private val downloads: DownloadRepository = DownloadRepository.unavailable(),
 ) : ViewModel() {
 
     private val continuation = EpisodeContinuation(
@@ -1077,7 +1081,11 @@ abstract class PlaybackController(
         cancelPendingSwitch()
         episodeJob = viewModelScope.launch {
             _state.update { it.copy(episodeBusy = true) }
-            val result = continuation.resolve(current, direction)
+            val result = if (current.offline) {
+                resolveOfflineEpisode(current, direction)
+            } else {
+                continuation.resolve(current, direction)
+            }
             _state.update { it.copy(episodeBusy = false) }
             when (result) {
                 is ContinuationResult.Ready -> {
@@ -1302,10 +1310,37 @@ abstract class PlaybackController(
             return
         }
         adjacencyJob = viewModelScope.launch {
-            val previous = continuation.adjacentEpisode(request, EpisodeDirection.PREVIOUS) != null
-            val next = continuation.adjacentEpisode(request, EpisodeDirection.NEXT) != null
+            val previous: Boolean
+            val next: Boolean
+            if (request.offline) {
+                // Offline: only the downloaded episodes of the same title count, never the providers.
+                previous = offlineAdjacent(request, EpisodeDirection.PREVIOUS) != null
+                next = offlineAdjacent(request, EpisodeDirection.NEXT) != null
+            } else {
+                previous = continuation.adjacentEpisode(request, EpisodeDirection.PREVIOUS) != null
+                next = continuation.adjacentEpisode(request, EpisodeDirection.NEXT) != null
+            }
             _state.update { it.copy(hasPrevious = previous, hasNext = next) }
         }
+    }
+
+    /** The downloaded episode before/after [current], from the downloads table only. */
+    private suspend fun offlineAdjacent(current: PlaybackRequest, direction: EpisodeDirection): DownloadItem? {
+        if (current.episode == null) return null
+        val id = DownloadRepository.downloadId(current.media.id, current.season?.id, current.episode.id)
+        return downloads.adjacentCompleted(id, direction)
+    }
+
+    /**
+     * Next/previous inside a downloaded title: loads the adjacent downloaded episode from its stored
+     * payload, resuming at its saved position. No provider is asked and no network is used.
+     */
+    private suspend fun resolveOfflineEpisode(current: PlaybackRequest, direction: EpisodeDirection): ContinuationResult {
+        val target = offlineAdjacent(current, direction) ?: return ContinuationResult.NoEpisode
+        val position = library.progress(current.media.id, target.seasonNumber, target.episodeNumber)?.resumePositionMs ?: 0L
+        val request = downloads.playbackRequest(target.id, position)
+            ?: return ContinuationResult.Unavailable(AppStrings.get(Texts.no_source_for_episode, target.episodeNumber ?: 0))
+        return ContinuationResult.Ready(request)
     }
 
     private fun showError(message: String) {

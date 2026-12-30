@@ -69,7 +69,9 @@ import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.playback.PlaybackFormatting
 import androidx.compose.ui.graphics.Brush
 import com.darkflix.tv.playback.EmbedPlayback
+import com.darkflix.tv.playback.SkipKind
 import com.darkflix.tv.playback.TrackOptions
+import com.darkflix.tv.playback.activeAt
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.DarkFlixEyebrowStyle
@@ -167,6 +169,8 @@ internal class TransportActions(
     val onOpenSettings: (subtitles: Boolean) -> Unit,
     val onOpenSources: () -> Unit,
     val onInteraction: () -> Unit,
+    /** Skips the intro/outro interval (AniSkip) currently playing, when the request carries some. */
+    val onSkipActive: (() -> Unit)? = null,
 )
 
 /** Bottom controls: title, timeline, then playback on the left and settings on the right. */
@@ -253,6 +257,17 @@ internal fun TransportBar(
                 actions.onNext?.let {
                     PlayerButton(PlayerIcons.Next, stringResource(R.string.next_episode), onFocused = actions.onInteraction, onClick = it)
                 }
+                // Saved AniSkip intervals of an offline anime episode: offered while the interval plays.
+                val activeSkip = state.request?.skipTimes?.activeAt(state.positionMs)
+                if (activeSkip != null && actions.onSkipActive != null) {
+                    PlayerSkipButton(
+                        text = stringResource(
+                            if (activeSkip.kind == SkipKind.OUTRO) R.string.player_skip_outro else R.string.player_skip_intro,
+                        ),
+                        onFocused = actions.onInteraction,
+                        onClick = actions.onSkipActive,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 PlayerButton(
                     PlayerIcons.Subtitles,
@@ -275,6 +290,30 @@ internal fun TransportBar(
                 )
             }
         }
+    }
+}
+
+/** Text pill offered during an intro/outro interval ("Passer l'intro"). */
+@Composable
+private fun PlayerSkipButton(text: String, onFocused: () -> Unit, onClick: () -> Unit) {
+    Button(
+        modifier = Modifier
+            .height(36.dp)
+            .semantics { contentDescription = text }
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .touchTap(onClick = onClick),
+        onClick = onClick,
+        shape = ButtonDefaults.shape(shape = RoundedCornerShape(percent = 50)),
+        colors = ButtonDefaults.colors(
+            containerColor = DfxPrimary,
+            contentColor = OnEmber,
+            focusedContainerColor = DfxOnSurface,
+            focusedContentColor = DfxBackground,
+        ),
+        scale = ButtonDefaults.scale(focusedScale = 1.08f),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 

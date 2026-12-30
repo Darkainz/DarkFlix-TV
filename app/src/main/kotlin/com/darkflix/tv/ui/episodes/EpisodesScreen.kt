@@ -35,16 +35,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.download.DownloadItem
+import com.darkflix.tv.download.DownloadStatus
 import com.darkflix.tv.ui.components.DarkFlixBadge
+import com.darkflix.tv.ui.components.DarkFlixButton
+import com.darkflix.tv.ui.components.DarkFlixButtonStyle
 import com.darkflix.tv.ui.components.DarkFlixCard
+import com.darkflix.tv.ui.components.DownloadPercentBadge
+import com.darkflix.tv.ui.components.DownloadQualityDialog
 import com.darkflix.tv.ui.components.FallbackImage
+import com.darkflix.tv.ui.components.dataOrNull
+import com.darkflix.tv.ui.components.downloadStatusLabel
+import kotlin.math.roundToInt
 import com.darkflix.tv.ui.components.FocusMemory
 import com.darkflix.tv.ui.components.FocusedMessage
 import com.darkflix.tv.ui.components.InlineError
@@ -86,7 +101,22 @@ fun EpisodesScreen(
             .fillMaxSize()
             .background(Void),
     ) {
-        EpisodesBody(state, viewModel, onBack, onPlayEpisode)
+        EpisodesBody(
+            state = state,
+            viewModel = viewModel,
+            onBack = onBack,
+            onPlayEpisode = onPlayEpisode,
+            onDownloadSeason = viewModel::requestSeasonDownload,
+            onDownloadSelected = viewModel::requestSelectedDownload,
+        )
+    }
+    state.downloadDialog?.let { dialog ->
+        DownloadQualityDialog(
+            state = dialog,
+            onLanguage = viewModel::selectDownloadLanguage,
+            onSelect = viewModel::confirmDownload,
+            onDismiss = viewModel::dismissDownloadDialog,
+        )
     }
 }
 
@@ -96,6 +126,8 @@ private fun EpisodesBody(
     viewModel: EpisodesViewModel,
     onBack: () -> Unit,
     onPlayEpisode: (seasonId: String, episodeId: String) -> Unit,
+    onDownloadSeason: () -> Unit,
+    onDownloadSelected: () -> Unit,
 ) {
     when (val media = state.media) {
         UiState.Loading -> LoadingScreen(stringResource(R.string.episodes_loading))
@@ -119,6 +151,10 @@ private fun EpisodesBody(
             onSelectSeason = viewModel::selectSeason,
             onRetry = viewModel::retrySeason,
             onPlayEpisode = onPlayEpisode,
+            onDownloadSeason = onDownloadSeason,
+            onDownloadSelected = onDownloadSelected,
+            onToggleSelectionMode = { viewModel.setSelectionMode(!state.selectionMode) },
+            onToggleEpisodeSelection = viewModel::toggleSelection,
         )
     }
 }
@@ -130,6 +166,10 @@ private fun EpisodesContent(
     onSelectSeason: (String) -> Unit,
     onRetry: () -> Unit,
     onPlayEpisode: (String, String) -> Unit,
+    onDownloadSeason: () -> Unit,
+    onDownloadSelected: () -> Unit,
+    onToggleSelectionMode: () -> Unit,
+    onToggleEpisodeSelection: (String) -> Unit,
 ) {
     // Above the season states, so the last focused card survives loading and back navigation.
     val focus = rememberFocusMemory()
@@ -143,6 +183,12 @@ private fun EpisodesContent(
             title = media.title,
             subtitle = state.selectedSeason?.let { seasonLabel(it) },
             modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
+        )
+        EpisodeDownloadBar(
+            state = state,
+            onDownloadSeason = onDownloadSeason,
+            onDownloadSelected = onDownloadSelected,
+            onToggleSelectionMode = onToggleSelectionMode,
         )
         if (state.seasons.size > 1) {
             LazyRow(
@@ -178,9 +224,67 @@ private fun EpisodesContent(
                     progress = state.progress,
                     focusEpisodeId = state.nextEpisodeId,
                     focus = focus,
+                    downloadFor = state::downloadFor,
+                    selectionMode = state.selectionMode,
+                    selectedEpisodeIds = state.selectedEpisodeIds,
+                    onToggleSelection = onToggleEpisodeSelection,
                     onPlay = { episode -> state.selectedSeasonId?.let { onPlayEpisode(it, episode.id) } },
                 )
             }
+        }
+    }
+}
+
+/** "Télécharger la saison" / episode selection controls, and the latest download feedback. */
+@Composable
+private fun EpisodeDownloadBar(
+    state: EpisodesUiState,
+    onDownloadSeason: () -> Unit,
+    onDownloadSelected: () -> Unit,
+    onToggleSelectionMode: () -> Unit,
+) {
+    val hasEpisodes = !state.selectedEpisodes.dataOrNull.isNullOrEmpty()
+    if (!hasEpisodes && state.downloadMessage == null) return
+    val phone = LocalFormFactor.current == FormFactor.PHONE
+    Column(
+        modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (hasEpisodes) {
+            val buttons: @Composable () -> Unit = {
+                if (state.selectionMode) {
+                    DarkFlixButton(
+                        text = stringResource(R.string.download_selected, state.selectedCount),
+                        onClick = onDownloadSelected,
+                        icon = Icons.Filled.Add,
+                        style = if (state.selectedCount > 0) DarkFlixButtonStyle.Primary else DarkFlixButtonStyle.Secondary,
+                        enabled = state.selectedCount > 0,
+                    )
+                    DarkFlixButton(
+                        text = stringResource(R.string.download_select_cancel),
+                        onClick = onToggleSelectionMode,
+                    )
+                } else {
+                    DarkFlixButton(
+                        text = stringResource(R.string.download_season),
+                        onClick = onDownloadSeason,
+                        icon = Icons.Filled.Add,
+                    )
+                    DarkFlixButton(
+                        text = stringResource(R.string.download_select),
+                        onClick = onToggleSelectionMode,
+                        icon = Icons.Filled.Check,
+                    )
+                }
+            }
+            if (phone) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() }
+            }
+        }
+        state.downloadMessage?.let { message ->
+            Text(text = message, style = MaterialTheme.typography.labelMedium, color = Mist)
         }
     }
 }
@@ -193,6 +297,10 @@ private fun EpisodeGrid(
     progress: List<WatchProgress>,
     focusEpisodeId: String?,
     focus: FocusMemory,
+    downloadFor: (String) -> DownloadItem?,
+    selectionMode: Boolean,
+    selectedEpisodeIds: Set<String>,
+    onToggleSelection: (String) -> Unit,
     onPlay: (Episode) -> Unit,
 ) {
     val listState = rememberLazyGridState()
@@ -229,7 +337,10 @@ private fun EpisodeGrid(
                 thumbnails = episodeThumbnailUrls(episode, season, media),
                 progress = episodeProgress,
                 isCurrent = episode.id == currentEpisodeId,
-                onClick = { onPlay(episode) },
+                download = downloadFor(episode.id),
+                selectionMode = selectionMode,
+                selected = episode.id in selectedEpisodeIds,
+                onClick = { if (selectionMode) onToggleSelection(episode.id) else onPlay(episode) },
                 modifier = Modifier.focusMemory(focus, "episode:${episode.id}", isDefault = index == focusIndex),
             )
         }
@@ -242,6 +353,9 @@ private fun EpisodeCard(
     thumbnails: List<String>,
     progress: WatchProgress?,
     isCurrent: Boolean,
+    download: DownloadItem?,
+    selectionMode: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -263,12 +377,24 @@ private fun EpisodeCard(
                 DarkFlixBadge(
                     text = stringResource(R.string.episode_watched),
                     containerColor = Success,
-                    contentColor = androidx.compose.ui.graphics.Color.Black,
+                    contentColor = Color.Black,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp),
                 )
-            } else if (progress != null && progress.fraction > 0f) {
+            }
+            val downloadCompleted = download?.status == DownloadStatus.COMPLETED
+            if (download != null) {
+                // Compact percentage pill, top-left of the thumbnail: never overlaps "EN COURS" or "Vu".
+                DownloadPercentBadge(
+                    percent = download.percent,
+                    completed = downloadCompleted,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp),
+                )
+            }
+            if (progress != null && progress.completed != true && progress.fraction > 0f) {
                 WatchProgressBar(
                     fraction = progress.fraction,
                     modifier = Modifier
@@ -278,14 +404,44 @@ private fun EpisodeCard(
                 )
             }
             if (isCurrent) {
+                // "EN COURS" sits top-right when the percent pill is there, and bottom-left when
+                // "Vu" already holds the top-right corner.
+                val place = when {
+                    download == null -> Alignment.TopStart
+                    downloadCompleted -> Alignment.BottomStart
+                    else -> Alignment.TopEnd
+                }
                 DarkFlixBadge(
                     text = stringResource(R.string.episode_in_progress),
                     containerColor = Ember,
                     contentColor = OnEmber,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(place)
                         .padding(6.dp),
                 )
+            }
+            if (selectionMode) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(Color.Black.copy(alpha = 0.45f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .clip(CircleShape)
+                            .background(Ember)
+                            .padding(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = stringResource(R.string.download_select),
+                            tint = OnEmber,
+                            modifier = Modifier.width(20.dp).height(20.dp),
+                        )
+                    }
+                }
             }
         }
     }

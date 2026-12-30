@@ -130,17 +130,24 @@ class KitsuProvider internal constructor(
      * matches on them (Anime-Sama seasons) moves.
      */
     private suspend fun withTmdbIds(media: Media, malId: String?): Media {
-        if (malId == null || media.externalIds.tmdbId != null) return media
-        val ids = animeIds.tmdbIdsForMal(malId, MAPPING_WAIT_MILLIS) ?: return media
-        if (media.isFilm) {
-            val movieId = ids.movieId ?: return media
-            return media.copy(externalIds = media.externalIds.copy(tmdbId = movieId.toString()))
+        if (malId == null) return media
+        // Keep the MyAnimeList id even when TMDB is already known: AniSkip (offline skip times) needs it.
+        val withMal = if (media.externalIds.malId == null) {
+            media.copy(externalIds = media.externalIds.copy(malId = malId))
+        } else {
+            media
         }
-        val showId = ids.showId ?: return media
-        if (ids.episodeRanges.isEmpty()) return media
-        return media.copy(
-            externalIds = media.externalIds.copy(tmdbId = showId.toString()),
-            seasons = media.seasons.map { it.copy(tmdbEpisodeRanges = ids.episodeRanges) },
+        if (withMal.externalIds.tmdbId != null) return withMal
+        val ids = animeIds.tmdbIdsForMal(malId, MAPPING_WAIT_MILLIS) ?: return withMal
+        if (withMal.isFilm) {
+            val movieId = ids.movieId ?: return withMal
+            return withMal.copy(externalIds = withMal.externalIds.copy(tmdbId = movieId.toString()))
+        }
+        val showId = ids.showId ?: return withMal
+        if (ids.episodeRanges.isEmpty()) return withMal
+        return withMal.copy(
+            externalIds = withMal.externalIds.copy(tmdbId = showId.toString()),
+            seasons = withMal.seasons.map { it.copy(tmdbEpisodeRanges = ids.episodeRanges) },
         )
     }
 

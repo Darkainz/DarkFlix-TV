@@ -1,7 +1,13 @@
 package com.darkflix.tv
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -15,14 +21,18 @@ import androidx.navigation3.ui.NavDisplay
 import com.darkflix.tv.core.AndroidAppContainer
 import com.darkflix.tv.core.AppContainer
 import com.darkflix.tv.core.appContainer
+import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.provider.CatalogSection
 import com.darkflix.tv.ui.browse.BrowseScreen
 import com.darkflix.tv.ui.browse.BrowseViewModel
+import com.darkflix.tv.ui.components.DownloadNoticeOverlay
 import com.darkflix.tv.ui.components.PlayTarget
 import com.darkflix.tv.ui.components.TopLevelDestination
 import com.darkflix.tv.ui.components.TopLevelScaffold
 import com.darkflix.tv.ui.details.DetailsScreen
 import com.darkflix.tv.ui.details.DetailsViewModel
+import com.darkflix.tv.ui.downloads.DownloadsScreen
+import com.darkflix.tv.ui.downloads.DownloadsViewModel
 import com.darkflix.tv.ui.episodes.EpisodesScreen
 import com.darkflix.tv.ui.episodes.EpisodesViewModel
 import com.darkflix.tv.ui.home.HomeScreen
@@ -49,54 +59,62 @@ import com.darkflix.tv.ui.update.AppUpdatePrompt
 @Composable
 fun DarkFlixNavigation() {
     val container = appContainer()
-    val startRoute: NavKey = remember {
-        if (needsTmdbSetup(container.providerSettings, container.setupState)) SetupRoute else HomeRoute
-    }
+    val setupNeeded = remember { needsTmdbSetup(container.providerSettings, container.setupState) }
+    val startRoute: NavKey = remember { if (setupNeeded) SetupRoute else HomeRoute }
     val backStack = rememberNavBackStack(startRoute)
     val navigator = remember(backStack) { Navigator(backStack) }
+    val topRoute = backStack.lastOrNull()
 
-    NavDisplay(
-        backStack = backStack,
-        onBack = navigator::pop,
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
-        entryProvider = entryProvider {
-            entry<SetupRoute> { SetupEntry(container, navigator) }
-            entry<HomeRoute> { HomeEntry(container, navigator) }
-            entry<SearchRoute> { SearchEntry(container, navigator) }
-            entry<BrowseRoute> { route -> BrowseEntry(route, container, navigator) }
-            entry<LibraryRoute> { route -> LibraryEntry(route, container, navigator) }
-            entry<SettingsRoute> { SettingsEntry(container, navigator) }
-            entry<DetailsRoute> { route -> DetailsEntry(route, container, navigator) }
-            entry<EpisodesRoute> { route -> EpisodesEntry(route, container, navigator) }
-            entry<SourcesRoute> { route ->
-                SourcesScreen(
-                    mediaId = route.mediaId,
-                    seasonId = route.seasonId,
-                    episodeId = route.episodeId,
-                    onBack = navigator::pop,
-                    onPlay = { sessionKey ->
-                        navigator.push(PlayerRoute(sessionKey, route.mediaId, route.seasonId, route.episodeId))
-                    },
-                )
-            }
-            entry<PlayerRoute> { route ->
-                PlayerScreen(
-                    sessionKey = route.sessionKey,
-                    onBack = navigator::pop,
-                    onChooseSource = { navigator.replaceTop(SourcesRoute(route.mediaId, route.seasonId, route.episodeId)) },
-                    onEpisodeChanged = { seasonId, episodeId ->
-                        navigator.replaceTop(PlayerRoute(route.sessionKey, route.mediaId, seasonId.takeIf { it.isNotBlank() }, episodeId))
-                    },
-                )
-            }
-        },
-    )
+    Box(Modifier.fillMaxSize()) {
+        NavDisplay(
+            backStack = backStack,
+            onBack = navigator::pop,
+            entryDecorators = listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+                rememberViewModelStoreNavEntryDecorator(),
+            ),
+            entryProvider = entryProvider {
+                entry<SetupRoute> { SetupEntry(container, navigator) }
+                entry<HomeRoute> { HomeEntry(container, navigator) }
+                entry<SearchRoute> { SearchEntry(container, navigator) }
+                entry<BrowseRoute> { route -> BrowseEntry(route, container, navigator) }
+                entry<LibraryRoute> { route -> LibraryEntry(route, container, navigator) }
+                entry<DownloadsRoute> { DownloadsEntry(container, navigator) }
+                entry<SettingsRoute> { SettingsEntry(container, navigator) }
+                entry<DetailsRoute> { route -> DetailsEntry(route, container, navigator) }
+                entry<EpisodesRoute> { route -> EpisodesEntry(route, container, navigator) }
+                entry<SourcesRoute> { route ->
+                    SourcesScreen(
+                        mediaId = route.mediaId,
+                        seasonId = route.seasonId,
+                        episodeId = route.episodeId,
+                        onBack = navigator::pop,
+                        onPlay = { sessionKey ->
+                            navigator.push(PlayerRoute(sessionKey, route.mediaId, route.seasonId, route.episodeId))
+                        },
+                    )
+                }
+                entry<PlayerRoute> { route ->
+                    PlayerScreen(
+                        sessionKey = route.sessionKey,
+                        onBack = navigator::pop,
+                        onChooseSource = { navigator.replaceTop(SourcesRoute(route.mediaId, route.seasonId, route.episodeId)) },
+                        onEpisodeChanged = { seasonId, episodeId ->
+                            navigator.replaceTop(PlayerRoute(route.sessionKey, route.mediaId, seasonId.takeIf { it.isNotBlank() }, episodeId))
+                        },
+                    )
+                }
+            },
+        )
+        // Short notice ("Téléchargement lancé") above every screen, passive: it never takes focus.
+        DownloadNoticeOverlay(
+            notices = container.notices,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 84.dp),
+        )
+    }
     AppUpdatePrompt(
         manager = container.appUpdates,
-        visible = backStack.lastOrNull() == HomeRoute || backStack.lastOrNull() == SettingsRoute,
+        visible = topRoute == HomeRoute || topRoute == SettingsRoute,
     )
 }
 
@@ -142,6 +160,19 @@ private class Navigator(private val backStack: NavBackStack<NavKey>) {
     }
 
     fun openDetails(mediaId: String) = push(DetailsRoute(mediaId))
+
+    /** Hands an offline [PlaybackRequest] to the player through a fresh session key. */
+    fun playOffline(container: AppContainer, request: PlaybackRequest) {
+        val sessionKey = container.playbackSessions.put(request)
+        push(
+            PlayerRoute(
+                sessionKey = sessionKey,
+                mediaId = request.media.id,
+                seasonId = request.season?.id,
+                episodeId = request.episode?.id,
+            ),
+        )
+    }
 }
 
 /** Route of a top-bar destination. */
@@ -152,6 +183,7 @@ private fun TopLevelDestination.route(): NavKey = when (this) {
     TopLevelDestination.SERIES -> BrowseRoute(CatalogSection.SERIES.name, label)
     TopLevelDestination.ANIME -> BrowseRoute(CatalogSection.ANIME.name, label)
     TopLevelDestination.LIBRARY -> LibraryRoute()
+    TopLevelDestination.DOWNLOADS -> DownloadsRoute
     TopLevelDestination.SETTINGS -> SettingsRoute
 }
 
@@ -232,7 +264,27 @@ private fun LibraryEntry(route: LibraryRoute, container: AppContainer, navigator
         factory = viewModelFactory { initializer { LibraryViewModel(initialTab, container.library) } },
     )
     TopLevelScaffold(TopLevelDestination.LIBRARY, navigator::switchTopLevel) {
-        LibraryScreen(viewModel = viewModel, onOpenDetails = navigator::openDetails, onPlay = navigator::play)
+        LibraryScreen(
+            viewModel = viewModel,
+            onOpenDetails = navigator::openDetails,
+            onPlay = navigator::play,
+        )
+    }
+}
+
+@Composable
+private fun DownloadsEntry(container: AppContainer, navigator: Navigator) {
+    val viewModel: DownloadsViewModel = viewModel(
+        key = "downloads",
+        factory = viewModelFactory {
+            initializer { DownloadsViewModel(container.downloads, container.library) }
+        },
+    )
+    TopLevelScaffold(TopLevelDestination.DOWNLOADS, navigator::switchTopLevel) {
+        DownloadsScreen(
+            viewModel = viewModel,
+            onPlayDownload = { request -> navigator.playOffline(container, request) },
+        )
     }
 }
 
@@ -270,7 +322,16 @@ private fun DetailsEntry(route: DetailsRoute, container: AppContainer, navigator
     val viewModel: DetailsViewModel = viewModel(
         key = "details:${route.mediaId}",
         factory = viewModelFactory {
-            initializer { DetailsViewModel(route.mediaId, container.providerManager, container.library) }
+            initializer {
+                DetailsViewModel(
+                    mediaId = route.mediaId,
+                    providerManager = container.providerManager,
+                    library = container.library,
+                    downloads = container.downloads,
+                    notices = container.notices,
+                    downloadLanguage = container.downloadLanguage,
+                )
+            }
         },
     )
     DetailsScreen(
@@ -287,7 +348,16 @@ private fun EpisodesEntry(route: EpisodesRoute, container: AppContainer, navigat
         key = "episodes:${route.mediaId}:${route.initialSeasonId}",
         factory = viewModelFactory {
             initializer {
-                EpisodesViewModel(route.mediaId, route.initialSeasonId, container.providerManager, container.library)
+                EpisodesViewModel(
+                    mediaId = route.mediaId,
+                    initialSeasonId = route.initialSeasonId,
+                    providerManager = container.providerManager,
+                    library = container.library,
+                    downloads = container.downloads,
+                    workScope = container.applicationScope,
+                    notices = container.notices,
+                    downloadLanguage = container.downloadLanguage,
+                )
             }
         },
     )

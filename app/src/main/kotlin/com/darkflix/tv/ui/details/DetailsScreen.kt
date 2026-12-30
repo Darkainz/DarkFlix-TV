@@ -66,7 +66,11 @@ import com.darkflix.tv.ui.components.DarkFlixButtonStyle
 import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
 import com.darkflix.tv.ui.components.DarkFlixBadge
+import com.darkflix.tv.ui.components.DownloadQualityDialog
 import com.darkflix.tv.ui.components.Eclipse
+import com.darkflix.tv.ui.components.downloadStatusLabel
+import com.darkflix.tv.download.DownloadStatus
+import kotlin.math.roundToInt
 import com.darkflix.tv.ui.components.FallbackImage
 import com.darkflix.tv.ui.components.FocusMemory
 import com.darkflix.tv.ui.components.FocusedMessage
@@ -109,7 +113,7 @@ fun DetailsScreen(
     onOpenEpisodes: (seasonId: String?) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    // Outside any branch: the dialog must survive recompositions of the content.
+    // Outside any branch: the dialogs must survive recompositions of the content.
     var synopsisOpen by rememberSaveable { mutableStateOf(false) }
 
     when (val media = state.media) {
@@ -136,12 +140,21 @@ fun DetailsScreen(
             onToggleFavorite = viewModel::toggleFavorite,
             onOpenEpisodes = onOpenEpisodes,
             onOpenSynopsis = { synopsisOpen = true },
+            onDownload = viewModel::prepareDownload,
         )
     }
 
     val shown = (state.media as? UiState.Content)?.data
     if (synopsisOpen && shown != null) {
         LongTextDialog(title = shown.title, text = shown.synopsis, onDismiss = { synopsisOpen = false })
+    }
+    state.downloadDialog?.let { dialog ->
+        DownloadQualityDialog(
+            state = dialog,
+            onLanguage = viewModel::selectDownloadLanguage,
+            onSelect = viewModel::confirmDownload,
+            onDismiss = viewModel::dismissDownloadDialog,
+        )
     }
 }
 
@@ -154,6 +167,7 @@ private fun DetailsContent(
     onToggleFavorite: () -> Unit,
     onOpenEpisodes: (String?) -> Unit,
     onOpenSynopsis: () -> Unit,
+    onDownload: () -> Unit,
 ) {
     val focus = rememberFocusMemory()
     LaunchedEffect(Unit) { focus.restore() }
@@ -184,6 +198,7 @@ private fun DetailsContent(
                     onToggleFavorite = onToggleFavorite,
                     onOpenEpisodes = onOpenEpisodes,
                     onOpenSynopsis = onOpenSynopsis,
+                    onDownload = onDownload,
                 )
             }
             if (!media.isPlayableDirectly && media.seasons.isNotEmpty()) {
@@ -246,6 +261,7 @@ private fun DetailsHeader(
     onToggleFavorite: () -> Unit,
     onOpenEpisodes: (String?) -> Unit,
     onOpenSynopsis: () -> Unit,
+    onDownload: () -> Unit,
 ) {
     var backFocused by remember { mutableStateOf(false) }
     val phone = LocalFormFactor.current == FormFactor.PHONE
@@ -325,8 +341,9 @@ private fun DetailsHeader(
             if (media.synopsis.isNotBlank()) {
                 Synopsis(media.synopsis, focus, onOpenSynopsis)
             }
-            ActionsRow(media, state, focus, onPlay, onToggleFavorite, onOpenEpisodes)
+            ActionsRow(media, state, focus, onPlay, onToggleFavorite, onOpenEpisodes, onDownload)
             StatusLine(state)
+            DownloadStatusLine(state)
         }
     }
 }
@@ -370,6 +387,7 @@ private fun ActionsRow(
     onPlay: (PlayTarget) -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenEpisodes: (String?) -> Unit,
+    onDownload: () -> Unit,
 ) {
     Row(
         modifier = Modifier.padding(top = 8.dp),
@@ -398,6 +416,14 @@ private fun ActionsRow(
                 modifier = Modifier.focusMemory(focus, "episodes"),
             )
         }
+        if (media.isPlayableDirectly) {
+            DarkFlixButton(
+                text = if (compact) "" else stringResource(R.string.download),
+                onClick = onDownload,
+                icon = Icons.Filled.Add,
+                modifier = Modifier.focusMemory(focus, "download"),
+            )
+        }
         if (media.isPlayableDirectly && state.sourceNames.isNotEmpty()) {
             DarkFlixButton(
                 text = if (compact) "" else stringResource(R.string.sources),
@@ -405,6 +431,36 @@ private fun ActionsRow(
                 icon = Icons.Filled.Info,
                 modifier = Modifier.focusMemory(focus, "sources"),
             )
+        }
+    }
+}
+
+/** Offline copy of a film: its state (queued, downloading with percent, completed, failed) and feedback. */
+@Composable
+private fun DownloadStatusLine(state: DetailsUiState) {
+    val download = state.download
+    val message = state.downloadMessage
+    if (download == null && message == null) return
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (download != null) {
+            val label = downloadStatusLabel(download.status)
+            val quality = download.qualityLabel?.let { " · $it" }.orEmpty()
+            val percent = if (download.status == DownloadStatus.DOWNLOADING) {
+                " · " + stringResource(R.string.download_progress_percent, download.percent)
+            } else {
+                ""
+            }
+            Text(text = label + quality + percent, style = MaterialTheme.typography.labelMedium, color = Mist)
+            if (download.status == DownloadStatus.FAILED) {
+                Text(
+                    text = download.errorMessage ?: stringResource(R.string.download_failed_generic),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Mist,
+                )
+            }
+        }
+        if (message != null) {
+            Text(text = message, style = MaterialTheme.typography.labelMedium, color = Mist)
         }
     }
 }
