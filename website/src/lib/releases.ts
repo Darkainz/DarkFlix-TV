@@ -103,9 +103,16 @@ export function selectReleases(releases: Release[]): { stable: Release | null; p
   return { stable, preview };
 }
 
-// Change titles naming an outside service are left to the notes on GitHub: the site presents
-// source choice in general terms.
-const OUTSIDE_SERVICES = /movix|anime-?sama|stream-?bert|binge-?(bang|api)|hianime|jellyfin|kitsu|cinemeta/i;
+// Change titles naming an outside service or player are left to the notes on GitHub: the site
+// presents source choice in general terms. Add the name here when the app gains a source.
+const OUTSIDE_SERVICES = new RegExp(
+  [
+    'movix|anime-?sama|stream-?bert|binge-?(bang|api)|hianime|jellyfin|kitsu|cinemeta|internet ?archive|archive\\.org',
+    'vidsrc|vidfast|vidlove|aether|vidrift|vidnest|devideosrc|frembed|kinohub|seekstreaming|kisskh|vodix|swift-?flow',
+    'vidzy|vidmoly|uqload|sibnet|sendvid|filemoon|darkibox|embedseek|embedorigin|byse|\\bvoe\\b',
+  ].join('|'),
+  'i',
+);
 
 /** The change titles of GitHub's generated notes, without authors and links. */
 export function changeTitles(notes: string, limit = 6): string[] {

@@ -79,10 +79,42 @@ test('draws the 3D stage and lets the keyboard choose a device', async ({ page }
   await page.goto('/?3d=full');
   await expect(page.locator('[data-stage]')).toHaveClass(/is-live/, { timeout: 30_000 });
   const pc = page.getByRole('button', { name: 'PC', exact: true });
+  const canvas = page.locator('[data-stage] canvas');
+  await page.mouse.move(0, 0);
+  const before = await canvas.screenshot();
   await pc.focus();
   await page.keyboard.press('Enter');
   await expect(pc).toHaveAttribute('aria-pressed', 'true');
+  // The camera really moved, not only the button's state.
+  await expect.poll(async () => (await canvas.screenshot()).equals(before)).toBe(false);
   expect(errors).toEqual([]);
+});
+
+test('takes the device buttons away when the graphics context is lost', async ({ page }) => {
+  await github(page, []);
+  await page.goto('/?3d=full');
+  const stage = page.locator('[data-stage]');
+  await expect(stage).toHaveClass(/is-live/, { timeout: 30_000 });
+  await page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-stage] canvas')!;
+    canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext();
+  });
+  await expect(stage).not.toHaveClass(/is-live/);
+  await expect(page.locator('[data-stage-controls]')).toBeHidden();
+});
+
+test('does not move the download buttons when the 3D arrives', async ({ page }) => {
+  await github(page, [release('9.0.0')]);
+  await page.goto('/?3d=off');
+  const top = async () => (await hero(page, 'android').boundingBox())!.y;
+  await expect(hero(page, 'android')).toContainText('Version 9.0.0');
+  await page.evaluate(() => document.fonts.ready);
+  const without = await top();
+  await page.goto('/?3d=lite');
+  await expect(page.locator('[data-stage]')).toHaveClass(/is-live/, { timeout: 30_000 });
+  await expect(hero(page, 'android')).toContainText('Version 9.0.0');
+  await page.evaluate(() => document.fonts.ready);
+  expect(Math.abs((await top()) - without)).toBeLessThan(2);
 });
 
 test('keeps the still picture when WebGL is missing', async ({ page }) => {
@@ -99,8 +131,11 @@ test('keeps the still picture when WebGL is missing', async ({ page }) => {
 test('respects reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await github(page, []);
+  await page.goto('/?3d=still');
+  await expect(page.locator('[data-stage]')).toHaveClass(/is-live/, { timeout: 30_000 });
   await page.goto('/');
-  await expect(page.locator('[data-stage]')).toHaveAttribute('data-tier', 'still', { timeout: 10_000 });
+  // Without a forced tier, a browser drawing WebGL in software keeps the still picture instead.
+  await expect(page.locator('[data-stage]')).toHaveAttribute('data-tier', /^(still|off)$/, { timeout: 10_000 });
 });
 
 test('switches devices with the arrow keys', async ({ page }) => {
@@ -128,8 +163,13 @@ test('browses the gallery by keyboard and gives focus back', async ({ page }) =>
   await expect(count).toContainText('1 sur');
   await page.keyboard.press('ArrowRight');
   await expect(count).toContainText('2 sur');
-  await dialog.getByRole('button', { name: 'Taille réelle' }).click();
-  await expect(dialog.getByRole('button', { name: 'Taille réelle' })).toHaveAttribute('aria-pressed', 'true');
+  const zoom = dialog.getByRole('button', { name: 'Taille réelle' });
+  await zoom.focus();
+  await page.keyboard.press('Enter');
+  await expect(zoom).toHaveAttribute('aria-pressed', 'true');
+  // Zoomed, the picture has the focus so that the arrows move around it.
+  const view = dialog.getByRole('region', { name: 'Capture affichée' });
+  await expect(view).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   // Focus lands on the thumbnail of the picture the visitor was looking at.
@@ -186,6 +226,33 @@ test('opens and closes the menu on a phone', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(button).toHaveAttribute('aria-expanded', 'false');
   await expect(button).toBeFocused();
+});
+
+test('changes picture with a finger swipe', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } });
+  const page = await context.newPage();
+  await github(page, []);
+  await page.goto('/?3d=off');
+  await page.locator('[data-gallery] a').first().click();
+  await expect(page.locator('[data-lightbox-count]')).toContainText('1 sur');
+  const session = await context.newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: 400 }] });
+  await touch('touchStart', 320);
+  for (let x = 290; x >= 80; x -= 30) await touch('touchMove', x);
+  await touch('touchEnd');
+  await expect(page.locator('[data-lightbox-count]')).toContainText('2 sur');
+  await context.close();
+});
+
+test('lets a short screen reach the whole menu', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 280 });
+  await github(page, []);
+  await page.goto('/?3d=off');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const last = page.locator('#site-menu a').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
 });
 
 for (const [name, width] of [

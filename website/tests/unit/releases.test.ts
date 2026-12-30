@@ -95,6 +95,11 @@ describe('changeTitles', () => {
     expect(changeTitles("## What's Changed\n* Add Movix players\n* Better search")).toEqual(['Better search']);
   });
 
+  it('also leaves out titles that only name a player or a host', () => {
+    const titles = ['Add the Multi and SwiftFlow players', 'Play Vodix natively', 'Drop Vidzy sources', 'Add KissKH'];
+    expect(changeTitles(`## What's Changed\n${titles.map((title) => `* ${title}`).join('\n')}`)).toEqual([]);
+  });
+
   it('stops at the limit and copes with no notes', () => {
     const body = `## What's Changed\n${Array.from({ length: 10 }, (_, i) => `* Change ${i}`).join('\n')}`;
     expect(changeTitles(body, 3)).toHaveLength(3);

@@ -59,7 +59,7 @@ export const features: Feature[] = [
   },
   {
     title: 'Un lecteur sans détour',
-    text: 'Pause, sauts de quelques secondes, épisode suivant, pistes audio, sous-titres, vitesse et qualité : le lecteur affiche les réglages que le flux permet. Les animés existent en version française ou originale sous-titrée selon la source.',
+    text: 'Pause, sauts de quelques secondes, épisode suivant, pistes audio, sous-titres, vitesse et qualité : le lecteur affiche les réglages que le flux permet. Avec un lecteur web, certains réglages se font dans sa page, quand elle les propose. Les animés existent en version française ou originale sous-titrée selon la source.',
     shot: { image: phonePlayer, alt: alt.phonePlayer },
   },
   {

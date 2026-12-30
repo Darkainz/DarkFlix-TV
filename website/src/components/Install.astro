@@ -33,9 +33,10 @@
         </ol>
         <p>
           Cet avertissement vient de l’absence de signature, pas d’une analyse du fichier. Ne continuez que si le fichier vient
-          de la page GitHub de DarkFlix. Pour le contrôler, comparez son empreinte avec celle affichée près du bouton :
+          de la page GitHub de DarkFlix. Pour le contrôler, comparez son empreinte avec celle affichée près du bouton (majuscules ou minuscules, peu
+          importe). Si le fichier n’est pas dans Téléchargements, adaptez le chemin :
         </p>
-        <pre tabindex="0" aria-label="Commande PowerShell"><code>Get-FileHash .\darkflix-*.exe -Algorithm SHA256</code></pre>
+        <pre tabindex="0" aria-label="Commande PowerShell"><code>Get-FileHash "$HOME\Downloads\darkflix-*-win-x64-nsis.exe" -Algorithm SHA256</code></pre>
       </article>
     </div>
     <p class="section-next"><a href="#telecharger">Retour au téléchargement</a></p>

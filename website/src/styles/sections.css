@@ -99,11 +99,14 @@
 .stage.is-live canvas {
   opacity: 1;
   pointer-events: auto;
-  cursor: grab;
   transition: opacity 0.7s ease;
 }
 
-.stage.is-live canvas:active {
+.stage.is-live:not([data-tier='still']) canvas {
+  cursor: grab;
+}
+
+.stage.is-live:not([data-tier='still']) canvas:active {
   cursor: grabbing;
 }
 
@@ -119,6 +122,10 @@
   justify-content: center;
   gap: 0.4rem;
   margin-top: 0.75rem;
+}
+
+.stage-controls[data-off] {
+  visibility: hidden;
 }
 
 .stage-controls button {
@@ -426,6 +433,8 @@
   overflow: hidden;
   min-height: 0;
   padding-inline: 0.5rem;
+  /* Sideways drags change picture: without this a touch browser takes them for a pan. */
+  touch-action: pan-y pinch-zoom;
 }
 
 .lightbox-view img {
@@ -439,6 +448,7 @@
 .lightbox-view.is-zoomed {
   display: block;
   overflow: auto;
+  touch-action: auto;
 }
 
 .lightbox-view.is-zoomed img {

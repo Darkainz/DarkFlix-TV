@@ -47,7 +47,7 @@ const views = [
         </div>
         <canvas aria-hidden="true"></canvas>
       </div>
-      <div class="stage-controls" role="group" aria-label="Appareil montré en 3D" data-stage-controls hidden>
+      <div class="stage-controls" role="group" aria-label="Appareil montré en 3D" data-stage-controls data-off>
         {views.map(([id, label]) => <button type="button" data-focus={id} aria-pressed={id === 'all' ? 'true' : 'false'}>{label}</button>)}
       </div>
     </div>

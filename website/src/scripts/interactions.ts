@@ -82,6 +82,8 @@ function setUpGallery() {
     view.classList.toggle('is-zoomed', on);
     zoom.setAttribute('aria-pressed', String(on));
     view.scrollTo(0, 0);
+    // The arrows now move around the picture, so the picture takes the focus.
+    if (on) view.focus();
   };
   const show = (to: number) => {
     index = (to + links.length) % links.length;
@@ -120,6 +122,7 @@ function setUpGallery() {
 
   let swipeFrom: number | null = null;
   view.addEventListener('pointerdown', (event) => (swipeFrom = event.pointerType === 'mouse' ? null : event.clientX));
+  view.addEventListener('pointercancel', () => (swipeFrom = null));
   view.addEventListener('pointerup', (event) => {
     const distance = swipeFrom === null ? 0 : event.clientX - swipeFrom;
     swipeFrom = null;
