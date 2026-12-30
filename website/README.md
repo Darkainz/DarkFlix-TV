@@ -73,3 +73,8 @@ Sans `SITE_URL`, aucune adresse n'est inventée et ces balises sont absentes.
 Les boutons portent ainsi le fichier, la version et la taille même si GitHub ne répond pas au visiteur. Si la requête échoue,
 le dernier instantané est conservé. Il faut reconstruire le site après chaque nouvelle version pour l’actualiser ;
 `GITHUB_TOKEN` évite la limite de requêtes anonymes.
+
+## Vercel
+
+Importer le dépôt avec **Root Directory** = `website` ; Vercel reconnaît Astro (`npm run build`, dossier `dist`).
+L’adresse canonique et l’image de partage suivent automatiquement l’adresse du projet ; `SITE_URL` la remplace au besoin.
