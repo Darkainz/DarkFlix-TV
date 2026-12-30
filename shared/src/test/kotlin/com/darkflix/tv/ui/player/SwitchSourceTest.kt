@@ -527,6 +527,27 @@ class SwitchSourceTest {
         assertNull(controller.state.value.error)
     }
 
+    @Test
+    fun `a fallback dropped for the viewer's choice does not try its dead sources again`() = play(
+        request(page("a", "a0"), listOf(page("a", "a1"), page("a", "a2"), page("a", "a3"), source("b", "x")), auto = true),
+        FakeStreamProvider("a", failResolve = setOf("a2")),
+        SlowLinks(FakeStreamProvider("b", failResolve = setOf("x"))),
+    ) { controller ->
+        failPage(controller)
+        assertEquals("a1", controller.playing())
+        controller.switchSource(source("b", "x"))
+        runCurrent()
+        // a2 cannot be prepared, and a3, which can, gives way to the choice.
+        failPage(controller)
+        assertEquals("a1", controller.playing())
+
+        advanceTimeBy(3_000)
+        runCurrent()
+
+        assertEquals("a3", controller.playing())
+        assertNull(controller.state.value.error)
+    }
+
     /** A choice of b's player is being prepared while a's first one plays. */
     private fun choicePending(body: TestScope.(FakeController) -> Unit) = play(
         request(first, listOf(second, source("b", "x"))),

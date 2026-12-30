@@ -775,6 +775,8 @@ abstract class PlaybackController(
                     if (automatic && _state.value.switchingSource != null) {
                         // Looked for again if the choice fails: this try is not counted.
                         automaticTries.merge(result.source.providerId, -1, Int::plus)
+                        // The ones that could not be prepared stay tried, so as not to be paid for twice.
+                        triedSources = triedSources + (result.tried - result.source.key - request.source.key)
                         fallbackOwed = !keepPage
                         giveUpFallback()
                         return@launch
