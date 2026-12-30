@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.movix
 
+import com.darkflix.tv.playback.VidzyToken
 import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.SafeDns
@@ -549,11 +550,11 @@ class MovixApi internal constructor(
     internal suspend fun firstSegmentResponds(url: String, referer: String, origin: String): Boolean {
         val master = fetchPlaylist(url, referer, origin) ?: return false
         val first = firstPlaylistEntry(master) ?: return true
-        var segment = resolveHttps(url, first) ?: return false
+        var segment = VidzyToken.carry(resolveHttps(url, first) ?: return false, from = url)
         if (master.contains("#EXT-X-STREAM-INF")) {
             val variant = fetchPlaylist(segment, referer, origin) ?: return false
             val entry = firstPlaylistEntry(variant) ?: return true
-            segment = resolveHttps(segment, entry) ?: return false
+            segment = VidzyToken.carry(resolveHttps(segment, entry) ?: return false, from = url)
         }
         val client = httpClient.newBuilder().callTimeout(SEGMENT_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build()
         val response = executeResponse(

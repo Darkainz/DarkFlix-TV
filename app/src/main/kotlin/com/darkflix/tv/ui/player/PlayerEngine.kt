@@ -17,6 +17,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.darkflix.tv.playback.ConnectionSpeed
 import com.darkflix.tv.playback.ImageFramingRemover
+import com.darkflix.tv.playback.VidzyToken
 import com.darkflix.tv.provider.StreamKind
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -60,7 +61,7 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
     override fun supportsVideoEffects(): Boolean = VideoEnhancementCapability.isSupported(appContext)
 
     override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource {
-        val httpFactory = OkHttpDataSource.Factory(client)
+        val httpFactory = OkHttpDataSource.Factory(VidzyToken.client(client, source.url))
             .setDefaultRequestProperties(source.headers)
         // HLS segments stored inside image files carry marker blocks Media3 cannot parse: they are left out.
         val videoFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
