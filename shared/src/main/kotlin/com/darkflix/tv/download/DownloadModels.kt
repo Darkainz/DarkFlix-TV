@@ -328,6 +328,12 @@ interface DownloadEngine {
     /** Drops a planned automatic retry when the user retries the download first. */
     fun cancelScheduledRetry(id: String) {}
 
+    /** Deletes the bytes fetched for [id] before it is queued again from another link: they are keyed by it. */
+    fun discardContent(id: String) {}
+
+    /** Room left where downloads are stored. */
+    fun availableBytes(): Long = Long.MAX_VALUE
+
     object None : DownloadEngine {
         override fun enqueue(task: DownloadTask) = Unit
     }

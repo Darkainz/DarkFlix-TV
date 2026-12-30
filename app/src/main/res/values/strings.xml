@@ -602,6 +602,7 @@
     <string name="download_deselect_all">Tout désélectionner</string>
     <string name="download_failed_network">Connexion à la source interrompue. Vérifiez votre réseau puis réessayez.</string>
     <string name="download_failed_expired">Le lien de la source a expiré. Réessayez pour en obtenir un nouveau.</string>
+    <string name="download_no_space">Espace de stockage insuffisant. Libérez de la place puis réessayez.</string>
     <string name="download_failed_server">Le serveur de la source est indisponible (HTTP %1$d).</string>
     <string name="download_failed_http">La source a refusé la requête (HTTP %1$d).</string>
     <string name="download_language_unavailable">Cette langue n’est plus disponible pour ce titre.</string>

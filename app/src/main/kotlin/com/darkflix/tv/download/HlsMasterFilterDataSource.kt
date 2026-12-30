@@ -36,11 +36,9 @@ internal class HlsMasterFilterDataSource(
             throw error
         }
         upstream.close()
-        val text = String(bytes, Charsets.UTF_8)
-        // Signed Vidzy /hls/ links: keep s and e on every variant, segment and key URL.
-        val signedText = VidzyHls.rewritePlaylist(text, dataSpec.uri.toString())
-        val rewritten = HlsPlaylistFilter.selectVariant(signedText, targetHeight) ?: signedText
-        val source = ByteArrayDataSource(rewritten.toByteArray(Charsets.UTF_8))
+        val source = ByteArrayDataSource(
+            HlsPlaylistFilter.rewriteForDownload(bytes, dataSpec.uri.toString(), targetHeight),
+        )
         served = source
         return source.open(dataSpec)
     }

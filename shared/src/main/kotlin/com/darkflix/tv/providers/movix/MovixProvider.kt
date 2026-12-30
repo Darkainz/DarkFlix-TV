@@ -561,7 +561,7 @@ class MovixApi internal constructor(
             return false
         }
         val first = firstPlaylistEntry(master) ?: return true
-        var segment = resolveHttps(url, first) ?: run {
+        var segment = resolveHttps(url, first)?.let { VidzyToken.carry(it, from = url) } ?: run {
             com.darkflix.tv.core.AppLog.warn("DarkFlixVidzy", "variant/segment URL unresolved ref=${first.take(80)}")
             return false
         }
@@ -572,7 +572,7 @@ class MovixApi internal constructor(
                 return false
             }
             val entry = firstPlaylistEntry(variant) ?: return true
-            segment = resolveHttps(segment, entry) ?: run {
+            segment = resolveHttps(segment, entry)?.let { VidzyToken.carry(it, from = url) } ?: run {
                 com.darkflix.tv.core.AppLog.warn("DarkFlixVidzy", "segment URL unresolved ref=${entry.take(80)}")
                 return false
             }
@@ -610,16 +610,10 @@ class MovixApi internal constructor(
         playlist.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
 
     private fun resolveHttps(base: String, reference: String): String? {
-        val cleanRef = reference.trim()
-        base.toHttpUrlOrNull()?.resolve(cleanRef)?.let { httpUrl ->
-            return httpUrl.toString()
-                .takeIf { httpUrl.scheme == "https" && httpUrl.host.isNotBlank() }
-                ?.let { com.darkflix.tv.download.VidzyHls.signUrl(it, base) }
+        val resolved = runCatching { URI(base).resolve(reference.trim()) }.getOrNull() ?: return null
+        return resolved.toString().takeIf {
+            resolved.scheme.equals("https", ignoreCase = true) && !resolved.host.isNullOrBlank()
         }
-        val resolved = runCatching { URI(base).resolve(cleanRef) }.getOrNull() ?: return null
-        return resolved.toString()
-            .takeIf { it.startsWith("https://", ignoreCase = true) && !resolved.host.isNullOrBlank() }
-            ?.let { com.darkflix.tv.download.VidzyHls.signUrl(it, base) }
     }
 
     private suspend fun fstream(

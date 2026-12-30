@@ -15,6 +15,7 @@ import com.darkflix.tv.data.update.AppUpdateManager
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.DarkFlixCacheDatabase
 import com.darkflix.tv.data.local.DarkFlixDatabase
+import com.darkflix.tv.data.local.DarkFlixDownloadDatabase
 import com.darkflix.tv.data.local.RoomCacheStore
 import com.darkflix.tv.download.DownloadLanguagePreference
 import com.darkflix.tv.download.DownloadRepository
@@ -116,7 +117,7 @@ class AndroidAppContainer(context: Context) : AppContainer {
     override val notices = NoticeCenter()
 
     override val downloads = DownloadRepository(
-        dao = database.downloadDao(),
+        dao = DarkFlixDownloadDatabase.create(appContext).downloadDao(),
         json = json,
         streamProbe = com.darkflix.tv.download.HttpStreamProbe(httpClient, timeoutMillis = 4_500L),
         skipTimesSource = com.darkflix.tv.download.AniSkipClient(httpClient, json),

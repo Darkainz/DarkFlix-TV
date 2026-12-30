@@ -1,5 +1,8 @@
 package com.darkflix.tv.download
 
+import com.darkflix.tv.playback.VidzyToken
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * Rewrites an HLS multivariant (master) playlist so a download keeps only one quality: the variant
  * matching the chosen height (or the best one when [targetHeight] is null). I-frame playlists are
@@ -11,6 +14,43 @@ package com.darkflix.tv.download
 object HlsPlaylistFilter {
     private val RESOLUTION = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
     private val BANDWIDTH = Regex("""(?:^|[:,])\s*BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
+
+    private val URI_ATTRIBUTE = Regex("""URI="([^"]+)"""")
+
+    /**
+     * What a download stores for the response of [url]: Vidzy's token on every address the playlist
+     * names (see [VidzyToken]; the stored copy is read back with no network rule to add it), then only
+     * the variant of [targetHeight]. [bytes] that are not a playlist, a segment say, come back as they are.
+     */
+    fun rewriteForDownload(bytes: ByteArray, url: String, targetHeight: Int?): ByteArray {
+        val head = String(bytes, 0, minOf(bytes.size, 16), Charsets.UTF_8)
+        if (!head.removePrefix("\uFEFF").startsWith("#EXTM3U")) return bytes
+        val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
+        val signed = carryToken(text, url)
+        val rewritten = selectVariant(signed ?: text, targetHeight) ?: signed ?: return bytes
+        return rewritten.toByteArray(Charsets.UTF_8)
+    }
+
+    /** [text] with the token of [url] on its lines and `URI="…"` attributes, or null when none needs it. */
+    private fun carryToken(text: String, url: String): String? {
+        val base = url.toHttpUrlOrNull() ?: return null
+        var changed = false
+        fun carried(reference: String): String {
+            val resolved = base.resolve(reference.trim()) ?: return reference
+            val signed = VidzyToken.carry(resolved, base)
+            if (signed == resolved) return reference
+            changed = true
+            return signed.toString()
+        }
+        val lines = text.lines().map { line ->
+            when {
+                line.isBlank() -> line
+                line.startsWith("#") -> URI_ATTRIBUTE.replace(line) { "URI=\"${carried(it.groupValues[1])}\"" }
+                else -> carried(line)
+            }
+        }
+        return if (changed) lines.joinToString("\n") else null
+    }
 
     /**
      * Rewritten playlist, or null when [text] is not a multivariant playlist (a media playlist or

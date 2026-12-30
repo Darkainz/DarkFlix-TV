@@ -155,6 +155,16 @@ internal class Media3DownloadEngine(
         onMain { downloadManager.setStopReason(id, Download.STOP_REASON_NONE) }
     }
 
+    /**
+     * Removing then adding the same id, which the repository does right after, makes Media3 delete the
+     * old request's bytes before it starts the new one, without reporting the download as removed.
+     */
+    override fun discardContent(id: String) {
+        onMain { downloadManager.removeDownload(id) }
+    }
+
+    override fun availableBytes(): Long = appContext.filesDir.usableSpace
+
     private fun createDownloader(request: DownloadRequest): Downloader {
         val data = decodeRequestData(request.data)
         val httpFactory = OkHttpDataSource.Factory(streamClient)
@@ -286,7 +296,7 @@ internal class Media3DownloadEngine(
         }
     }
 
-    private fun isTransient(error: Exception?): Boolean = when (error) {
+    private fun isTransient(error: Exception?): Boolean = !isStorageFailure(error) && when (error) {
         is HttpDataSource.InvalidResponseCodeException -> {
             val code = error.responseCode
             code in 500..599 || code == 401 || code == 403 || code == 404 || code == 408 || code == 410 || code == 429
@@ -393,7 +403,12 @@ internal class Media3DownloadEngine(
         else -> DownloadStatus.FAILED
     }
 
-    private fun failureMessage(finalException: Exception?): String = when (finalException) {
+    private fun failureMessage(finalException: Exception?): String = when {
+        isStorageFailure(finalException) -> AppStrings.get(Texts.download_no_space)
+        else -> connectionFailureMessage(finalException)
+    }
+
+    private fun connectionFailureMessage(finalException: Exception?): String = when (finalException) {
         is UnknownHostException, is ConnectException -> AppStrings.get(Texts.download_failed_network)
         is HttpDataSource.InvalidResponseCodeException -> {
             val code = finalException.responseCode

@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -66,6 +68,9 @@ class DownloadRepository(
 ) {
     @Volatile
     private var engine: DownloadEngine = DownloadEngine.None
+
+    /** Keeps a removal from landing between the last check of a retry and the row it writes back. */
+    private val retryWrites = Mutex()
 
     /** Binds the platform engine once it exists (it is built over this repository). */
     fun attachEngine(engine: DownloadEngine) {
@@ -568,6 +573,7 @@ class DownloadRepository(
             val status = existing.toDomain().status
             if (status != DownloadStatus.FAILED) return EnqueueResult.AlreadyPresent(status)
         }
+        if (!hasFreeSpace()) return EnqueueResult.Failed(AppStrings.get(Texts.download_no_space))
 
         val usableProbe = probe?.takeIf { it.key == id && !it.isEmpty }
         val chosenProbe = usableProbe ?: DownloadProbe(
@@ -585,8 +591,10 @@ class DownloadRepository(
             return EnqueueResult.Failed(AppStrings.get(Texts.download_no_source))
         }
 
-        val seasonSnapshot = season?.let { snapshotSeason(it, episode) }
-        val mediaSnapshot = media.copy(seasons = listOfNotNull(seasonSnapshot))
+        // No episode lists: each episode has its row, and every progress update decodes all of them.
+        // Without seasons, the library also keeps the list it already knows when this title is played.
+        val seasonSnapshot = season?.copy(episodes = emptyList())
+        val mediaSnapshot = media.copy(seasons = emptyList())
         val payload = DownloadPayload(
             media = mediaSnapshot,
             season = seasonSnapshot,
@@ -617,6 +625,7 @@ class DownloadRepository(
             updatedAt = now,
         )
         dao.upsert(entity)
+        discardReplaced(existing?.let { decodePayload(it.payload) }, payload, id)
         engine.enqueue(DownloadTask(id, resolved.url, resolved.kind, resolved.headers, candidate.height.takeIf { it > 0 }))
         return EnqueueResult.Queued(id)
     }
@@ -632,6 +641,18 @@ class DownloadRepository(
         if (row.status == DownloadStatus.COMPLETED.name) return
         val payload = decodePayload(row.payload) ?: return
         engine.cancelScheduledRetry(id)
+        if (!hasFreeSpace()) {
+            dao.updateStatus(
+                id = id,
+                status = DownloadStatus.FAILED.name,
+                bytesDownloaded = row.bytesDownloaded,
+                totalBytes = row.totalBytes,
+                percentDownloaded = row.percentDownloaded,
+                errorMessage = AppStrings.get(Texts.download_no_space),
+                updatedAt = clock(),
+            )
+            return
+        }
         val manager = providerManager
         val refreshed = if (manager != null) {
             attempt { freshPayload(payload, manager, failed = payload.source) }
@@ -652,9 +673,25 @@ class DownloadRepository(
             payload = encoded,
             updatedAt = now,
         )
-        dao.upsert(updated)
-        engine.enqueue(chosen.toDownloadTask(row.id))
+        retryWrites.withLock {
+            // Looking for a link takes seconds: the download may have been removed or replaced meanwhile.
+            val current = dao.download(id) ?: return
+            if (current.createdAt != row.createdAt || current.payload != row.payload) return
+            if (current.status == DownloadStatus.COMPLETED.name) return
+            dao.upsert(updated)
+            discardReplaced(payload, chosen, id)
+            engine.enqueue(chosen.toDownloadTask(row.id))
+        }
     }
+
+    private fun discardReplaced(previous: DownloadPayload?, next: DownloadPayload, id: String) {
+        if (previous == null) return
+        val old = previous.toDownloadTask(id)
+        val new = next.toDownloadTask(id)
+        if (old.url != new.url || old.kind != new.kind || old.height != new.height) engine.discardContent(id)
+    }
+
+    private fun hasFreeSpace(): Boolean = engine.availableBytes() >= MIN_FREE_BYTES
 
     /** Same title/episode with a freshly resolved source at the stored language and quality. */
     private suspend fun freshPayload(
@@ -732,8 +769,10 @@ class DownloadRepository(
 
     /** Deletes the download and its cached media. */
     suspend fun remove(id: String) {
-        engine.remove(id)
-        dao.delete(id)
+        retryWrites.withLock {
+            engine.remove(id)
+            dao.delete(id)
+        }
     }
 
     /**
@@ -875,15 +914,6 @@ class DownloadRepository(
         )
     }
 
-    private fun snapshotSeason(season: Season, episode: Episode?): Season {
-        val episodes = when {
-            episode == null -> season.episodes
-            season.episodes.any { it.id == episode.id } -> season.episodes
-            else -> season.episodes + episode
-        }
-        return season.copy(episodes = episodes)
-    }
-
     private suspend fun <T> attempt(block: suspend () -> T): T? = try {
         block()
     } catch (cancelled: CancellationException) {
@@ -937,6 +967,9 @@ class DownloadRepository(
         /** Hard upper bound for an anime probe including sequential reader fallbacks. */
         const val DEFAULT_ANIME_PROBE_DEADLINE_MILLIS = 14_000L
         private const val ANIME_RESOLVER_TIMEOUT_MILLIS = 12_000L
+
+        /** Floor below which nothing is queued: a stream's size is rarely known before it is fetched. */
+        private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
         private val ACTIVE_STATUSES = setOf(
             DownloadStatus.QUEUED.name,
