@@ -22,6 +22,7 @@ import com.darkflix.tv.playback.SEEK_STEPS_SECONDS
 import com.darkflix.tv.playback.PlayerSettings
 import com.darkflix.tv.playback.EmbedTracks
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.playback.EmbedPlayback
@@ -29,6 +30,7 @@ import com.darkflix.tv.playback.EmbedResume
 import androidx.webkit.JavaScriptReplyProxy
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -41,6 +43,13 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.tv.material3.Icon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -53,6 +62,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -79,6 +89,13 @@ import com.darkflix.tv.ui.theme.Ember
 import com.darkflix.tv.ui.theme.Mist
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 
 /** Why an embedded page could not be shown. */
 enum class EmbedFailure(private val messageKey: TextKey) {
@@ -126,7 +143,12 @@ fun EmbeddedWebPlayer(
     episode: Episode? = null,
     playerSettings: PlayerSettings = PlayerSettings(),
     onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit = {},
-    onChooseSource: () -> Unit = {},
+    /** The viewer asks for the sources panel: DarkFlix's bar, the floating button, or Menu / a long OK. */
+    onOpenSources: () -> Unit = {},
+    /** The sources panel is over the page: it keeps the keys, and the page takes them back when it closes. */
+    sourcesOpen: Boolean = false,
+    /** Told the servers the page offers itself, and used to choose one. */
+    pageServers: PageServers? = null,
     /** Kept by the caller across a reload of the same video. */
     resume: WebResume = remember { WebResume() },
     /** Told when the player's bar is being navigated (a button or the settings panel is selected). */
@@ -184,7 +206,7 @@ fun EmbeddedWebPlayer(
     remote.contentMinDurationMs = contentMinDurationMs
     SideEffect {
         remote.onSettings = onSettings
-        remote.onChooseSource = onChooseSource
+        remote.onOpenSources = onOpenSources
         remote.onPosition = onPosition
         remote.apply(playerSettings)
     }
@@ -192,6 +214,24 @@ fun EmbeddedWebPlayer(
     val currentOnPanelOpen by rememberUpdatedState(onPanelOpen)
     LaunchedEffect(panelOpen) { currentOnPanelOpen(panelOpen) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentSourcesOpen by rememberUpdatedState(sourcesOpen)
+    if (pageServers != null) {
+        LaunchedEffect(remote, pageServers) {
+            snapshotFlow { remote.servers }.collect { pageServers.bind(it, remote::selectServer) }
+        }
+        DisposableEffect(remote, pageServers) { onDispose { pageServers.clear() } }
+    }
+    // A WebView keeps every key it gets: it has to give the focus up while the panel is open.
+    DisposableEffect(sourcesOpen, holder) {
+        if (sourcesOpen) holder.webView?.takesFocus(false)
+        onDispose {
+            if (!sourcesOpen) return@onDispose
+            val view = holder.webView ?: return@onDispose
+            view.takesFocus(true)
+            // Asked once the panel is gone, or its removal would take the focus again.
+            view.post { view.requestFocus() }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, holder) {
         val observer = LifecycleEventObserver { _, event ->
@@ -287,7 +327,15 @@ fun EmbeddedWebPlayer(
         currentOnVideoPlayed()
     }
 
-    Box(modifier.fillMaxSize().background(DfxBackground)) {
+    // Any touch of the page, its full-screen view included, seen before the page takes it.
+    var touches by remember { mutableIntStateOf(0) }
+    val watchTouches = if (!touchMode) Modifier else Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            touches++
+        }
+    }
+    Box(modifier.fillMaxSize().background(DfxBackground).then(watchTouches)) {
         // Once the renderer is gone (or the page refused), the WebView leaves the composition and is destroyed.
         if (allowed && failed != EmbedFailure.RENDERER_GONE) {
             AndroidView(
@@ -358,7 +406,7 @@ fun EmbeddedWebPlayer(
                             },
                         )
                         loadUrl(url, headers)
-                        requestFocus()
+                        if (currentSourcesOpen) takesFocus(false) else requestFocus()
                     }
                 },
                 onRelease = { holder.destroy() },
@@ -378,7 +426,15 @@ fun EmbeddedWebPlayer(
                 },
             )
         }
-        if (!touchMode) WebRemoteBar(remote, title, season, episode, Modifier.align(Alignment.BottomCenter))
+        if (!sourcesOpen) {
+            if (touchMode) {
+                // At the side, halfway up: web players keep their own controls along the top and the bottom.
+                FadingSourcesButton(touches, onOpenSources, Modifier.align(Alignment.CenterEnd))
+            } else {
+                WebRemoteBar(remote, title, season, episode, Modifier.align(Alignment.BottomCenter))
+                if (pageLoaded) NoVideoHint(remote, Modifier.align(Alignment.TopCenter))
+            }
+        }
         if (allowed && adBlockEnabled) AdBlockHint(count = blockedCount, modifier = Modifier.align(Alignment.TopEnd))
     }
 }
@@ -393,6 +449,11 @@ private class RemoteWebView(
     private val touchMode: Boolean,
 ) : WebView(context) {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // With no video under the remote there is no bar: Menu opens the sources.
+        if (!touchMode && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_UP) remote.openSources()
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(event.keyCode) &&
             event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN &&
             event.keyCode != KeyEvent.KEYCODE_VOLUME_MUTE
@@ -406,17 +467,31 @@ private class RemoteWebView(
     }
 
     private var okDown = false
+    private var okHeld = false
 
     /**
      * The viewer's OK while no video is under the remote: a control of the page that has the focus gets it as
      * usual; otherwise the middle of the page is tapped, as a finger would, since a D-pad cannot reach a play
      * button or a "click to verify you are human" check that is not focusable. Only ever on the viewer's press.
+     * A held OK opens the sources instead, for the remotes that have no Menu key.
      */
     private fun pressOk(event: KeyEvent): Boolean {
         when (event.action) {
-            KeyEvent.ACTION_DOWN -> okDown = true
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) {
+                    okDown = true
+                    okHeld = false
+                } else if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) {
+                    okHeld = true
+                }
+            }
             KeyEvent.ACTION_UP -> if (okDown) {
                 okDown = false
+                // Opened on release: a panel opened under a held key would take the release as a press.
+                if (okHeld) {
+                    remote.openSources()
+                    return true
+                }
                 val keyCode = event.keyCode
                 evaluateJavascript(EmbedHardening.FOCUSED_CONTROL_SCRIPT) { focused ->
                     if (focused == "true") {
@@ -493,7 +568,23 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     var settings by mutableStateOf(PlayerSettings())
         private set
     var onSettings: ((PlayerSettings) -> PlayerSettings) -> Unit = {}
-    var onChooseSource: () -> Unit = {}
+    var onOpenSources: () -> Unit = {}
+
+    /** The frame that listed [servers]: the one a server is chosen in. */
+    private var serverFrame: JavaScriptReplyProxy? = null
+
+    fun openSources() {
+        menu = WebMenu()
+        onOpenSources()
+    }
+
+    /** The page's own server command, the same from the bar and from the sources panel. */
+    fun selectServer(index: Int) {
+        val target = serverFrame ?: return
+        if (index !in servers.labels.indices) return
+        servers = servers.copy(active = index)
+        target.postMessage(EmbedRemote.server(index))
+    }
 
     /** The frame script is installed, so a playing video would be reported. */
     var canSeeVideo = false
@@ -516,6 +607,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     private var frame: JavaScriptReplyProxy? = null
     private var lastReportAt = 0L
     private var swallowBackUp = false
+    private var openSourcesOnRelease = false
 
     fun apply(next: PlayerSettings) {
         if (next.videoFit != settings.videoFit) frame?.postMessage(EmbedRemote.fit(next.videoFit.css))
@@ -546,7 +638,10 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
             }
             val pageServers = EmbedRemote.parseServers(message.data)
             if (pageServers != null) {
-                if (reply == frame) servers = pageServers
+                if (reply == frame) {
+                    servers = pageServers
+                    serverFrame = reply
+                }
                 return@addWebMessageListener
             }
             val report = EmbedRemote.parse(message.data) ?: return@addWebMessageListener
@@ -627,6 +722,13 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
             swallowBackUp = false
             return true
         }
+        val ok = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+        // Opened on release: the panel would otherwise take the release of this OK as a press on its line.
+        if (ok && event.action == KeyEvent.ACTION_UP && openSourcesOnRelease) {
+            openSourcesOnRelease = false
+            openSources()
+            return true
+        }
         // A frame that stopped reporting (navigation, video removed) gives the keys back to the page.
         val target = frame?.takeIf { SystemClock.elapsedRealtime() - lastReportAt <= STALE_REPORT_MS } ?: return false
         val down = event.action == KeyEvent.ACTION_DOWN
@@ -673,7 +775,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
             WebAction.Toggle -> target.postMessage(EmbedRemote.TOGGLE)
             WebAction.ToggleMute -> toggleMute()
             is WebAction.Seek -> target.postMessage(EmbedRemote.seek(action.direction * stepMs()))
-            WebAction.ChooseSource -> onChooseSource()
+            WebAction.ChooseSource -> openSourcesOnRelease = true
             is WebAction.Change -> change(action.row, action.delta, target)
         }
     }
@@ -681,9 +783,7 @@ private class WebRemote(private val resume: WebResume, val languageSupported: Bo
     private fun change(row: WebRow, delta: Int, target: JavaScriptReplyProxy) {
         when (row) {
             WebRow.SERVER -> if (servers.labels.size > 1) {
-                val next = cycle(servers.labels.indices.toList(), servers.active, delta)
-                servers = servers.copy(active = next)
-                target.postMessage(EmbedRemote.server(next))
+                selectServer(cycle(servers.labels.indices.toList(), servers.active, delta))
             }
             WebRow.QUALITY -> if (qualities.labels.size > 1) {
                 val next = cycle(listOf(-1) + qualities.labels.indices, qualities.active, delta)
@@ -784,6 +884,87 @@ private fun WebRemoteBar(
             modifier = modifier,
         )
     }
+}
+
+/**
+ * Touch screens: the sources button floating over the page, as a finger cannot reach DarkFlix's remote bar.
+ * It gets out of the way of the film after a few seconds; each new [touches] brings it back.
+ */
+@Composable
+internal fun FadingSourcesButton(touches: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    var visible by remember { mutableStateOf(true) }
+    LaunchedEffect(touches) {
+        visible = true
+        delay(SOURCES_BUTTON_MS)
+        visible = false
+    }
+    AnimatedVisibility(visible, modifier, enter = fadeIn(), exit = fadeOut()) { SourcesButton(onClick) }
+}
+
+private const val SOURCES_BUTTON_MS = 5_000L
+
+@Composable
+private fun SourcesButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.sources)
+    Box(
+        modifier
+            .padding(8.dp)
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(DfxBackground.copy(alpha = 0.6f))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PlayerIcons.Sources, contentDescription = null, tint = DfxOnSurface, modifier = Modifier.size(24.dp))
+    }
+}
+
+/** Says for a few seconds how to reach the sources from a page whose video the remote does not drive. */
+@Composable
+private fun NoVideoHint(remote: WebRemote, modifier: Modifier = Modifier) {
+    var visible by remember { mutableStateOf(true) }
+    // Derived: the video reports twice a second, and only its appearing or going matters here.
+    val noVideo by remember(remote) { derivedStateOf { remote.playback == null } }
+    LaunchedEffect(Unit) {
+        delay(NO_VIDEO_HINT_MS)
+        visible = false
+    }
+    if (visible && noVideo) {
+        Text(
+            text = stringResource(R.string.source_hint_web_tv),
+            style = MaterialTheme.typography.labelMedium,
+            color = DfxOnSurface,
+            modifier = modifier
+                .padding(16.dp)
+                .clip(CircleShape)
+                .background(DfxBackground.copy(alpha = 0.7f))
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+    }
+}
+
+/** A focused view keeps the keys: the page gives them up while something is drawn over it. */
+private fun WebView.takesFocus(takes: Boolean) {
+    isFocusable = takes
+    isFocusableInTouchMode = takes
+    if (!takes) clearFocus()
+}
+
+/** The servers the page under the player offers itself, for the sources panel. */
+class PageServers {
+    var list by mutableStateOf(EmbedTracks())
+        private set
+    private var choose: (Int) -> Unit = {}
+
+    fun bind(servers: EmbedTracks, choose: (Int) -> Unit) {
+        list = servers
+        this.choose = choose
+    }
+
+    fun clear() = bind(EmbedTracks()) {}
+
+    fun select(index: Int) = choose(index)
 }
 
 /** Discreet, non-focusable line "N publicités bloquées", hidden a few seconds after the last blocked request. */
@@ -987,6 +1168,7 @@ private const val MAX_MIRRORS = 3
  * show their video 2 to 7 seconds after loading. Only "Lecture auto" waits on it, and a viewer who acts
  * on the page stops it.
  */
+private const val NO_VIDEO_HINT_MS = 8_000L
 private const val SILENT_EMBED_TIMEOUT_MS = 25_000L
 
 /** How long "Lecture auto" waits on a page that shows a video but never plays the title itself. */

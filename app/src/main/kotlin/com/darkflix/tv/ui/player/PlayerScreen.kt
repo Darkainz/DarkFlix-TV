@@ -68,6 +68,8 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import com.darkflix.tv.playback.EmbedLanguage
 import com.darkflix.tv.playback.VideoFit
+import com.darkflix.tv.playback.key
+import com.darkflix.tv.playback.sameAs
 import androidx.media3.ui.AspectRatioFrameLayout
 import android.media.audiofx.LoudnessEnhancer
 import com.darkflix.tv.core.appContainer
@@ -78,8 +80,9 @@ import kotlinx.coroutines.delay
 
 /**
  * Full-screen player for the session [sessionKey] of [com.darkflix.tv.playback.PlaybackSessionStore].
- * Handles resume, progress saving, tracks, next episode. [onChooseSource] sends the user back to the
- * source picker (unknown session after process death, or every source failed).
+ * Handles resume, progress saving, tracks, next episode. Another source is picked in the sources panel,
+ * over the player; [onChooseSource] sends the user back to the source picker when there is no session to
+ * play (after process death).
  *
  * [onEpisodeChanged] is called with the new season and episode ids when the user moves to another
  * episode; the host must then replace this screen (the new one starts from the replaced session). When
@@ -112,10 +115,116 @@ fun PlayerScreen(
     PauseOnStop(viewModel)
     FullScreenWindow()
 
-    when {
-        state.request == null -> MissingSession(onChooseSource = onChooseSource, onBack = onBack)
-        state.isEmbed -> EmbedContent(state, viewModel, onBack, onChooseSource)
-        else -> NativePlayerContent(state, player, viewModel, onBack, onChooseSource)
+    var sourcesVisible by remember { mutableStateOf(false) }
+    val pageServers = remember { PageServers() }
+    fun openSources() {
+        sourcesVisible = true
+        viewModel.loadSources()
+    }
+
+    if (state.request == null) {
+        MissingSession(onChooseSource = onChooseSource, onBack = onBack)
+        return
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (state.isEmbed) {
+            EmbedContent(state, viewModel, onBack, sourcesVisible, ::openSources, pageServers)
+        } else {
+            NativePlayerContent(state, player, viewModel, onBack, sourcesVisible, ::openSources) { sourcesVisible = false }
+        }
+        if (sourcesVisible) {
+            SourcesOverlay(state, pageServers, viewModel, onClose = { sourcesVisible = false })
+        }
+    }
+}
+
+/** What is said over the video once the panel is gone, a source still being prepared included. */
+@Composable
+private fun noticeOverVideo(state: PlayerUiState): String? =
+    state.notice ?: state.switchingSource?.let { stringResource(R.string.preparing) }
+
+/** The sources panel over either player, on its right side; a tap on the rest of the picture closes it. */
+@Composable
+private fun SourcesOverlay(
+    state: PlayerUiState,
+    pageServers: PageServers,
+    viewModel: PlayerViewModel,
+    onClose: () -> Unit,
+) {
+    val request = state.request ?: return
+    val current = request.source
+    val episode = request.episode?.id
+    val openedOnEpisode = remember { episode }
+    val endedAtOpen = remember { state.isEnded }
+    /** The source playing when the viewer last asked for another one. */
+    var askedFrom by remember { mutableStateOf<String?>(null) }
+    // The panel goes once what the viewer asked for plays, or with the episode it lists. A source that fails
+    // to be prepared, or the player moving on by itself before any choice, leaves it open.
+    LaunchedEffect(episode, current.key, state.isEnded) {
+        val moved = askedFrom != null && current.key != askedFrom
+        if ((state.isEnded && !endedAtOpen) || episode != openedOnEpisode || moved) onClose()
+    }
+    // The source already playing needs nothing but the panel gone, or another try when it just failed. Either
+    // way a choice or an episode still being prepared is dropped.
+    fun pick(source: StreamSource) {
+        if (source.sameAs(current)) {
+            if (state.error != null) viewModel.retry() else viewModel.stayOnSource()
+            onClose()
+        } else {
+            askedFrom = current.key
+            viewModel.switchSource(source)
+        }
+    }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            // The remote's play key still works while the focus is in the panel.
+            .onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                val playKey = code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                    code == KeyEvent.KEYCODE_MEDIA_PAUSE
+                if (!playKey || state.isEmbed) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) viewModel.togglePlayPause()
+                true
+            },
+    ) {
+        val panelWidth = minOf(420.dp, maxWidth * 0.92f)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.42f))
+                .pointerInput(Unit) { detectTapGestures { onClose() } },
+        )
+        SourcePanel(
+            state = SourcePanelState(
+                groups = state.sourceGroups,
+                searching = state.searchingSources,
+                previous = state.previousSource,
+                switching = state.switchingSource,
+                notice = state.notice,
+                web = state.isEmbed,
+                servers = pageServers.list,
+            ),
+            onAuto = { providerId ->
+                val auto = state.sourceGroups.firstOrNull { it.providerId == providerId }?.auto
+                if (auto != null && auto.sameAs(current) && state.error == null) {
+                    viewModel.stayOnSource()
+                    onClose()
+                } else {
+                    askedFrom = current.key
+                    viewModel.switchProviderAuto(providerId)
+                }
+            },
+            onPick = ::pick,
+            onBack = {
+                askedFrom = current.key
+                viewModel.switchBack()
+            },
+            onServer = pageServers::select,
+            onRetry = viewModel::loadSources,
+            onClose = onClose,
+            modifier = Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight(),
+        )
     }
 }
 
@@ -180,7 +289,9 @@ private fun EmbedContent(
     state: PlayerUiState,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
-    onChooseSource: () -> Unit,
+    sourcesVisible: Boolean,
+    onOpenSources: () -> Unit,
+    pageServers: PageServers,
 ) {
     val source = state.request?.source ?: return
     val preferences = appContainer().playerPreferences
@@ -230,7 +341,9 @@ private fun EmbedContent(
                     adBlockEnabled = playerSettings.adBlockEnabled,
                     playerSettings = playerSettings,
                     onSettings = preferences::update,
-                    onChooseSource = onChooseSource,
+                    onOpenSources = onOpenSources,
+                    sourcesOpen = sourcesVisible,
+                    pageServers = pageServers,
                     touchMode = touch,
                     // The page's stream is played natively when it can be captured (and did not fail before).
                     // On a phone the source's own player stays on screen.
@@ -247,8 +360,12 @@ private fun EmbedContent(
                 )
             }
         }
+        if (sourcesVisible) return@Box
+        noticeOverVideo(state)?.let { notice ->
+            NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp))
+        }
         state.error?.let { error ->
-            ErrorOverlay(error = error, onRetry = viewModel::retry, onNextSource = viewModel::nextSource, onChooseSource = onChooseSource)
+            ErrorOverlay(error = error, onRetry = viewModel::retry, onNextSource = viewModel::nextSource, onOpenSources = onOpenSources)
         }
     }
 }
@@ -260,9 +377,12 @@ private fun NativePlayerContent(
     player: ExoPlayer?,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
-    onChooseSource: () -> Unit,
+    sourcesVisible: Boolean,
+    onOpenSources: () -> Unit,
+    onCloseSources: () -> Unit,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
+    val tvHint = LocalFormFactor.current.isTv
     var settingsVisible by remember { mutableStateOf(false) }
     var subtitlesFirst by remember { mutableStateOf(false) }
     // The panel reopens on the tab the viewer left it on.
@@ -282,6 +402,11 @@ private fun NativePlayerContent(
     val settingsFocus = remember { FocusRequester() }
     val surfaceFocus = remember { FocusRequester() }
     val timelineFocus = remember { FocusRequester() }
+    val sourcesFocus = remember { FocusRequester() }
+    // Opened from its button: the focus goes back there when the panel closes.
+    var returnToSources by remember { mutableStateOf(false) }
+    // The settings or the sources panel.
+    val panelOpen = settingsVisible || sourcesVisible
     val currentOnBack by rememberUpdatedState(onBack)
     val blockingOverlay = state.error != null || state.isEnded
 
@@ -292,6 +417,13 @@ private fun NativePlayerContent(
             timelineRequested = true
             timelineRequestId++
         }
+    }
+
+    fun openSources(fromButton: Boolean = false) {
+        returnToSources = fromButton
+        settingsVisible = false
+        controlsVisible = true
+        onOpenSources()
     }
 
     fun handleMediaKey(keyCode: Int): Boolean = when (keyCode) {
@@ -324,8 +456,8 @@ private fun NativePlayerContent(
     fun handleKey(keyCode: Int, repeatCount: Int): Boolean {
         if (handleMediaKey(keyCode)) return true
         val key = playbackKeyFor(keyCode)
-        val surface = focusSurface(settingsVisible, controlsVisible, timelineFocused || timelineRequested, blockingOverlay)
-        val action = playbackKeyAction(key, surface, settingsVisible)
+        val surface = focusSurface(panelOpen, controlsVisible, timelineFocused || timelineRequested, blockingOverlay)
+        val action = playbackKeyAction(key, surface, panelOpen)
         if (action == null) {
             // Not ours: the focus system or the focused button handles it. Keys still keep the controls up.
             if (surface == PlaybackFocusSurface.VIDEO) reveal() else interaction++
@@ -357,6 +489,7 @@ private fun NativePlayerContent(
             PlaybackKeyAction.REVEAL_CONTROLS -> reveal()
             PlaybackKeyAction.CLOSE_PANEL -> {
                 settingsVisible = false
+                onCloseSources()
                 reveal()
             }
             PlaybackKeyAction.EXIT_PLAYER -> currentOnBack()
@@ -364,11 +497,11 @@ private fun NativePlayerContent(
         return true
     }
 
-    LaunchedEffect(controlsVisible, interaction, settingsVisible, state.isPlaying, state.isEnded, state.error) {
+    LaunchedEffect(controlsVisible, interaction, panelOpen, state.isPlaying, state.isEnded, state.error) {
         val autoHide = PlaybackUiState(
             controlsVisible = controlsVisible,
             isPlaying = state.isPlaying,
-            settingsVisible = settingsVisible,
+            settingsVisible = panelOpen,
             isEnded = state.isEnded,
             hasError = state.error != null,
         )
@@ -390,11 +523,16 @@ private fun NativePlayerContent(
     }
     // An error or the end of playback takes over the screen: the panel must not stay open under it.
     LaunchedEffect(blockingOverlay) { if (blockingOverlay) settingsVisible = false }
-    LaunchedEffect(controlsVisible, settingsVisible, blockingOverlay, timelineRequestId) {
-        if (blockingOverlay) return@LaunchedEffect
+    LaunchedEffect(controlsVisible, settingsVisible, sourcesVisible, blockingOverlay, timelineRequestId) {
+        // The sources panel holds the focus itself.
+        if (blockingOverlay || sourcesVisible) return@LaunchedEffect
         runCatching {
             when {
                 settingsVisible -> settingsFocus.requestFocus()
+                controlsVisible && returnToSources -> {
+                    returnToSources = false
+                    sourcesFocus.requestFocus()
+                }
                 controlsVisible && timelineRequested -> timelineFocus.requestFocus()
                 controlsVisible -> playFocus.requestFocus()
                 else -> surfaceFocus.requestFocus()
@@ -489,7 +627,7 @@ private fun NativePlayerContent(
         }
 
         AnimatedVisibility(
-            visible = controlsVisible && !settingsVisible && !blockingOverlay,
+            visible = controlsVisible && !panelOpen && !blockingOverlay,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 5 },
             exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { it / 6 },
@@ -526,16 +664,19 @@ private fun NativePlayerContent(
                         if (subtitles) settingsTab = SettingsTab.SUBTITLES
                         settingsVisible = true
                     },
+                    onOpenSources = { openSources(fromButton = true) },
                     onInteraction = { interaction++ },
                 ),
                 playFocusRequester = playFocus,
                 timelineFocusRequester = timelineFocus,
+                sourcesFocusRequester = sourcesFocus,
                 stepSeconds = playerSettings.seekStepSeconds,
             )
         }
 
         AnimatedVisibility(
-            visible = hintVisible && !controlsVisible && !settingsVisible && !blockingOverlay,
+            // It speaks of the remote's keys: nothing for a touch screen.
+            visible = tvHint && hintVisible && !controlsVisible && !panelOpen && !blockingOverlay,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(400)),
@@ -559,7 +700,7 @@ private fun NativePlayerContent(
                         onAudio = viewModel::selectAudio,
                         onSubtitle = viewModel::selectSubtitle,
                         onSettings = preferences::update,
-                        onChooseSource = onChooseSource,
+                        onOpenSources = { openSources() },
                     ),
                     firstFocus = settingsFocus,
                     settings = playerSettings,
@@ -572,7 +713,10 @@ private fun NativePlayerContent(
             }
         }
 
-        state.notice?.let { notice ->
+        // Under the sources panel there is only the picture: the panel shows the notice itself.
+        if (sourcesVisible) return@Box
+
+        noticeOverVideo(state)?.let { notice ->
             NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp))
         }
 
@@ -582,7 +726,8 @@ private fun NativePlayerContent(
                 error = error,
                 onRetry = viewModel::retry,
                 onNextSource = viewModel::nextSource,
-                onChooseSource = onChooseSource,
+                onOpenSources = { openSources() },
+                onBackToPrevious = state.previousSource?.let { { viewModel.switchBack() } },
             )
             state.isEnded -> EndOverlay(
                 countdownSeconds = state.countdownSeconds,
@@ -653,15 +798,19 @@ private fun ErrorOverlay(
     error: PlayerErrorUi,
     onRetry: () -> Unit,
     onNextSource: () -> Unit,
-    onChooseSource: () -> Unit,
+    onOpenSources: () -> Unit,
+    onBackToPrevious: (() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(error.message, error.busy) { if (!error.busy) runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
         val actions = buildList {
-            if (error.canTryNextSource) add(DialogAction(stringResource(R.string.next_source), primary = true, onClick = onNextSource))
-            add(DialogAction(stringResource(R.string.retry), primary = !error.canTryNextSource, onClick = onRetry))
-            add(DialogAction(stringResource(R.string.choose_other_source), onClick = onChooseSource))
+            // A video too short: going back takes the place of another try.
+            val back = onBackToPrevious?.takeIf { error.tooShort }
+            if (back != null) add(DialogAction(stringResource(R.string.player_back_to_previous), primary = true, onClick = back))
+            if (error.canTryNextSource) add(DialogAction(stringResource(R.string.next_source), primary = back == null, onClick = onNextSource))
+            if (back == null) add(DialogAction(stringResource(R.string.retry), primary = !error.canTryNextSource, onClick = onRetry))
+            add(DialogAction(stringResource(R.string.choose_other_source), onClick = onOpenSources))
         }
         PlayerDialog(
             title = stringResource(R.string.playback_interrupted),

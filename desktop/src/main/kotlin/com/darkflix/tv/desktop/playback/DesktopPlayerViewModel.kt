@@ -66,7 +66,10 @@ class DesktopPlayerViewModel(
     /** The stream has shown it can play: from then on, waiting for data is a stall, not a start. */
     private var started = false
 
-    /** The quality picked in the player, which the setting's maximum does not override; null is automatic. */
+    /**
+     * The quality picked in the player, null for automatic. For as long as the player is open it replaces the
+     * setting's maximum, on the next episodes and sources too: the relay picks among what each one offers.
+     */
     private var chosenQuality: Int? = null
     private var qualityChosen = false
 
@@ -246,6 +249,8 @@ class DesktopPlayerViewModel(
         if (volume > 0f && state.value.isMuted) toggleMute()
     }
 
+    override fun supportsSource(source: StreamSource) = canPlay(source)
+
     override val nativePositionMs: Long? get() = engine.positionMs
     override val nativeDurationMs: Long? get() = engine.durationMs
     override val nativePlaying: Boolean? get() = engine.isPlaying
@@ -276,7 +281,7 @@ class DesktopPlayerViewModel(
             qualityChosen -> chosenQuality
             else -> preferences.settings.value.maxVideoHeight
         }
-        val address = if (source.kind == StreamKind.DASH) null else runCatching {
+        val address = if (!canPlay(source)) null else runCatching {
             relay.register(source.url, headersFor(source), source.kind == StreamKind.HLS, fromViewersServer(source))
         }.getOrNull()
         if (address == null) {
@@ -344,6 +349,8 @@ class DesktopPlayerViewModel(
         bufferJob?.cancel()
         engine.release()
         relay.clear()
+        // A web page may take over: the tracks of the stream left are not its own.
+        audioTracks.value = AudioChoices()
     }
 
     override fun onCleared() {
@@ -357,6 +364,9 @@ class DesktopPlayerViewModel(
     }
 
     companion object {
+        /** Media Foundation reads no DASH. */
+        fun canPlay(source: StreamSource): Boolean = source.kind != StreamKind.DASH
+
         private const val JELLYFIN_ID = "jellyfin"
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
         private const val STALL_MS = 8_000L

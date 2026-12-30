@@ -5,8 +5,8 @@ import com.darkflix.tv.provider.StreamSource
 import java.util.Locale
 
 /**
- * Orders stream sources so the best one comes first: sources Media3 plays natively before web embeds,
- * then the preferred language, then the highest quality. The original order breaks ties, so providers
+ * Orders stream sources so the best one comes first: the preferred language, then sources Media3 plays
+ * natively before web embeds, then the highest quality. The original order breaks ties, so providers
  * keep the order they chose for their own sources.
  */
 object SourceRanking {
@@ -26,10 +26,11 @@ object SourceRanking {
         }
     }
 
-    /** True when [source]'s language matches [preferredLanguage] (ISO code or version tag). */
-    private fun lacksFrench(source: StreamSource, preferredLanguage: String?): Boolean =
+    /** A French viewer has nothing French in an original version tagged "VO". */
+    internal fun lacksFrench(source: StreamSource, preferredLanguage: String?): Boolean =
         PlaybackFormatting.normalizeLanguage(preferredLanguage) == "fr" && source.language.equals("VO", ignoreCase = true)
 
+    /** True when [source]'s language matches [preferredLanguage] (ISO code or version tag). */
     fun matchesLanguage(source: StreamSource, preferredLanguage: String?): Boolean {
         val wanted = preferredLanguage?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val actual = source.language?.trim()?.takeIf { it.isNotEmpty() } ?: return false
@@ -55,8 +56,9 @@ object SourceRanking {
 
     /**
      * [sources] best first. [memory] scores what played or failed before: a source that failed recently comes
-     * after every other playable source, web embeds included (it is never dropped). Among sources of the same
-     * kind and language, Full HD and above come first, then HD, then an unknown picture, then a smaller one,
+     * after every other playable source, web embeds included (it is never dropped). The preferred language
+     * comes before the kind of player: a VF web page is ahead of a native VOSTFR stream. Among sources of the
+     * same language and kind, Full HD and above come first, then HD, then an unknown picture, then a smaller one,
      * judged on the picture a source really gave last time ([playedHeight]) rather than on its label. Within
      * one of those, a source that played comes first, then the higher picture. For a French preference,
      * an original version with no French at all ("VO") comes after the other sources, native or not.
@@ -75,8 +77,8 @@ object SourceRanking {
                 compareBy<IndexedValue<StreamSource>> { if (it.value.isPlayable) 0 else 1 }
                     .thenBy { if (memory(it.value) < 0) 1 else 0 }
                     .thenBy { if (lacksFrench(it.value, preferredLanguage)) 1 else 0 }
-                    .thenBy { if (it.value.kind == StreamKind.WEB_EMBED) 1 else 0 }
                     .thenBy { if (matchesLanguage(it.value, preferredLanguage)) 0 else 1 }
+                    .thenBy { if (it.value.kind == StreamKind.WEB_EMBED) 1 else 0 }
                     .thenBy { heightClass(height.getValue(it.value)) }
                     .thenBy { if (memory(it.value) > 0) 0 else 1 }
                     .thenByDescending { height.getValue(it.value) }

@@ -12,6 +12,7 @@ import com.darkflix.tv.provider.StreamProgress
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Outcome of a move to the previous or next episode. */
 sealed interface ContinuationResult {
@@ -27,9 +28,12 @@ sealed interface ContinuationResult {
 
 /**
  * Finds and prepares the adjacent episode of the one being played, inside the same season:
- * loads the season's episodes when needed, searches its streams with [ProviderManager.streams]
- * (preferring the current provider and language, see [EpisodeNavigation.decide]), then resolves the
- * chosen source with [ProviderManager.resolve], falling back to the other candidates.
+ * loads the season's episodes when needed, searches its streams with [ProviderManager.streams], then
+ * resolves a source with [ProviderManager.resolve], falling back to the other candidates.
+ *
+ * "Lecture auto" takes the source [EpisodeNavigation.decide] picks, then the others in ranking order. After
+ * a choice of the viewer, every candidate of the current provider is tried first: another provider is only
+ * used when none of them resolves.
  */
 class EpisodeContinuation(
     private val providerManager: ProviderManager,
@@ -38,6 +42,8 @@ class EpisodeContinuation(
     private val maxResolveAttempts: Int = DEFAULT_MAX_RESOLVE_ATTEMPTS,
     /** Orders the other sources of a "Lecture auto" session, which the player walks on its own. */
     private val rankForAuto: (List<StreamSource>) -> List<StreamSource> = { it },
+    /** Whether this device can play a source: one it cannot is not a candidate of the viewer's provider. */
+    private val supports: (StreamSource) -> Boolean = { true },
 ) {
     /** The adjacent episode itself, or null; loads the season's episodes when they are missing. */
     suspend fun adjacentEpisode(current: PlaybackRequest, direction: EpisodeDirection): Pair<Season, Episode>? {
@@ -53,30 +59,66 @@ class EpisodeContinuation(
         val media = current.media.copy(
             seasons = current.media.seasons.map { if (it.id == season.id) season else it },
         )
-        val found = searchSources(providerManager.streams(media, season, target), current.source)
-            ?: return ContinuationResult.Unavailable(AppStrings.get(Texts.no_source_for_episode, target.number))
-        val (chosen, others) = found
-        val rest = others.filterNot { it.sameAs(chosen) }
-        val candidates = listOf(chosen) + if (current.auto) rankForAuto(rest) else rest
         var lastError: ProviderError? = null
-        for (candidate in candidates.take(maxResolveAttempts)) {
-            when (val resolved = providerManager.resolve(candidate)) {
-                is ProviderResult.Success -> return ContinuationResult.Ready(
-                    PlaybackRequest(
-                        media = media,
-                        season = season,
-                        episode = target,
-                        source = resolved.value,
-                        alternatives = candidates.filterNot { it.sameAs(candidate) },
-                        startPositionMs = resumePositionMs(media, season, target),
-                        auto = current.auto,
-                    ),
-                )
-                is ProviderResult.Failure -> lastError = resolved.error
-                ProviderResult.Unsupported -> Unit
+
+        /** The first of [tries] that resolves, ready to play with the rest of [listed] as alternatives. */
+        suspend fun firstReady(tries: List<StreamSource>, listed: List<StreamSource>): ContinuationResult.Ready? {
+            for (candidate in tries) {
+                when (val resolved = providerManager.resolve(candidate)) {
+                    is ProviderResult.Success -> return ContinuationResult.Ready(
+                        PlaybackRequest(
+                            media = media,
+                            season = season,
+                            episode = target,
+                            source = resolved.value,
+                            alternatives = listed.filterNot { it.sameAs(candidate) },
+                            startPositionMs = resumePositionMs(media, season, target),
+                            auto = current.auto,
+                        ),
+                    )
+                    is ProviderResult.Failure -> lastError = resolved.error
+                    ProviderResult.Unsupported -> Unit
+                }
             }
+            return null
         }
-        return ContinuationResult.Unavailable(
+
+        val streams = providerManager.streams(media, season, target)
+        var ready: ContinuationResult.Ready? = null
+        if (current.auto) {
+            searchSources(streams, current.source)?.let { (chosen, others) ->
+                val candidates = listOf(chosen) + rankForAuto(others.filterNot { it.sameAs(chosen) })
+                ready = firstReady(candidates.take(maxResolveAttempts), candidates)
+            }
+        } else {
+            val providerId = current.source.providerId
+            var ownTried = false
+
+            fun candidates(sources: List<StreamSource>) = sources.filter { it.isPlayable && supports(it) }
+
+            streams
+                .transformWhile<StreamProgress, Unit> { step ->
+                    val (own, others) = step.sources.partition { it.providerId == providerId }
+                    val listed = EpisodeNavigation.preferred(own, current.source) +
+                        EpisodeNavigation.preferred(others, current.source)
+                    // The viewer's provider first, as soon as it answers: more tries than elsewhere, within a time.
+                    if (!ownTried && providerId !in step.pendingProviders) {
+                        ownTried = true
+                        val tries = candidates(listed).filter { it.providerId == providerId }
+                        ready = withTimeoutOrNull(OWN_PROVIDER_TIME_MS) {
+                            firstReady(tries.take(MAX_OWN_PROVIDER_ATTEMPTS), listed)
+                        }
+                    }
+                    // None of them: the other providers, once they have all answered.
+                    if (ready == null && step.done) {
+                        val tries = candidates(listed).filter { it.providerId != providerId }
+                        ready = firstReady(tries.take(maxResolveAttempts), listed)
+                    }
+                    ready == null && !step.done
+                }
+                .collect { }
+        }
+        return ready ?: ContinuationResult.Unavailable(
             lastError?.message ?: AppStrings.get(Texts.no_source_for_episode, target.number),
         )
     }
@@ -88,6 +130,10 @@ class EpisodeContinuation(
 
     companion object {
         const val DEFAULT_MAX_RESOLVE_ATTEMPTS = 3
+
+        /** After a choice: the players of that provider tried, and for how long, before the other providers. */
+        private const val MAX_OWN_PROVIDER_ATTEMPTS = 5
+        private const val OWN_PROVIDER_TIME_MS = 60_000L
 
         /**
          * Collects [progress] until [EpisodeNavigation.decide] picks a source, and returns it with every
@@ -141,10 +187,13 @@ object SourceFallback {
         request: PlaybackRequest,
         tried: Set<String>,
         resolve: suspend (StreamSource) -> ProviderResult<StreamSource>,
+        /** Asked before each candidate: the ones refused are left untouched. */
+        allows: (StreamSource) -> Boolean = { true },
     ): FallbackResult {
         val attempted = tried.toMutableSet().apply { add(request.source.key) }
         var lastError: String? = null
         for (candidate in remaining(request, attempted)) {
+            if (!allows(candidate)) continue
             attempted += candidate.key
             when (val resolved = resolve(candidate)) {
                 is ProviderResult.Success -> return FallbackResult.Found(resolved.value, attempted)

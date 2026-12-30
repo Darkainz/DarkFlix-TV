@@ -145,6 +145,86 @@ class SourcesViewModelTest {
     }
 
     @Test
+    fun `automatic pick of a provider stays within it and tries three players at most`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val manager = managerOf(
+            FakeStreamProvider(
+                "a",
+                failResolve = setOf("a-1080", "b1", "b2", "b3"),
+                streamsFor = {
+                    listOf(
+                        source("a", "a-1080", language = "fr", quality = "1080p"),
+                        source("a", "a-720", language = "fr", quality = "720p"),
+                        source("a", "a-4k", language = "fr", quality = "4K"),
+                    )
+                },
+            ),
+            FakeStreamProvider(
+                "b",
+                failResolve = setOf("b1", "b2", "b3"),
+                streamsFor = { listOf(source("b", "b1"), source("b", "b2"), source("b", "b3"), source("b", "b4")) },
+            ),
+        )
+        val sessions = PlaybackSessionStore()
+        val viewModel = SourcesViewModel(
+            movie.id, null, null, manager, library, sessions, preferredLanguage = { "fr" }, maxHeight = { 1080 },
+        )
+        advanceUntilIdle()
+        val group = viewModel.state.value.groups.first { it.providerId == "a" }
+        assertEquals("a-1080", group.auto?.id)
+        assertEquals(PickReason.QUALITY, group.reason)
+
+        // All three of "b" that are tried fail: the fourth is not, and no other provider takes over.
+        viewModel.selectProviderAuto("b")
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.playSessionKey)
+        assertNull(viewModel.state.value.resolvingKey)
+        assertNotNull(viewModel.state.value.resolveError)
+
+        viewModel.selectProviderAuto("a")
+        advanceUntilIdle()
+        val request = sessions.get(viewModel.state.value.playSessionKey!!)!!
+        assertEquals("a-720", request.source.id)
+        // The viewer chose a provider: the player does not leave it by itself.
+        assertEquals(false, request.auto)
+        assertTrue(request.alternatives.none { it.id == "a-1080" })
+    }
+
+    @Test
+    fun `a source this device cannot play is never picked automatically`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val manager = managerOf(
+            FakeStreamProvider(
+                "a",
+                streamsFor = {
+                    listOf(
+                        source("a", "dash", language = "fr", quality = "1080p", kind = StreamKind.DASH),
+                        source("a", "hls", language = "fr", quality = "720p"),
+                    )
+                },
+            ),
+        )
+        val sessions = PlaybackSessionStore()
+        val viewModel = SourcesViewModel(
+            movie.id, null, null, manager, library, sessions, preferredLanguage = { "fr" },
+            supports = { it.kind != StreamKind.DASH },
+        )
+        advanceUntilIdle()
+        assertEquals("hls", viewModel.state.value.groups.single().auto?.id)
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+        assertEquals("hls", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
+        viewModel.onPlayHandled()
+
+        viewModel.selectProviderAuto("a")
+        advanceUntilIdle()
+        assertEquals("hls", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
+    }
+
+    @Test
     fun `no provider and unknown title are reported`() = runTest(dispatcher) {
         val library = LibraryRepository(FakeLibraryDao())
         library.remember(movie)

@@ -4,7 +4,8 @@ package com.darkflix.tv.ui.player
  * Remote navigation of the web player's bar. The focus stays on the page (the WebView needs it), so the
  * selection drawn on DarkFlix's buttons is this state, not the Compose focus.
  */
-enum class WebButton { PLAY, MUTE, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS }
+/** [SOURCES] opens the sources panel: apart from the track settings. */
+enum class WebButton { PLAY, MUTE, STEP_BACK, STEP_FORWARD, SUBTITLES, SETTINGS, SOURCES }
 
 enum class WebRow { SERVER, QUALITY, SUBTITLES, LANGUAGE, AUDIO, SPEED, FIT, STEP, SOURCE }
 
@@ -54,6 +55,7 @@ private fun buttonKey(menu: WebMenu, button: WebButton, key: WebKey, rows: List<
         WebButton.STEP_FORWARD -> WebStep(menu, WebAction.Seek(1))
         WebButton.SUBTITLES -> WebStep(menu.copy(row = WebRow.SUBTITLES.takeIf { it in rows } ?: rows.first()))
         WebButton.SETTINGS -> WebStep(menu.copy(row = rows.first()))
+        WebButton.SOURCES -> WebStep(menu, WebAction.ChooseSource)
     }
 }
 

@@ -129,9 +129,7 @@ class PlayerViewModel internal constructor(
      */
     fun seekStep(direction: Int, repeatCount: Int, baseStepMs: Long = DEFAULT_SEEK_STEP_MS) {
         val player = _player.value ?: return
-        val target = seekTarget(player.currentPosition, player.duration, direction, repeatCount, baseStepMs)
-        player.seekTo(target)
-        _state.update { it.copy(positionMs = target) }
+        viewerSeek(seekTarget(player.currentPosition, player.duration, direction, repeatCount, baseStepMs))
     }
 
     // ------------------------------------------------------------ tracks

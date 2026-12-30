@@ -165,6 +165,7 @@ internal class TransportActions(
     val onNext: (() -> Unit)?,
     val onToggleMute: () -> Unit,
     val onOpenSettings: (subtitles: Boolean) -> Unit,
+    val onOpenSources: () -> Unit,
     val onInteraction: () -> Unit,
 )
 
@@ -178,6 +179,7 @@ internal fun TransportBar(
     actions: TransportActions,
     playFocusRequester: FocusRequester,
     timelineFocusRequester: FocusRequester,
+    sourcesFocusRequester: FocusRequester,
     stepSeconds: Int,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -263,6 +265,13 @@ internal fun TransportBar(
                     stringResource(R.string.settings_title),
                     onFocused = actions.onInteraction,
                     onClick = { actions.onOpenSettings(false) },
+                )
+                PlayerButton(
+                    PlayerIcons.Sources,
+                    stringResource(R.string.sources),
+                    modifier = Modifier.focusRequester(sourcesFocusRequester),
+                    onFocused = actions.onInteraction,
+                    onClick = actions.onOpenSources,
                 )
             }
         }
@@ -368,6 +377,7 @@ internal fun RemoteTransportBar(
             Spacer(Modifier.weight(1f))
             WebButtonGlyph(menu, WebButton.SUBTITLES, PlayerIcons.Subtitles)
             WebButtonGlyph(menu, WebButton.SETTINGS, PlayerIcons.Settings)
+            WebButtonGlyph(menu, WebButton.SOURCES, PlayerIcons.Sources)
         }
     }
 }
@@ -419,7 +429,7 @@ private fun WebSettingsList(
                     WebRow.SPEED -> stringResource(R.string.player_speed)
                     WebRow.FIT -> stringResource(R.string.player_tab_image)
                     WebRow.STEP -> stringResource(R.string.player_step)
-                    WebRow.SOURCE -> stringResource(R.string.change_source)
+                    WebRow.SOURCE -> stringResource(R.string.sources)
                 }
                 Text(name, style = MaterialTheme.typography.bodyMedium, color = color)
                 Text(
