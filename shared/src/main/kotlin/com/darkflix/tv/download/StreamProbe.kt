@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.w3c.dom.Element
+import org.w3c.dom.Node
 import org.xml.sax.InputSource
 import java.io.StringReader
 import java.util.Locale
@@ -32,6 +33,8 @@ data class StreamProbeResult(
     val hasUnknownHeightVariants: Boolean = false,
     /** Bits per second of the stream a download of each height takes; only the advertised ones. */
     val bitrates: Map<Int, Long> = emptyMap(),
+    /** Part of each of [bitrates] a VOSTFR download leaves out: French audio beside another one. */
+    val frenchAudioBps: Long = 0L,
 )
 
 /**
@@ -204,22 +207,27 @@ object ManifestParsing {
         val subtitleLanguages = linkedSetOf<String>()
         val bitratesByHeight = mutableMapOf<Int, Long>()
         var hasUnknownHeightVariant = false
-        var audioBitrate = 0L
+        // Per period: the best bitrate of each audio set, and whether that set is French.
+        val audioSets = mutableMapOf<Node, MutableList<Pair<Long, Boolean>>>()
 
         fun visit(element: Element) {
             if (element.localNameOrTag() == "AdaptationSet") {
                 val mime = element.getAttribute("mimeType").lowercase(Locale.ROOT)
                 val content = element.getAttribute("contentType").lowercase(Locale.ROOT)
-                val isAudio = mime.startsWith("audio/") || content == "audio"
+                val children = directChildren(element).filter { it.localNameOrTag() == "Representation" }
+                val isAudio = mime.startsWith("audio/") || content == "audio" || mime.isEmpty() && content.isEmpty() &&
+                    children.any { it.getAttribute("mimeType").startsWith("audio/", ignoreCase = true) }
                 val isText = content in setOf("text", "subtitle", "subtitles") ||
                     mime.contains("ttml") || mime.contains("vtt") || mime.contains("srt")
                 val lang = languageOf(element)
                 if (isAudio && lang != null) audioLanguages += lang
                 if (isText && lang != null) subtitleLanguages += lang
 
-                val children = directChildren(element).filter { it.localNameOrTag() == "Representation" }
+                if (isAudio) {
+                    val best = children.maxOfOrNull { attrLong(it, "bandwidth") ?: 0L } ?: 0L
+                    audioSets.getOrPut(element.parentNode) { mutableListOf() } += best to (lang == "fr")
+                }
                 children.forEach { rep ->
-                    if (isAudio) audioBitrate = maxOf(audioBitrate, attrLong(rep, "bandwidth") ?: 0L)
                     val setHeight = attrInt(element, "height") ?: 0
                     val repHeight = attrInt(rep, "height") ?: setHeight
                     val width = attrInt(rep, "width") ?: attrInt(element, "width") ?: 0
@@ -238,6 +246,10 @@ object ManifestParsing {
         }
         visit(root)
 
+        val audio = audioSets.values.maxByOrNull { sets -> sets.sumOf { it.first } }.orEmpty()
+        val audioBitrate = audio.sumOf { it.first }
+        val frenchAudio = if (audio.any { !it.second }) audio.filter { it.second }.sumOf { it.first } else 0L
+
         val sorted = heights.sortedDescending()
         val bestHeight = sorted.firstOrNull() ?: 0
         return StreamProbeResult(
@@ -247,8 +259,9 @@ object ManifestParsing {
             audioLanguages = audioLanguages.toList(),
             subtitleLanguages = subtitleLanguages.toList(),
             hasUnknownHeightVariants = hasUnknownHeightVariant,
-            // Audio is a separate representation in DASH.
+            // Audio is a separate representation in DASH, one kept per audio set.
             bitrates = bitratesByHeight.filterValues { it > 0 }.mapValues { it.value + audioBitrate },
+            frenchAudioBps = frenchAudio,
         )
     }
 

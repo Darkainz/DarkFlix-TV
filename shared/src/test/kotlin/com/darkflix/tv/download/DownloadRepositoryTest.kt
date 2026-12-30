@@ -537,6 +537,28 @@ class DownloadRepositoryTest {
     }
 
     @Test
+    fun `retry keeps the requested height while a failed reader still offers it, for every episode`() = runTest {
+        fun reader(id: String, host: String, quality: String) =
+            source("a", id, language = "VF", quality = quality).copy(url = "https://$host/$id.m3u8", resolverKey = null)
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                listOf(reader("hd", "one.example", "1080p"), reader("sd", "two.example", "480p"))
+            }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val ids = s1.episodes.map {
+            (repo.enqueue(show, s1, it, DownloadQuality.P1080, manager) as EnqueueResult.Queued).id
+        }
+
+        ids.forEach { id ->
+            repo.updateFromEngine(id, DownloadStatus.FAILED, 0L, -1L, "HTTP 500")
+            repo.retry(id)
+            assertEquals("https://one.example/hd.m3u8", engine.enqueued.last().url)
+            assertEquals(1080, engine.enqueued.last().height)
+        }
+    }
+
+    @Test
     fun `a new link drops the bytes of the old one, the same link keeps them`() = runTest {
         var url = "https://a.example/first.m3u8"
         val manager = managerOf(

@@ -74,8 +74,7 @@ class DownloadRepository(
     /** Keeps a removal from landing between the last check of a retry and the row it writes back. */
     private val retryWrites = Mutex()
 
-    /** Readers that failed lately, per title; kept in memory only. */
-    private val failures = ConcurrentHashMap<String, List<Failure>>()
+    private val failures = FailureMemory(clock)
 
     /** Binds the platform engine once it exists (it is built over this repository). */
     fun attachEngine(engine: DownloadEngine) {
@@ -211,13 +210,19 @@ class DownloadRepository(
             val heights = real.ifEmpty {
                 listOfNotNull(SourceMetadataParser.qualityInfo(usable.qualityLabel).height)
             }
+            val source = usable.toDownloadSource()
+            val dropped = if (SourceMetadataParser.canonicalLanguageTag(source.language) == SourceMetadataParser.VOSTFR) {
+                inspected?.frenchAudioBps ?: 0L
+            } else {
+                0L
+            }
             return DownloadCandidate(
-                source = usable.toDownloadSource(),
+                source = source,
                 height = heights.firstOrNull() ?: 0,
                 heights = heights,
                 pending = false,
                 hasUnknownHeights = inspected?.hasUnknownHeightVariants == true,
-                bitrates = inspected?.bitrates.orEmpty(),
+                bitrates = inspected?.bitrates.orEmpty().mapValues { it.value - dropped },
             )
         }
 
@@ -666,7 +671,7 @@ class DownloadRepository(
             return
         }
         // A full disk says nothing about the reader.
-        if (row.errorMessage != AppStrings.get(Texts.download_no_space)) rememberFailure(row.mediaId, payload.source)
+        if (row.errorMessage != AppStrings.get(Texts.download_no_space)) failures.remember(row.mediaId, readerKey(payload.source), hostOf(payload.source.url))
         val manager = providerManager
         val refreshed = if (manager != null) {
             attempt { freshPayload(payload, manager, failed = payload.source) }
@@ -708,15 +713,6 @@ class DownloadRepository(
         }
     }
 
-    private fun rememberFailure(mediaId: String, source: DownloadSource) {
-        val now = clock()
-        val failure = Failure(readerKey(source), hostOf(source.url), now)
-        failures[mediaId] = recentFailures(mediaId, now) + failure
-    }
-
-    private fun recentFailures(mediaId: String, now: Long = clock()): List<Failure> =
-        failures[mediaId].orEmpty().filter { now - it.at < FAILURE_MEMORY_MILLIS }
-
     private fun readerKey(source: DownloadSource): String = "${source.providerId}|${source.id}"
 
     private fun hostOf(url: String): String? = url.toHttpUrlOrNull()?.host
@@ -744,7 +740,7 @@ class DownloadRepository(
             .filter { !it.pending }
         if (pool.isEmpty()) return null
         val quality = DownloadQuality(SourceMetadataParser.qualityInfo(failed.qualityLabel).height)
-        val selected = selectRefreshCandidate(pool, quality, failed, recentFailures(payload.media.id)) ?: return null
+        val selected = selectRefreshCandidate(pool, quality, failed, failures.recent(payload.media.id)) ?: return null
         val source = selected.source.copy(
             qualityLabel = selected.qualityLabel ?: selected.source.qualityLabel,
         )
@@ -752,10 +748,11 @@ class DownloadRepository(
     }
 
     /**
-     * Picks the candidate closest to [quality] like [DownloadProbe.select], among the readers that have
-     * not failed lately on a host that has not either, else among those that have not failed. When every
-     * one has, another reader than the last [failed] one, then any other URL (fresh signed link), then
-     * the same source again.
+     * Picks the height closest to [quality] like [DownloadProbe.select], over every reader of [pool]:
+     * avoiding one that failed, for this episode or another one of the title, never lowers the quality.
+     * Among the readers of that height, takes one that has not failed lately on a host that has not
+     * either, else one that has not failed. When every one has, another reader than the last [failed]
+     * one, then any other URL (fresh signed link), then the same source again.
      * The chosen candidate is narrowed to the selected height so the engine keeps that variant.
      */
     private fun selectRefreshCandidate(
@@ -767,33 +764,35 @@ class DownloadRepository(
         if (pool.isEmpty()) return null
         fun sameReader(candidate: DownloadCandidate): Boolean =
             candidate.source.providerId == failed.providerId && candidate.source.id == failed.id
+        val offered = pool.flatMap { it.availableHeights }.distinct()
+        val chosenHeight = quality.height?.let { target ->
+            if (target in offered) {
+                target
+            } else {
+                offered.filter { it < target }.maxOrNull() ?: offered.filter { it > target }.minOrNull()
+            }
+        }
+        val atHeight = if (chosenHeight == null) pool else pool.filter { chosenHeight in it.availableHeights }
         fun selectIn(candidates: List<DownloadCandidate>): DownloadCandidate? {
-            if (candidates.isEmpty()) return null
-            val best = candidates.first()
-            val target = quality.height ?: return best.copy(heights = best.availableHeights)
-            val heights = candidates.flatMap { it.availableHeights }.distinct()
-            val chosenHeight = when {
-                target in heights -> target
-                else -> heights.filter { it in 1 until target }.maxOrNull()
-                    ?: heights.filter { it > target }.minOrNull()
-            } ?: return best.copy(heights = best.availableHeights)
-            val candidate = candidates.firstOrNull { chosenHeight in it.availableHeights }
-                ?: candidates.firstOrNull { it.height == chosenHeight }
-                ?: best
-            return candidate.copy(height = chosenHeight, heights = listOf(chosenHeight))
+            val best = candidates.firstOrNull() ?: return null
+            return if (chosenHeight == null) {
+                best.copy(heights = best.availableHeights)
+            } else {
+                best.copy(height = chosenHeight, heights = listOf(chosenHeight))
+            }
         }
         val failedReaders = recent.map { it.reader }.toSet()
         val failedHosts = recent.mapNotNull { it.host }.toSet()
-        val untriedReader = pool.filter { readerKey(it.source) !in failedReaders }
+        val untriedReader = atHeight.filter { readerKey(it.source) !in failedReaders }
         val untriedHost = untriedReader.filter { hostOf(it.source.url) !in failedHosts }
-        val differentReader = pool.filterNot(::sameReader)
-        val differentUrl = pool.filter { it.source.url != failed.url }
+        val differentReader = atHeight.filterNot(::sameReader)
+        val differentUrl = atHeight.filter { it.source.url != failed.url }
         return selectIn(untriedHost)
             ?: selectIn(untriedReader)
             ?: selectIn(differentReader.filter { it.source.url != failed.url })
             ?: selectIn(differentReader)
             ?: selectIn(differentUrl)
-            ?: selectIn(pool)
+            ?: selectIn(atHeight)
     }
 
     /** Pauses an active download; the engine reports the PAUSED state back. */
@@ -1012,9 +1011,6 @@ class DownloadRepository(
         /** Floor below which nothing is queued: a stream's size is rarely known before it is fetched. */
         private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
-        /** How long a failed reader or host is avoided: outages and blocks often outlast a few retries. */
-        private const val FAILURE_MEMORY_MILLIS = 30L * 60 * 1000
-
         private val ACTIVE_STATUSES = setOf(
             DownloadStatus.QUEUED.name,
             DownloadStatus.DOWNLOADING.name,
@@ -1063,7 +1059,30 @@ class DownloadRepository(
     }
 }
 
-private data class Failure(val reader: String, val host: String?, val at: Long)
+internal data class Failure(val reader: String, val host: String?, val at: Long)
+
+/** Readers that failed lately, per title; kept in memory only. */
+internal class FailureMemory(private val clock: () -> Long) {
+    private val failures = ConcurrentHashMap<String, List<Failure>>()
+
+    fun remember(mediaId: String, reader: String, host: String?) {
+        // Downloads of one title are retried concurrently: read and write in one step.
+        failures.compute(mediaId) { _, old ->
+            val now = clock()
+            old.orEmpty().filter { now - it.at < FAILURE_MEMORY_MILLIS } + Failure(reader, host, now)
+        }
+    }
+
+    fun recent(mediaId: String): List<Failure> {
+        val now = clock()
+        return failures[mediaId].orEmpty().filter { now - it.at < FAILURE_MEMORY_MILLIS }
+    }
+
+    private companion object {
+        /** How long a failed reader or host is avoided: outages and blocks often outlast a few retries. */
+        const val FAILURE_MEMORY_MILLIS = 30L * 60 * 1000
+    }
+}
 
 /** Events driving a progressive download probe. */
 private sealed interface ProbeEvent {

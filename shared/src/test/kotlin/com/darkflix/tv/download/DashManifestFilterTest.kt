@@ -47,6 +47,16 @@ class DashManifestFilterTest {
     }
 
     @Test
+    fun `subtitled French drops the French audio sets when another audio exists`() {
+        fun audio(text: String) = Regex("""<Representation[^>]*?\sid="(fr128|en)"""").findAll(text).map { it.groupValues[1] }.toList()
+        val vost = String(DashManifestFilter.rewriteForDownload(manifest.toByteArray(), 720, "VOSTFR"))
+        assertEquals(listOf("en"), audio(vost))
+        assertEquals(listOf("fr128", "en"), audio(String(DashManifestFilter.rewriteForDownload(manifest.toByteArray(), 720, "VF"))))
+        val frenchOnly = manifest.replace(Regex("""<AdaptationSet contentType="audio" lang="en">.*</AdaptationSet>"""), "")
+        assertEquals(listOf("fr128"), audio(String(DashManifestFilter.rewriteForDownload(frenchOnly.toByteArray(), 720, "VOSTFR"))))
+    }
+
+    @Test
     fun `segment templates survive and other bytes are left alone`() {
         val text = String(DashManifestFilter.rewriteForDownload(manifest.toByteArray(), 720))
         assertEquals(true, "v-${'$'}RepresentationID${'$'}-${'$'}Number${'$'}.m4s" in text)

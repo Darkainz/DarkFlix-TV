@@ -55,7 +55,7 @@ internal class ManifestFilterDataSource(
         upstream.close()
         val source = ByteArrayDataSource(
             if (dash) {
-                DashManifestFilter.rewriteForDownload(manifest, targetHeight)
+                DashManifestFilter.rewriteForDownload(manifest, targetHeight, language)
             } else {
                 HlsPlaylistFilter.rewriteForDownload(manifest, dataSpec.uri.toString(), targetHeight, language)
             },

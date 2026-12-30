@@ -9,7 +9,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * Rewrites an HLS multivariant (master) playlist so a download keeps only one quality: the variant
  * matching the chosen height (or the best one when [targetHeight] is null). I-frame playlists are
  * dropped too: they only feed seek previews and add hundreds of tiny segment requests. Of the audio
- * and subtitle renditions, only the groups of the kept variant stay, narrowed to the chosen language.
+ * and subtitle renditions, only the groups of the kept variant stay, narrowed to the chosen language;
+ * among variants of a height, the one whose groups have that language is kept.
  *
  * The rewritten playlist is what gets stored under the master URL in the shared cache, so the
  * offline player only sees — and plays — the variant that was actually downloaded.
@@ -90,11 +91,13 @@ object HlsPlaylistFilter {
             }
         }
         if (variants.isEmpty()) return null
-        val chosen = choose(variants, targetHeight)
+        val wanted = SourceMetadataParser.canonicalLanguageTag(language)
+        val parsed = renditions.map { Rendition(it, ManifestParsing.attributesOf(it.substringAfter(':'))) }
+        val chosen = choose(variants, targetHeight, parsed, wanted)
         return buildString {
             appendLine("#EXTM3U")
             header.filter { !it.equals("#EXTM3U", ignoreCase = true) }.forEach { appendLine(it) }
-            renditionsToKeep(renditions, chosen, language).forEach { appendLine(it) }
+            renditionsToKeep(parsed, chosen, wanted).forEach { appendLine(it) }
             chosen.forEach { variant ->
                 variant.tags.forEach { appendLine(it) }
                 appendLine(variant.uri)
@@ -105,32 +108,44 @@ object HlsPlaylistFilter {
     /**
      * The `#EXT-X-MEDIA` lines of the groups the [chosen] variants name. When a group has a rendition
      * in the language the user chose (French audio for VF, French subtitles for VOSTFR), only that one
-     * stays, marked default, so the other tracks are not downloaded; other groups are kept whole.
+     * stays, marked default, so the other tracks are not downloaded; other groups are kept whole, except
+     * that VOSTFR drops the French audio beside another one: the player, set to French, would play it.
      */
-    private fun renditionsToKeep(renditions: List<String>, chosen: List<Variant>, language: String?): List<String> {
+    private fun renditionsToKeep(renditions: List<Rendition>, chosen: List<Variant>, wanted: String?): List<String> {
         val groups = chosen.flatMap { variant ->
-            val streamInf = ManifestParsing.attributesOf(variant.tags.first().substringAfter(':'))
+            val streamInf = streamInfOf(variant)
             GROUP_TYPES.mapNotNull { type -> streamInf[type]?.let { type to it } }
         }.toSet()
-        val wantedType = when (SourceMetadataParser.canonicalLanguageTag(language)) {
+        val wantedType = when (wanted) {
             SourceMetadataParser.VF -> "AUDIO"
             SourceMetadataParser.VOSTFR -> "SUBTITLES"
             else -> null
         }
         return renditions
-            .map { it to ManifestParsing.attributesOf(it.substringAfter(':')) }
             // Closed captions travel inside the video: they cost no extra request.
-            .filter { (_, media) -> media["TYPE"] == "CLOSED-CAPTIONS" || media["TYPE"] to media["GROUP-ID"] in groups }
-            .groupBy { (_, media) -> media["TYPE"] to media["GROUP-ID"] }
+            .filter { it.type == "CLOSED-CAPTIONS" || it.type to it.group in groups }
+            .groupBy { it.type to it.group }
             .flatMap { (group, members) ->
-                val matching = if (group.first == wantedType) members.filter { isFrench(it.second) } else emptyList()
+                val matching = if (group.first == wantedType) members.filter { isFrench(it.media) } else emptyList()
                 // A forced or described track only covers part of what was asked for.
-                val best = matching.minByOrNull { (_, media) ->
-                    (if (media["FORCED"] == "YES" || media["CHARACTERISTICS"] != null) 2 else 0) +
-                        (if (media["DEFAULT"] == "YES") 0 else 1)
+                val best = matching.minByOrNull {
+                    (if (it.media["FORCED"] == "YES" || it.media["CHARACTERISTICS"] != null) 2 else 0) +
+                        (if (it.isDefault) 0 else 1)
                 }
-                if (best == null) members.map { it.first } else listOf(markedDefault(best.first))
+                when {
+                    best != null -> listOf(markedDefault(best.line))
+                    group.first == "AUDIO" && wanted == SourceMetadataParser.VOSTFR -> withoutDub(members)
+                    else -> members.map { it.line }
+                }
             }
+    }
+
+    /** The lines of an audio group without its French renditions, unless it has no other. */
+    private fun withoutDub(members: List<Rendition>): List<String> {
+        val others = members.filterNot { isFrench(it.media) }
+        if (others.isEmpty() || others.size == members.size) return members.map { it.line }
+        val lines = others.map { it.line }
+        return if (others.any { it.isDefault }) lines else listOf(markedDefault(lines.first())) + lines.drop(1)
     }
 
     private fun isFrench(media: Map<String, String>): Boolean {
@@ -143,8 +158,33 @@ object HlsPlaylistFilter {
     private fun markedDefault(line: String): String =
         DEFAULT_ATTRIBUTES.replace(line, "") + ",DEFAULT=YES,AUTOSELECT=YES"
 
-    private fun choose(variants: List<Variant>, targetHeight: Int?): List<Variant> =
-        chooseByHeight(variants, targetHeight, { it.height }, ::bandwidthOf)?.let(::listOf) ?: variants
+    /**
+     * The variant of [targetHeight] to keep: among those of that height, the one whose groups fit the
+     * [wanted] version best (packagers may name one group per language), then the best bitrate.
+     */
+    private fun choose(
+        variants: List<Variant>,
+        targetHeight: Int?,
+        renditions: List<Rendition>,
+        wanted: String?,
+    ): List<Variant> {
+        val height = chooseByHeight(variants, targetHeight, { it.height }, ::bandwidthOf)?.height ?: return variants
+        fun members(variant: Variant, type: String): List<Rendition>? =
+            streamInfOf(variant)[type]?.let { group -> renditions.filter { it.type == type && it.group == group } }
+        fun hasFrench(variant: Variant, type: String) = members(variant, type).orEmpty().any { isFrench(it.media) }
+        fun fit(variant: Variant): Int = when (wanted) {
+            SourceMetadataParser.VF -> if (hasFrench(variant, "AUDIO")) 1 else 0
+            // The original audio matters most: subtitles may also be burned into the picture.
+            SourceMetadataParser.VOSTFR ->
+                (if (members(variant, "AUDIO")?.all { isFrench(it.media) } != true) 2 else 0) +
+                    (if (hasFrench(variant, "SUBTITLES")) 1 else 0)
+            else -> 0
+        }
+        return listOf(variants.filter { it.height == height }.maxWith(compareBy(::fit).thenBy(::bandwidthOf)))
+    }
+
+    private fun streamInfOf(variant: Variant): Map<String, String> =
+        ManifestParsing.attributesOf(variant.tags.first().substringAfter(':'))
 
     /**
      * The one of [variants] to keep: at [targetHeight] (the highest when null), else the closest below, then
@@ -172,6 +212,12 @@ object HlsPlaylistFilter {
     private fun heightOf(streamInf: String): Int {
         val (width, height) = RESOLUTION.find(streamInf)?.destructured ?: return 0
         return SourceRanking.pictureHeight(width.toIntOrNull() ?: 0, height.toIntOrNull() ?: 0)
+    }
+
+    private class Rendition(val line: String, val media: Map<String, String>) {
+        val type get() = media["TYPE"]
+        val group get() = media["GROUP-ID"]
+        val isDefault get() = media["DEFAULT"] == "YES"
     }
 
     private data class Variant(val tags: List<String>, val uri: String, val height: Int)

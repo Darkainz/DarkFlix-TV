@@ -498,6 +498,26 @@ class DownloadProbeTest {
     }
 
     @Test
+    fun `a VOSTFR estimate leaves out the French audio the download drops`() = runTest {
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                listOf(
+                    direct("a", "vost", quality = null, kind = StreamKind.DASH).copy(language = "VOSTFR"),
+                    direct("a", "vf", quality = null, kind = StreamKind.DASH).copy(language = "VF"),
+                )
+            }),
+        )
+        val probe = StreamProbe { _, _ ->
+            StreamProbeResult(heights = listOf(1080), bitrates = mapOf(1080 to 5_000_000L), frenchAudioBps = 128_000L)
+        }
+
+        val result = repository(probe).probe(film, null, null, manager)
+
+        assertEquals(4_872_000L, result.select(DownloadQuality.P1080, "VOSTFR")!!.bitrates[1080])
+        assertEquals(5_000_000L, result.select(DownloadQuality.P1080, "VF")!!.bitrates[1080])
+    }
+
+    @Test
     fun `each HLS height keeps the bitrate of the variant a download would take`() {
         val result = ManifestParsing.hls(
             """

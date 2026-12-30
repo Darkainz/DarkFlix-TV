@@ -202,7 +202,7 @@ internal class Media3DownloadEngine(
                 )
             }
             StreamMedia.MIME_DASH.equals(request.mimeType, ignoreCase = true) -> DataSource.Factory {
-                ManifestFilterDataSource(httpFactory.createDataSource(), data.height, dash = true)
+                ManifestFilterDataSource(httpFactory.createDataSource(), data.height, dash = true, language = data.language)
             }
             else -> httpFactory
         }

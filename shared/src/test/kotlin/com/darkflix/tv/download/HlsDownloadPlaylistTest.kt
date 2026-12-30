@@ -94,10 +94,59 @@ class HlsDownloadPlaylistTest {
     }
 
     @Test
-    fun `subtitled French keeps only the French subtitles, marked default, and every audio`() {
+    fun `subtitled French keeps only the French subtitles, marked default, and drops the French dub`() {
         val result = kept(1080, "VOSTFR")
-        assertEquals(setOf("hi-ja", "hi-fr", "fr"), uris(result))
+        assertEquals(setOf("hi-ja", "fr"), uris(result))
         assertTrue("DEFAULT=YES" in result.lines().single { "TYPE=SUBTITLES" in it })
+    }
+
+    @Test
+    fun `subtitled French keeps the French audio when it is the only one`() {
+        assertEquals(setOf("lo-fr", "fr"), uris(kept(360, "VOSTFR")))
+    }
+
+    @Test
+    fun `an audio track takes over as default when the dropped French dub was it`() {
+        val text = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="French",LANGUAGE="fr",DEFAULT=YES,AUTOSELECT=YES,URI="fr.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Japanese",LANGUAGE="ja",DEFAULT=NO,URI="ja.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080,AUDIO="a"
+            hd.m3u8
+        """.trimIndent()
+        val audio = HlsPlaylistFilter.selectVariant(text, 1080, "VOSTFR")!!.lines().single { "TYPE=AUDIO" in it }
+        assertTrue("ja.m3u8" in audio)
+        assertTrue("DEFAULT=YES" in audio)
+        assertTrue("DEFAULT=NO" !in audio)
+    }
+
+    /** One variant per audio language at the same height, the French one not the heaviest. */
+    private val variantPerLanguage = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="ja",NAME="Japanese",LANGUAGE="ja",URI="a-ja.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="fr",NAME="French",LANGUAGE="fr",URI="a-fr.m3u8"
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="en",NAME="English",LANGUAGE="en",URI="s-en.m3u8"
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="frs",NAME="French",LANGUAGE="fr",URI="s-fr.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=3200,RESOLUTION=1920x1080,AUDIO="ja",SUBTITLES="en"
+        v-ja.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=3100,RESOLUTION=1920x1080,AUDIO="fr",SUBTITLES="en"
+        v-fr.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=3000,RESOLUTION=1920x1080,AUDIO="ja",SUBTITLES="frs"
+        v-vost.m3u8
+    """.trimIndent()
+
+    @Test
+    fun `among variants of a height the one naming the French audio is kept for a dub`() {
+        val result = HlsPlaylistFilter.selectVariant(variantPerLanguage, 1080, "VF")!!
+        assertEquals(setOf("a-fr", "s-en"), uris(result))
+        assertTrue("\nv-fr.m3u8" in result)
+    }
+
+    @Test
+    fun `among variants of a height the one naming the French subtitles is kept for VOSTFR`() {
+        val result = HlsPlaylistFilter.selectVariant(variantPerLanguage, 1080, "VOSTFR")!!
+        assertEquals(setOf("a-ja", "s-fr"), uris(result))
+        assertTrue("\nv-vost.m3u8" in result)
     }
 
     @Test
