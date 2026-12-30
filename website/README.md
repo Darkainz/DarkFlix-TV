@@ -39,6 +39,9 @@ place de l'API GitHub.
 - **three.js** seul, chargé après la page, pour quatre écrans en volume. Pas de modèle 3D à télécharger.
 - Aucune bibliothèque d'interface ni d'animation.
 
+Les licences de three.js et des deux polices sont publiées dans `public/licences.txt` : la compléter à chaque
+nouvelle dépendance envoyée au navigateur.
+
 ## Versions et téléchargements
 
 Rien n'est écrit en dur. Le navigateur lit

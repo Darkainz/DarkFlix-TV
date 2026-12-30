@@ -76,13 +76,23 @@ test('is complete without scripts', async ({ browser }) => {
 test('draws the 3D stage and lets the keyboard choose a device', async ({ page }) => {
   const errors = watchErrors(page);
   await github(page, [release('9.0.0')]);
-  await page.goto('/?3d=full');
+  // The lite tier draws only on demand: once settled, only a camera move changes the picture.
+  await page.goto('/?3d=lite');
   await expect(page.locator('[data-stage]')).toHaveClass(/is-live/, { timeout: 30_000 });
   const pc = page.getByRole('button', { name: 'PC', exact: true });
   const canvas = page.locator('[data-stage] canvas');
-  await page.mouse.move(0, 0);
-  const before = await canvas.screenshot();
+  // Focusing scrolls and draws a ring that reaches over the canvas: do it before the reference picture.
   await pc.focus();
+  await page.mouse.move(0, 0);
+  let before = await canvas.screenshot();
+  await expect
+    .poll(async () => {
+      const now = await canvas.screenshot();
+      const settled = now.equals(before);
+      before = now;
+      return settled;
+    }, { intervals: [500] })
+    .toBe(true);
   await page.keyboard.press('Enter');
   await expect(pc).toHaveAttribute('aria-pressed', 'true');
   // The camera really moved, not only the button's state.
@@ -104,6 +114,8 @@ test('takes the device buttons away when the graphics context is lost', async ({
 });
 
 test('does not move the download buttons when the 3D arrives', async ({ page }) => {
+  // The jump only shows where the stage column is the taller one.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await github(page, [release('9.0.0')]);
   await page.goto('/?3d=off');
   const top = async () => (await hero(page, 'android').boundingBox())!.y;
@@ -242,17 +254,37 @@ test('changes picture with a finger swipe', async ({ browser }) => {
   for (let x = 290; x >= 80; x -= 30) await touch('touchMove', x);
   await touch('touchEnd');
   await expect(page.locator('[data-lightbox-count]')).toContainText('2 sur');
+  // Once pinched in, the same drag looks around the picture instead.
+  await session.send('Emulation.setPageScaleFactor', { pageScaleFactor: 3 });
+  await expect(page.locator('[data-lightbox-view]')).toHaveClass(/is-pinched/);
+  await touch('touchStart', 100);
+  for (let x = 90; x >= 10; x -= 10) await touch('touchMove', x);
+  await touch('touchEnd');
+  await expect(page.locator('[data-lightbox-count]')).toContainText('2 sur');
   await context.close();
 });
 
-test('lets a short screen reach the whole menu', async ({ page }) => {
-  await page.setViewportSize({ width: 640, height: 280 });
+for (const [width, height] of [
+  [640, 280],
+  [320, 300],
+] as const) {
+  test(`lets a ${width}×${height} screen reach the whole menu`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await github(page, []);
+    await page.goto('/?3d=off');
+    await page.getByRole('button', { name: 'Menu' }).click();
+    const last = page.locator('#site-menu a').last();
+    await last.focus();
+    await expect(last).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test('ships the licences of what it bundles', async ({ page }) => {
   await github(page, []);
   await page.goto('/?3d=off');
-  await page.getByRole('button', { name: 'Menu' }).click();
-  const last = page.locator('#site-menu a').last();
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeInViewport({ ratio: 1 });
+  const href = await page.getByRole('link', { name: 'Licences tierces' }).getAttribute('href');
+  const text = await (await page.request.get(href!)).text();
+  for (const needed of ['three.js authors', 'Inter', 'Cormorant', 'SIL OPEN FONT LICENSE']) expect(text).toContain(needed);
 });
 
 for (const [name, width] of [

@@ -1,6 +1,8 @@
 ---
 import { ISSUES_URL, RELEASES_URL, REPOSITORY_URL } from '../lib/releases';
 import Mark from './Mark.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 ---
 
 <footer class="site-footer">
@@ -12,6 +14,7 @@ import Mark from './Mark.astro';
       <li><a href={REPOSITORY_URL} rel="noopener">Code source</a></li>
       <li><a href={ISSUES_URL} rel="noopener">Signaler un problème</a></li>
       <li><a href={`${REPOSITORY_URL}/blob/main/LICENSE`} rel="noopener">Licence MIT</a></li>
+      <li><a href={`${base}licences.txt`}>Licences tierces</a></li>
     </ul>
     <p>
       This product uses the TMDB API but is not endorsed or certified by TMDB. Les marques, affiches et images appartiennent à leurs

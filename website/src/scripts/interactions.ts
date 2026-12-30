@@ -123,10 +123,13 @@ function setUpGallery() {
   let swipeFrom: number | null = null;
   view.addEventListener('pointerdown', (event) => (swipeFrom = event.pointerType === 'mouse' ? null : event.clientX));
   view.addEventListener('pointercancel', () => (swipeFrom = null));
+  // After a pinch, a sideways drag looks around the picture: hand it back to the browser.
+  const pinched = () => (window.visualViewport?.scale ?? 1) > 1.01;
+  window.visualViewport?.addEventListener('resize', () => view.classList.toggle('is-pinched', pinched()));
   view.addEventListener('pointerup', (event) => {
     const distance = swipeFrom === null ? 0 : event.clientX - swipeFrom;
     swipeFrom = null;
-    if (!view.classList.contains('is-zoomed') && Math.abs(distance) > 60) show(index + (distance < 0 ? 1 : -1));
+    if (!view.classList.contains('is-zoomed') && !pinched() && Math.abs(distance) > 60) show(index + (distance < 0 ? 1 : -1));
   });
 }
 

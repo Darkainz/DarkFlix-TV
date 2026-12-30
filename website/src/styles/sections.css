@@ -445,6 +445,10 @@
   cursor: zoom-in;
 }
 
+.lightbox-view.is-pinched {
+  touch-action: auto;
+}
+
 .lightbox-view.is-zoomed {
   display: block;
   overflow: auto;

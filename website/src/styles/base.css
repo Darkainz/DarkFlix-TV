@@ -303,7 +303,7 @@ button[aria-selected='true'] {
 .has-menu .header-row nav.is-open {
   display: block;
   /* On a short screen the sticky header must scroll its own menu. */
-  max-height: calc(100dvh - 5.5rem);
+  max-height: calc(100dvh - 7rem);
   overflow-y: auto;
 }
 
