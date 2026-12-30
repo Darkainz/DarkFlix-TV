@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -531,15 +533,16 @@ private fun TitleBanner(
     }
 }
 
-/** Language and resolution pills of a title, capped so the card stays readable. */
+/** Language and resolution pills of a title, wrapped onto another line instead of being clipped. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadTitleBadges(title: DownloadTitle) {
     val languages = title.languages.take(MAX_TITLE_BADGES)
     val qualities = title.qualities.take(MAX_TITLE_BADGES)
     if (languages.isEmpty() && qualities.isEmpty()) return
-    Row(
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         languages.forEach { language -> DownloadInfoBadge(language, languageBadge = true) }
         qualities.forEach { quality -> DownloadInfoBadge(quality, languageBadge = false) }

@@ -143,6 +143,10 @@ internal class Media3DownloadEngine(
         }
     }
 
+    override fun cancelScheduledRetry(id: String) {
+        onMain { pendingRetries.remove(id)?.cancel() }
+    }
+
     override fun pause(id: String) {
         onMain { downloadManager.setStopReason(id, STOP_REASON_PAUSED_BY_APP) }
     }
@@ -240,7 +244,10 @@ internal class Media3DownloadEngine(
         applicationScope.launch(writeDispatcher) { writeSnapshot(snapshot, error) }
         when (snapshot.status) {
             DownloadStatus.FAILED -> scheduleAutoRetry(download.request.id, finalException)
-            DownloadStatus.DOWNLOADING, DownloadStatus.COMPLETED -> {
+            DownloadStatus.DOWNLOADING -> pendingRetries.remove(download.request.id)?.cancel()
+            // Only a completed download clears the budget: an automatic retry goes through QUEUED
+            // and DOWNLOADING again, and resetting there would retry forever.
+            DownloadStatus.COMPLETED -> {
                 retryAttempts.remove(download.request.id)
                 pendingRetries.remove(download.request.id)?.cancel()
             }
@@ -282,7 +289,7 @@ internal class Media3DownloadEngine(
     private fun isTransient(error: Exception?): Boolean = when (error) {
         is HttpDataSource.InvalidResponseCodeException -> {
             val code = error.responseCode
-            code in 500..599 || code == 401 || code == 403 || code == 408 || code == 410 || code == 429
+            code in 500..599 || code == 401 || code == 403 || code == 404 || code == 408 || code == 410 || code == 429
         }
         is IOException -> true
         else -> false

@@ -87,6 +87,27 @@ class DownloadRepository(
         episode: Episode?,
         providerManager: ProviderManager,
         onProgress: (DownloadProbe) -> Unit = {},
+    ): DownloadProbe = probeWithOptions(
+        media = media,
+        season = season,
+        episode = episode,
+        providerManager = providerManager,
+        includeAlternatives = false,
+        onProgress = onProgress,
+    )
+
+    /**
+     * [includeAlternatives] also resolves the sources skipped by the normal anime shortcut (every
+     * reader of Anime-Sama, other providers) and waits for all of them: used when retrying a failed
+     * download so another reader can replace the one whose host keeps failing.
+     */
+    private suspend fun probeWithOptions(
+        media: Media,
+        season: Season?,
+        episode: Episode?,
+        providerManager: ProviderManager,
+        includeAlternatives: Boolean,
+        onProgress: (DownloadProbe) -> Unit,
     ): DownloadProbe = coroutineScope {
         val events = Channel<ProbeEvent>(Channel.UNLIMITED)
         val anime = media.type == MediaType.ANIME
@@ -207,7 +228,7 @@ class DownloadRepository(
                 is ProbeEvent.Streams -> {
                     if (!animeChosen) {
                         register(event.sources)
-                        if (anime) {
+                        if (anime && !includeAlternatives) {
                             val all = rawOrder.entries.toList()
                             val vidmoly = all.filter { SourceRanking.isVidmoly(it.value) }
                             val animeSama = all.filter { it.value.providerId == SourceRanking.ANIME_SAMA_PROVIDER_ID }
@@ -277,7 +298,7 @@ class DownloadRepository(
                         )
                         emitProgress()
                         // Once a real resolution is known, slower providers only get a short grace.
-                        if (!streamsDone && graceJob?.isActive != true) {
+                        if (!includeAlternatives && !streamsDone && graceJob?.isActive != true) {
                             graceJob = launch {
                                 delay(probeGraceMillis)
                                 events.send(ProbeEvent.GraceElapsed)
@@ -381,9 +402,10 @@ class DownloadRepository(
         val row = dao.download(id) ?: return
         if (row.status == DownloadStatus.COMPLETED.name) return
         val payload = decodePayload(row.payload) ?: return
+        engine.cancelScheduledRetry(id)
         val manager = providerManager
         val refreshed = if (manager != null) {
-            attempt { freshPayload(payload, manager, failedUrl = payload.source.url) }
+            attempt { freshPayload(payload, manager, failed = payload.source) }
         } else {
             null
         }
@@ -409,15 +431,23 @@ class DownloadRepository(
     private suspend fun freshPayload(
         payload: DownloadPayload,
         manager: ProviderManager,
-        failedUrl: String,
+        failed: DownloadSource,
     ): DownloadPayload? {
-        val probe = probe(payload.media, payload.season, payload.episode, manager)
+        // Resolve every reader (not only Vidmoly) so a broken host can be replaced by another one.
+        val probe = probeWithOptions(
+            media = payload.media,
+            season = payload.season,
+            episode = payload.episode,
+            providerManager = manager,
+            includeAlternatives = true,
+            onProgress = {},
+        )
         if (probe.isEmpty) return null
-        val language = payload.source.language
+        val language = failed.language
         val pool = probe.candidatesFor(language).filter { !it.pending }
         if (pool.isEmpty()) return null
-        val quality = DownloadQuality(SourceRanking.qualityHeight(payload.source.qualityLabel).takeIf { it > 0 })
-        val selected = selectRefreshCandidate(pool, quality, failedUrl) ?: return null
+        val quality = DownloadQuality(SourceRanking.qualityHeight(failed.qualityLabel).takeIf { it > 0 })
+        val selected = selectRefreshCandidate(pool, quality, failed) ?: return null
         val source = selected.source.copy(
             qualityLabel = selected.qualityLabel ?: selected.source.qualityLabel,
         )
@@ -425,29 +455,39 @@ class DownloadRepository(
     }
 
     /**
-     * Picks the closest candidate to [quality] like [DownloadProbe.select]; when another URL exists
-     * (fresh link or another reader of the same language), it is preferred over [failedUrl].
+     * Picks the candidate closest to [quality] like [DownloadProbe.select], preferring another reader
+     * than the one that failed, then any other URL (fresh signed link), then the same source again.
+     * The chosen candidate is narrowed to the selected height so the engine keeps that variant.
      */
     private fun selectRefreshCandidate(
         pool: List<DownloadCandidate>,
         quality: DownloadQuality,
-        failedUrl: String,
+        failed: DownloadSource,
     ): DownloadCandidate? {
-        fun pick(candidates: List<DownloadCandidate>): DownloadCandidate? {
+        if (pool.isEmpty()) return null
+        fun sameReader(candidate: DownloadCandidate): Boolean =
+            candidate.source.providerId == failed.providerId && candidate.source.id == failed.id
+        fun selectIn(candidates: List<DownloadCandidate>): DownloadCandidate? {
             if (candidates.isEmpty()) return null
             val best = candidates.first()
-            val target = quality.height ?: return best
+            val target = quality.height ?: return best.copy(heights = best.availableHeights)
             val heights = candidates.flatMap { it.availableHeights }.distinct()
             val chosenHeight = when {
                 target in heights -> target
                 else -> heights.filter { it in 1 until target }.maxOrNull()
                     ?: heights.filter { it > target }.minOrNull()
-            } ?: return best
-            return candidates.firstOrNull { chosenHeight in it.availableHeights }
+            } ?: return best.copy(heights = best.availableHeights)
+            val candidate = candidates.firstOrNull { chosenHeight in it.availableHeights }
                 ?: candidates.firstOrNull { it.height == chosenHeight }
                 ?: best
+            return candidate.copy(height = chosenHeight, heights = listOf(chosenHeight))
         }
-        return pick(pool.filter { it.source.url != failedUrl }) ?: pick(pool)
+        val differentReader = pool.filterNot(::sameReader)
+        val differentUrl = pool.filter { it.source.url != failed.url }
+        return selectIn(differentReader.filter { it.source.url != failed.url })
+            ?: selectIn(differentReader)
+            ?: selectIn(differentUrl)
+            ?: selectIn(pool)
     }
 
     /** Pauses an active download; the engine reports the PAUSED state back. */

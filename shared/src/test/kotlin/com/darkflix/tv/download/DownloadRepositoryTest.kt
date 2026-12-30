@@ -445,16 +445,72 @@ class DownloadRepositoryTest {
         assertEquals(engine.enqueued[0], engine.enqueued[1])
     }
 
+    @Test
+    fun `retry replaces a failing anime Vidmoly reader with another reader of the same language`() = runTest {
+        val anime = Media(
+            id = "kitsu:anime:1",
+            title = "Anime",
+            type = MediaType.ANIME,
+            sources = listOf(ProviderRef("anime-sama", "item")),
+        )
+        val vidmoly = StreamSource(
+            providerId = "anime-sama",
+            id = "anime-sama:VF:reader-vidmoly",
+            label = "Lecteur 1 – Vidmoly",
+            url = "https://anime-sama.fr/catalogue/show/vf/saison1",
+            kind = StreamKind.WEB_EMBED,
+            language = "VF",
+            resolverKey = "key-vidmoly",
+        )
+        val other = vidmoly.copy(id = "anime-sama:VF:reader-2", label = "Lecteur 2 – SendVid", resolverKey = "key-2")
+        var generation = 0
+        val fake = ResolvingProvider(
+            providerId = "anime-sama",
+            streamsFor = { listOf(vidmoly, other) },
+            resolver = { src ->
+                generation++
+                ProviderResult.Success(
+                    src.copy(
+                        url = "https://host.example/${src.id}/$generation.m3u8",
+                        kind = StreamKind.HLS,
+                        qualityLabel = "1080p",
+                        resolverKey = null,
+                    ),
+                )
+            },
+        )
+        val manager = managerOf(fake)
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(anime, null, null, DownloadQuality.BEST, manager) as EnqueueResult.Queued
+        val first = engine.enqueued.single().url
+        assertTrue(first.contains("reader-vidmoly"))
+
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "Le serveur de la source est indisponible (HTTP 500).")
+        repo.retry(queued.id)
+
+        val second = engine.enqueued.last().url
+        assertTrue(second.contains("reader-2"))
+        assertTrue(second != first)
+
+        // A later failure on the second reader goes back to a fresh link of the first one.
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "HTTP 500")
+        repo.retry(queued.id)
+        val third = engine.enqueued.last().url
+        assertTrue(third.contains("reader-vidmoly"))
+        assertTrue(third != first)
+    }
+
     /** Provider whose embeds resolve to a different stream; records stream requests. */
     private class ResolvingProvider(
         private val streamsFor: (StreamRequest) -> List<StreamSource>,
         private val resolver: (StreamSource) -> ProviderResult<StreamSource>,
+        private val providerId: String = "a",
     ) : MediaProvider, ResolvableStreams {
         var streamCalls = 0
 
         override val info = ProviderInfo(
-            id = "a",
-            displayName = "A",
+            id = providerId,
+            displayName = providerId.uppercase(),
             capabilities = ProviderCapability.entries.toSet(),
             supportedTypes = MediaType.entries.toSet(),
         )

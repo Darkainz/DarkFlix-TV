@@ -288,6 +288,9 @@ interface DownloadEngine {
     fun pause(id: String) {}
     fun resume(id: String) {}
 
+    /** Drops a planned automatic retry when the user retries the download first. */
+    fun cancelScheduledRetry(id: String) {}
+
     object None : DownloadEngine {
         override fun enqueue(task: DownloadTask) = Unit
     }
