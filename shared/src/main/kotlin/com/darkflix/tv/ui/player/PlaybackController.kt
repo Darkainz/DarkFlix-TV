@@ -218,7 +218,16 @@ abstract class PlaybackController(
     /** Where the previous source was left, when the current video was too short to carry on from there. */
     private var leftPositionMs: Long? = null
 
-    private class Resume(val oldDurationMs: Long, val positionMs: Long)
+    /**
+     * Set while the video on screen is not taken for the title, being too short to hold the place reached:
+     * nothing it shows is saved, so that a placeholder never overwrites that place.
+     */
+    private var doubted: Resume? = null
+
+    private class Resume(val oldDurationMs: Long, val positionMs: Long, val left: StreamSource?) {
+        /** Less than half as long as the video left: a placeholder or an extract, never the title. */
+        fun isFarShorter(durationMs: Long) = durationMs < maxOf(oldDurationMs, positionMs) / 2
+    }
 
     // ------------------------------------------------------------ the native player
 
@@ -427,12 +436,26 @@ abstract class PlaybackController(
     /** Relative seek; never jumps to 0 when the duration is still unknown. */
     fun seekBy(deltaMs: Long) {
         val position = nativePositionMs ?: return
-        jumpTo(PlaybackFormatting.seekTarget(position, deltaMs, nativeDurationMs ?: 0L))
+        viewerSeek(PlaybackFormatting.seekTarget(position, deltaMs, nativeDurationMs ?: 0L))
     }
 
     fun seekTo(positionMs: Long) {
         val duration = nativeDurationMs ?: return
-        jumpTo(PlaybackFormatting.seekTarget(0L, positionMs, duration))
+        viewerSeek(PlaybackFormatting.seekTarget(0L, positionMs, duration))
+    }
+
+    /** The viewer moved in the video: a shorter one is thereby accepted. */
+    protected fun viewerSeek(targetMs: Long) {
+        nativeDurationMs?.let(::accept)
+        jumpTo(targetMs)
+    }
+
+    /** The video on screen is the title after all, unless it is far too short to be. */
+    private fun accept(durationMs: Long) {
+        val doubt = doubted ?: return
+        if (!PlaybackFormatting.isKnownDuration(durationMs) || doubt.isFarShorter(durationMs)) return
+        doubted = null
+        knownDurationMs = durationMs
     }
 
     /** Moves the native player and shows the new position without waiting for the next tick. */
@@ -643,7 +666,7 @@ abstract class PlaybackController(
         saveProgress(forced = true)
         val play = nativePlayWhenReady ?: true
         val leaving = pageOf(current) ?: current
-        val position = positionMs ?: lastPositionMs
+        val position = positionMs ?: doubted?.positionMs ?: lastPositionMs
         // The viewer's choice is never skipped behind their back.
         val next = SourceFallback.switchTo(leaving, source, position).copy(auto = false)
         // A source that failed is not somewhere to go back to, when there is an earlier one.
@@ -718,12 +741,13 @@ abstract class PlaybackController(
                     triedSources = result.tried
                     // The search may have added sources meanwhile.
                     val latest = _state.value.request ?: request
-                    val next = SourceFallback.switchTo(pageOf(latest) ?: latest, result.source, lastPositionMs)
+                    val position = doubted?.positionMs ?: lastPositionMs
+                    val next = SourceFallback.switchTo(pageOf(latest) ?: latest, result.source, position)
                     capturedFrom = null
                     sessions.replace(sessionKey, next)
                     // This job ends here: load() must not cancel it.
                     fallbackJob = null
-                    load(next, lastPositionMs, resetTries = false)
+                    load(next, position, resetTries = false)
                     if (result.source.providerId != request.source.providerId) {
                         announceProvider(result.source.providerId)
                     }
@@ -858,6 +882,7 @@ abstract class PlaybackController(
         knownDurationMs = 0L
         resumeCheck = null
         leftPositionMs = null
+        doubted = null
         _state.update { it.copy(searchingSources = false, previousSource = null) }
     }
 
@@ -869,21 +894,26 @@ abstract class PlaybackController(
         val check = resumeCheck ?: return false
         if (!PlaybackFormatting.isKnownDuration(durationMs)) return false
         resumeCheck = null
-        return when (ResumeCheck.check(check.oldDurationMs, durationMs, check.positionMs)) {
-            ResumeVerdict.SAME -> false
-            ResumeVerdict.DIFFERENT_LENGTH -> {
-                showNotice(AppStrings.get(Texts.player_other_length))
-                false
-            }
-            ResumeVerdict.BEYOND_END -> {
-                showNotice(AppStrings.get(Texts.player_beyond_end))
-                leftPositionMs = check.positionMs
-                lastPositionMs = 0L
-                // A web page starts where it can by itself: only the native player is to be moved.
-                if (nativePositionMs != null) jumpTo(0L)
-                true
-            }
+        val verdict = ResumeCheck.check(check.oldDurationMs, durationMs, check.positionMs)
+        val farShorter = check.isFarShorter(durationMs)
+        if (verdict == ResumeVerdict.SAME && !farShorter) return false
+        val beyondEnd = verdict == ResumeVerdict.BEYOND_END
+        showNotice(AppStrings.get(if (beyondEnd) Texts.player_beyond_end else Texts.player_other_length))
+        if (!beyondEnd && !farShorter) return false
+        doubted = check
+        leftPositionMs = check.positionMs
+        // Too short to be the title: the source is held to have failed.
+        if (farShorter && isValidated()) _state.value.request?.let { recordFailure(it.source) }
+        // The way back, also after a change the player decided by itself.
+        _state.update { state ->
+            val left = check.left?.takeUnless { it.sameAs(state.request!!.source) }
+            state.copy(previousSource = state.previousSource ?: left)
         }
+        if (!beyondEnd) return false
+        lastPositionMs = 0L
+        // A web page starts where it can by itself: only the native player is to be moved.
+        if (nativePositionMs != null) jumpTo(0L)
+        return true
     }
 
     /** For web embeds: report that the embedded page failed (timeout, crash). */
@@ -925,6 +955,7 @@ abstract class PlaybackController(
     fun recordEmbedSuccess() {
         val request = _state.value.request ?: return
         if (request.source.kind != StreamKind.WEB_EMBED) return
+        if (doubted?.isFarShorter(lastDurationMs) == true) return
         startedSources += startedKey(request)
         sourceMemory.recordSuccess(request.source)
     }
@@ -942,7 +973,9 @@ abstract class PlaybackController(
         checkResume(playback.durationMs)
         lastPositionMs = playback.positionMs.coerceAtLeast(0L)
         lastDurationMs = playback.durationMs
-        knownDurationMs = playback.durationMs
+        // A page does not say how long it has played: a minute into the video stands for it.
+        if (lastPositionMs >= ACCEPTED_AFTER_MS) accept(playback.durationMs)
+        if (doubted == null) knownDurationMs = playback.durationMs
         if (savePolicy.shouldSaveOnTick(clock(), playback.isPlaying, lastPositionMs, lastDurationMs)) {
             saveProgress(forced = false)
         }
@@ -1007,7 +1040,10 @@ abstract class PlaybackController(
             forgetEpisode()
             episodeId = request.episode?.id
         } else if (_state.value.request?.source?.key != request.source.key) {
-            resumeCheck = Resume(knownDurationMs, startPositionMs)
+            val left = _state.value.request?.let { (pageOf(it) ?: it).source }
+            resumeCheck = Resume(knownDurationMs, startPositionMs, left)
+            leftPositionMs = null
+            doubted = null
         }
         if (resetTries) triedSources = emptySet()
         savePolicy.reset()
@@ -1112,7 +1148,8 @@ abstract class PlaybackController(
                 if (healthy && playing) {
                     playedMs += TICK_MS
                     if (playedMs >= PlaybackRecovery.RECOVERED_AFTER_MS) recoveryAttempts = 0
-                    if (!successRecorded && playedMs >= SUCCESS_AFTER_MS) {
+                    if (playedMs >= ACCEPTED_AFTER_MS) accept(duration)
+                    if (!successRecorded && playedMs >= SUCCESS_AFTER_MS && doubted?.isFarShorter(duration) != true) {
                         successRecorded = true
                         _state.value.request?.source?.let { source ->
                             sourceMemory.recordSuccess(source)
@@ -1124,7 +1161,7 @@ abstract class PlaybackController(
                     lastPositionMs = position
                     if (PlaybackFormatting.isKnownDuration(duration)) {
                         lastDurationMs = duration
-                        knownDurationMs = duration
+                        if (doubted == null) knownDurationMs = duration
                     }
                     _state.update { it.copy(positionMs = position, durationMs = duration.coerceAtLeast(0L)) }
                     if (savePolicy.shouldSaveOnTick(clock(), playing, position, duration)) {
@@ -1137,6 +1174,8 @@ abstract class PlaybackController(
     }
 
     private fun onEnded() {
+        // The end of a placeholder finishes nothing: no progress, no next episode.
+        if (doubted != null) return
         val duration = nativeDurationMs ?: 0L
         if (PlaybackFormatting.isKnownDuration(duration)) {
             lastPositionMs = duration
@@ -1195,7 +1234,7 @@ abstract class PlaybackController(
      * the screen (and this view model) goes away right after.
      */
     private fun saveProgress(forced: Boolean) {
-        if (handedOver) return
+        if (handedOver || doubted != null) return
         val request = _state.value.request ?: return
         // A web page's position is only known once its video reported one (see [reportEmbedPosition]):
         // until then the duration is unknown and nothing is saved.
@@ -1239,6 +1278,9 @@ abstract class PlaybackController(
 
         /** "Lecture auto" gives a source this long to show a picture before moving on. */
         const val AUTO_START_TIMEOUT_MS = 15_000L
+
+        /** A shorter video played this long is accepted by the viewer, and saved from then on. */
+        private const val ACCEPTED_AFTER_MS = 60_000L
 
         /** Playing this long counts as "this source works". */
         private const val SUCCESS_AFTER_MS = 10_000L

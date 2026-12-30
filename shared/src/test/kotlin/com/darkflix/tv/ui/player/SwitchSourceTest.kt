@@ -3,6 +3,8 @@ package com.darkflix.tv.ui.player
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.SettingsFile
 import com.darkflix.tv.core.Texts
+import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.playback.EpisodeDirection
@@ -30,6 +32,7 @@ import com.darkflix.tv.ui.testLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -59,8 +62,11 @@ class SwitchSourceTest {
 
     private class RecordingMemory : SourceMemory {
         val failures = mutableListOf<String>()
+        val successes = mutableListOf<String>()
         override fun score(source: StreamSource) = 0
-        override fun recordSuccess(source: StreamSource) = Unit
+        override fun recordSuccess(source: StreamSource) {
+            successes += source.id
+        }
         override fun recordFailure(source: StreamSource) {
             failures += source.id
         }
@@ -73,8 +79,9 @@ class SwitchSourceTest {
         scope: CoroutineScope,
         memory: SourceMemory,
         online: () -> Boolean,
+        library: LibraryRepository,
     ) : PlaybackController(
-        key, sessions, manager, testLibrary(), PlayerPreferences(NoSettings()), scope, null, { 0L },
+        key, sessions, manager, library, PlayerPreferences(NoSettings()), scope, null, { 0L },
         memory, online, online,
     ) {
         val loaded = mutableListOf<Pair<StreamSource, Long>>()
@@ -125,6 +132,7 @@ class SwitchSourceTest {
     private val movie = Media(id = "test:movie", title = "Film", type = MediaType.MOVIE)
     private val sessions = PlaybackSessionStore()
     private val memory = RecordingMemory()
+    private val library = testLibrary()
     private var online = true
     private lateinit var key: String
 
@@ -140,7 +148,7 @@ class SwitchSourceTest {
             workContext = EmptyCoroutineContext,
         )
         key = sessions.put(request)
-        val controller = FakeController(key, sessions, manager, backgroundScope, memory, { online })
+        val controller = FakeController(key, sessions, manager, backgroundScope, memory, { online }, library)
         controller.attach()
         runCurrent()
         try {
@@ -672,5 +680,143 @@ class SwitchSourceTest {
         runCurrent()
         assertEquals("one", controller.playing())
         assertEquals(1_800_000L, controller.loaded.last().second)
+    }
+
+    // ------------------------------------------------------------ a video that is not taken for the title
+
+    private fun TestScope.saved(): WatchProgress? {
+        var progress: WatchProgress? = null
+        backgroundScope.launch { progress = library.progress(movie.id, null, null) }
+        runCurrent()
+        return progress
+    }
+
+    /** The app is left: the position is saved, if there is one to save. */
+    private fun TestScope.saveNow(controller: FakeController) {
+        controller.onStop()
+        controller.onStart()
+        runCurrent()
+    }
+
+    private fun TestScope.watch(controller: FakeController, positionMs: Long, forMs: Long = 600) {
+        controller.position = positionMs
+        advanceTimeBy(forMs)
+        runCurrent()
+    }
+
+    @Test
+    fun `a placeholder never overwrites the place reached, nor finishes the title`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+        controller.ready(30_000L)
+
+        watch(controller, 20_000L, forMs = 90_000)
+        saveNow(controller)
+        controller.ready(30_000L, ended = true)
+        runCurrent()
+
+        assertEquals(1_800_000L, saved()?.positionMs)
+        assertEquals(false, saved()?.completed)
+        // It is a dead source, not one that works.
+        assertEquals(listOf("two"), memory.failures)
+        assertTrue("two" !in memory.successes)
+    }
+
+    @Test
+    fun `a placeholder reached near the start does not finish the title either`() = play { controller ->
+        watchThenSwitch(controller, 10_000L)
+
+        controller.ready(30_000L, ended = true)
+        runCurrent()
+
+        assertEquals(10_000L, saved()?.positionMs)
+        assertEquals(false, saved()?.completed)
+    }
+
+    @Test
+    fun `another source picked after a placeholder carries on from the place reached`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+        controller.ready(30_000L)
+        watch(controller, 20_000L)
+
+        controller.switchSource(sessions.get(key)!!.alternatives.single())
+        runCurrent()
+
+        assertEquals(1_800_000L, controller.loaded.last().second)
+    }
+
+    @Test
+    fun `a shorter video is taken for the title once it has been watched for a minute`() = play { controller ->
+        watchThenSwitch(controller, 3_000_000L)
+        controller.ready(2_700_000L)
+
+        watch(controller, 20_000L, forMs = 30_000)
+        saveNow(controller)
+        assertEquals(3_000_000L, saved()?.positionMs)
+
+        watch(controller, 70_000L, forMs = 31_000)
+        saveNow(controller)
+        assertEquals(70_000L, saved()?.positionMs)
+    }
+
+    @Test
+    fun `a shorter video is taken for the title once the viewer seeks in it`() = play { controller ->
+        watchThenSwitch(controller, 3_000_000L)
+        controller.ready(2_700_000L)
+        watch(controller, 5_000L)
+
+        controller.seekTo(600_000L)
+        advanceTimeBy(600)
+        saveNow(controller)
+
+        assertEquals(600_000L, saved()?.positionMs)
+    }
+
+    @Test
+    fun `seeking in a video far too short changes nothing`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+        controller.ready(600_000L)
+        watch(controller, 5_000L)
+
+        controller.seekTo(300_000L)
+        watch(controller, 300_000L, forMs = 90_000)
+        saveNow(controller)
+
+        assertEquals(1_800_000L, saved()?.positionMs)
+    }
+
+    @Test
+    fun `a placeholder reached by the player itself offers the way back to the place left`() = play { controller ->
+        controller.ready(3_600_000L)
+        watch(controller, 1_800_000L)
+        controller.fail()
+        runCurrent()
+        assertEquals("two", controller.playing())
+
+        controller.ready(30_000L)
+        assertEquals("one", controller.state.value.previousSource?.id)
+
+        controller.switchBack()
+        runCurrent()
+        assertEquals("one", controller.playing())
+        assertEquals(1_800_000L, controller.loaded.last().second)
+    }
+
+    @Test
+    fun `no next episode is counted down at the end of a placeholder`() {
+        val episodes = listOf(episode(1), episode(2))
+        val show = series("a", seasons = listOf(season(1, episodes)))
+        play(
+            PlaybackRequest(show, season(1, episodes), episodes[0], first, alternatives = listOf(second)),
+            FakeStreamProvider("a"),
+        ) { controller ->
+            watchThenSwitch(controller, 1_800_000L)
+
+            controller.ready(30_000L)
+            controller.ready(30_000L, ended = true)
+            runCurrent()
+
+            assertEquals(true, controller.state.value.hasNext)
+            assertNull(controller.state.value.countdownSeconds)
+        }
     }
 }
