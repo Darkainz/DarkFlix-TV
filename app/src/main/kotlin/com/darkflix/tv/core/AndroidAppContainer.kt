@@ -131,6 +131,7 @@ class AndroidAppContainer(context: Context) : AppContainer {
         repository = downloads,
         applicationScope = applicationScope,
         httpClient = httpClient,
+        onSubtitlesMissing = { notices.show(AppStrings.get(Texts.download_subtitles_missing)) },
         json = json,
     )
 

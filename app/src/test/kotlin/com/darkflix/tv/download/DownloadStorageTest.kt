@@ -22,6 +22,17 @@ class DownloadStorageTest {
         }
     }
 
+    /** targetSdk 36: without these the service cannot run in the foreground. */
+    @Test
+    fun `the download service is declared as a data sync foreground service`() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        val service = Regex("""<service[^>]*DarkFlixDownloadService[^>]*>""").find(manifest)!!.value
+        assertTrue("android:foregroundServiceType=\"dataSync\"" in service)
+        for (name in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS")) {
+            assertTrue(name, "android.permission.$name\"" in manifest)
+        }
+    }
+
     @Test
     fun `a full or unwritable disk is told apart from a cut connection`() {
         assertTrue(isStorageFailure(IOException("write failed: ENOSPC (No space left on device)")))

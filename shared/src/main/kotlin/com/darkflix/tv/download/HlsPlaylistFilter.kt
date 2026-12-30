@@ -1,5 +1,6 @@
 package com.darkflix.tv.download
 
+import com.darkflix.tv.playback.SourceRanking
 import com.darkflix.tv.playback.VidzyToken
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -92,28 +93,36 @@ object HlsPlaylistFilter {
         }
     }
 
-    private fun choose(variants: List<Variant>, targetHeight: Int?): List<Variant> {
-        val known = variants.filter { it.height > 0 }
-        if (targetHeight == null || targetHeight <= 0) {
-            // BEST: one variant at the highest known height (all variants only when none is known).
-            val best = known.maxOfOrNull { it.height } ?: return variants
-            return listOf(bestOf(variants.filter { it.height == best }))
-        }
-        val exact = variants.filter { it.height == targetHeight }
-        if (exact.isNotEmpty()) return listOf(bestOf(exact))
-        val below = known.filter { it.height < targetHeight }.maxOfOrNull { it.height }
-        if (below != null) return listOf(bestOf(variants.filter { it.height == below }))
-        val above = known.filter { it.height > targetHeight }.minOfOrNull { it.height }
-        if (above != null) return listOf(bestOf(variants.filter { it.height == above }))
-        return variants
+    private fun choose(variants: List<Variant>, targetHeight: Int?): List<Variant> =
+        chooseByHeight(variants, targetHeight, { it.height }, ::bandwidthOf)?.let(::listOf) ?: variants
+
+    /**
+     * The one of [variants] to keep: at [targetHeight] (the highest when null), else the closest below, then
+     * above; the best bitrate among equals. Null when no height is known.
+     */
+    internal fun <T> chooseByHeight(
+        variants: List<T>,
+        targetHeight: Int?,
+        height: (T) -> Int,
+        bandwidth: (T) -> Long,
+    ): T? {
+        val heights = variants.map(height).filter { it > 0 }
+        val chosen = if (targetHeight == null || targetHeight <= 0) {
+            heights.maxOrNull()
+        } else {
+            heights.filter { it <= targetHeight }.maxOrNull() ?: heights.minOrNull()
+        } ?: return null
+        return variants.filter { height(it) == chosen }.maxByOrNull(bandwidth)
     }
 
-    private fun bestOf(candidates: List<Variant>): Variant = candidates.maxByOrNull { variant ->
+    private fun bandwidthOf(variant: Variant): Long =
         BANDWIDTH.find(variant.tags.first())?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-    } ?: candidates.first()
 
-    private fun heightOf(streamInf: String): Int =
-        RESOLUTION.find(streamInf)?.groupValues?.get(2)?.toIntOrNull() ?: 0
+    /** The height the dialog offered for this variant (see [ManifestParsing]): a wide picture counts by its width. */
+    private fun heightOf(streamInf: String): Int {
+        val (width, height) = RESOLUTION.find(streamInf)?.destructured ?: return 0
+        return SourceRanking.pictureHeight(width.toIntOrNull() ?: 0, height.toIntOrNull() ?: 0)
+    }
 
     private data class Variant(val tags: List<String>, val uri: String, val height: Int)
 }

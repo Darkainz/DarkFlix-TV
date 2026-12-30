@@ -345,12 +345,10 @@ class WebViewEmbedCaptureBridge(
                                 if (!resp.isSuccessful) null else readCapped(resp)?.let { text ->
                                     val direct = classify(candidate.copy(headers = effectiveHeaders), text)
                                     if (direct != null || depth >= 1) direct else {
-                                        val inner = EMBEDDED_M3U8.find(text)?.value
-                                            ?.replace("\\/", "/")
-                                            ?.takeIf { it.startsWith("https://") && it != candidate.url }
+                                        val inner = EmbedRequestCollector.nestedPlaylistUrl(text, candidate.url)
                                         if (inner != null) {
                                             ioScope.launch {
-                                                val nested = verifyManifest(candidate.copy(url = inner, kindHint = StreamKind.HLS, headers = effectiveHeaders), depth + 1)
+                                                val nested = verifyManifest(candidate.copy(url = inner, kindHint = StreamKind.HLS, headers = candidate.headers), depth + 1)
                                                 if (continuation.isActive) continuation.resume(nested)
                                             }
                                             return@let null
@@ -455,7 +453,6 @@ class WebViewEmbedCaptureBridge(
         private const val MAX_MANIFEST_BYTES = 512L * 1024L
         private const val TAG = "DarkFlixCapture"
         private val DASH_ROOT = Regex("""<(?:[A-Za-z0-9_]+:)?MPD(?:\s|>)""")
-        private val EMBEDDED_M3U8 = Regex("""https?:\\?/\\?/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?""")
         private val MUTE_MEDIA_SCRIPT = """
             (() => {
               const mute = () => document.querySelectorAll('video,audio').forEach(v => {

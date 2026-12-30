@@ -2,6 +2,7 @@ package com.darkflix.tv.download
 
 import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.SourceRanking
+import com.darkflix.tv.playback.StreamCookies
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +73,7 @@ class HttpStreamProbe(
                     .url(url)
                     .apply { headers.forEach { (name, value) -> header(name, value) } }
                     .build()
-                client.newCall(request).execute().use { response ->
+                StreamCookies.client(client, url, headers).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val body = response.body ?: return@use null
                     val source = body.source()
@@ -284,10 +285,10 @@ object ManifestParsing {
         return result
     }
 
-    private fun secureFactory(): DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply {
+    internal fun secureFactory(): DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = false
-        isXIncludeAware = false
-        setExpandEntityReferences(false)
+        runCatching { isXIncludeAware = false }
+        runCatching { setExpandEntityReferences(false) }
         runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
         runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
         runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }

@@ -39,4 +39,19 @@ class HlsDownloadPlaylistTest {
             HlsPlaylistFilter.rewriteForDownload(segment, "https://u14.vidzy.org/hls/abc/seg-1.ts?s=sig&e=1", 720),
         )
     }
+
+    /** The dialog offers 1280x534 as "720p" (see ManifestParsing): the download must keep that variant. */
+    @Test
+    fun `a wide picture is chosen by the height the dialog offered`() {
+        val text = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=3000,RESOLUTION=1280x534
+            wide720.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=960x540
+            sd.m3u8
+        """.trimIndent()
+        val kept = HlsPlaylistFilter.selectVariant(text, 720)!!
+        assertTrue("wide720.m3u8" in kept)
+        assertTrue("sd.m3u8" !in kept)
+    }
 }

@@ -242,7 +242,8 @@ class PlayerViewModel internal constructor(
             TrackPreferencePlan.from(preferences.settings.value).let { if (anyQuality) it.copy(maxVideoHeight = null) else it },
         )
         player.playbackParameters = PlaybackParameters(state.value.speed)
-        player.setMediaSource(engine.createMediaSource(source, streamClient), positionMs)
+        val offline = state.value.request?.offline == true
+        player.setMediaSource(engine.createMediaSource(source, streamClient, offline), positionMs)
         player.prepare()
         player.playWhenReady = playNow
     }
@@ -542,7 +543,7 @@ class PlayerViewModel internal constructor(
                 TrackPreferencePlan.from(preferences.settings.value),
             )
         player.playbackParameters = playbackParameters
-        player.setMediaSource(engine.createMediaSource(request.source, streamClient), position)
+        player.setMediaSource(engine.createMediaSource(request.source, streamClient, request.offline), position)
         player.prepare()
         player.playWhenReady = playWhenReady
         _state.update { it.copy(positionMs = position, error = null, isBuffering = true) }

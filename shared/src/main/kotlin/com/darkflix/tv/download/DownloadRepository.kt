@@ -626,7 +626,7 @@ class DownloadRepository(
         )
         dao.upsert(entity)
         discardReplaced(existing?.let { decodePayload(it.payload) }, payload, id)
-        engine.enqueue(DownloadTask(id, resolved.url, resolved.kind, resolved.headers, candidate.height.takeIf { it > 0 }))
+        engine.enqueue(payload.toDownloadTask(id).copy(height = candidate.height.takeIf { it > 0 }))
         return EnqueueResult.Queued(id)
     }
 
@@ -811,6 +811,7 @@ class DownloadRepository(
         kind = source.kind,
         headers = source.headers,
         height = SourceMetadataParser.qualityInfo(source.qualityLabel).height,
+        subtitles = source.subtitles.map { it.url }.filter { StreamMedia.isAllowedUrl(it, StreamKind.PROGRESSIVE) },
     )
 
     // ------------------------------------------------------------ engine callbacks

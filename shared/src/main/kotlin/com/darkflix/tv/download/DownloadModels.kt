@@ -316,6 +316,8 @@ data class DownloadTask(
     val headers: Map<String, String> = emptyMap(),
     /** Real height chosen for the download, used to keep only that variant of an HLS master playlist. */
     val height: Int? = null,
+    /** External subtitle files kept with the stream. */
+    val subtitles: List<String> = emptyList(),
 )
 
 /** Platform side that fetches the bytes: Media3 on Android, a no-op on platforms without downloads. */

@@ -21,12 +21,14 @@ import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
+import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.offline.DownloaderFactory
 import androidx.media3.exoplayer.scheduler.Requirements
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.playback.ImageUnframingDataSource
+import com.darkflix.tv.playback.StreamCookies
 import com.darkflix.tv.playback.StreamMedia
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +65,8 @@ internal class Media3DownloadEngine(
     private val repository: DownloadRepository,
     private val applicationScope: CoroutineScope,
     httpClient: OkHttpClient,
+    /** Told when a download completed without one of its subtitle files. */
+    private val onSubtitlesMissing: () -> Unit = {},
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) : DownloadEngine, DownloadManager.Listener {
 
@@ -97,19 +101,19 @@ internal class Media3DownloadEngine(
     private data class RequestData(
         val headers: Map<String, String> = emptyMap(),
         val height: Int? = null,
+        val subtitles: List<String> = emptyList(),
     )
 
-    private val downloadManager: DownloadManager = DownloadManager(
+    /** Also the manager of [DarkFlixDownloadService]. */
+    val downloadManager: DownloadManager = DownloadManager(
         appContext,
         DefaultDownloadIndex(databaseProvider),
         DownloaderFactory { request -> createDownloader(request) },
     ).apply {
-        // No Media3 requirement: on recent Android versions its network/storage checks can stay
-        // unmet and leave every queued download stuck in "En attente". The repository already checks
-        // that the device is online before queueing a download, and bytes only move over the network.
-        setRequirements(Requirements(0))
-        // A DownloadManager used directly (without a DownloadService) starts paused: without this
-        // call every queued download stays in STATE_QUEUED forever, downloading zero bytes.
+        // Downloads wait while the network is away and start again when it returns.
+        requirements = Requirements(Requirements.NETWORK)
+        // A DownloadManager starts paused: without this call, until the service exists, every queued
+        // download stays in STATE_QUEUED forever, downloading zero bytes.
         resumeDownloads()
         addListener(this@Media3DownloadEngine)
     }
@@ -129,9 +133,10 @@ internal class Media3DownloadEngine(
             pendingRetries.remove(task.id)?.cancel()
             val request = DownloadRequest.Builder(task.id, Uri.parse(task.url))
                 .setMimeType(StreamMedia.mimeTypeFor(task.kind))
-                .setData(encodeRequestData(RequestData(task.headers, task.height)))
+                .setData(encodeRequestData(RequestData(task.headers, task.height, task.subtitles)))
                 .build()
             downloadManager.addDownload(request)
+            keepInForeground()
         }
     }
 
@@ -152,7 +157,23 @@ internal class Media3DownloadEngine(
     }
 
     override fun resume(id: String) {
-        onMain { downloadManager.setStopReason(id, Download.STOP_REASON_NONE) }
+        onMain {
+            downloadManager.setStopReason(id, Download.STOP_REASON_NONE)
+            keepInForeground()
+        }
+    }
+
+    /**
+     * Starts [DarkFlixDownloadService], which keeps the process alive and shows the progress while
+     * downloads run; it stops itself once they are done.
+     */
+    private fun keepInForeground() {
+        try {
+            DownloadService.startForeground(appContext, DarkFlixDownloadService::class.java)
+        } catch (error: IllegalStateException) {
+            // Android refuses a start from the background: the download still runs while the app lives.
+            Log.w(TAG, "foreground service refused: ${error.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -167,16 +188,18 @@ internal class Media3DownloadEngine(
 
     private fun createDownloader(request: DownloadRequest): Downloader {
         val data = decodeRequestData(request.data)
-        val httpFactory = OkHttpDataSource.Factory(streamClient)
+        val client = StreamCookies.client(streamClient, request.uri.toString(), data.headers)
+        val httpFactory = OkHttpDataSource.Factory(client)
             .setDefaultRequestProperties(data.headers)
-        val hls = StreamMedia.MIME_HLS.equals(request.mimeType, ignoreCase = true)
-        val upstream: DataSource.Factory = if (hls) {
-            DataSource.Factory {
-                // Unframe segments like the player, then keep only the chosen variant of a master playlist.
-                HlsMasterFilterDataSource(ImageUnframingDataSource(httpFactory.createDataSource()), data.height)
+        // Only the chosen variant of a manifest is kept; HLS segments are unframed like in the player.
+        val upstream: DataSource.Factory = when {
+            StreamMedia.MIME_HLS.equals(request.mimeType, ignoreCase = true) -> DataSource.Factory {
+                ManifestFilterDataSource(ImageUnframingDataSource(httpFactory.createDataSource()), data.height)
             }
-        } else {
-            httpFactory
+            StreamMedia.MIME_DASH.equals(request.mimeType, ignoreCase = true) -> DataSource.Factory {
+                ManifestFilterDataSource(httpFactory.createDataSource(), data.height, dash = true)
+            }
+            else -> httpFactory
         }
         val cacheFactory = CacheDataSource.Factory()
             .setCache(cache)
@@ -186,7 +209,9 @@ internal class Media3DownloadEngine(
                     .setCache(cache)
                     .setFragmentSize(CACHE_FRAGMENT_BYTES),
             )
-        return DefaultDownloaderFactory(cacheFactory, downloadExecutor).createDownloader(request)
+        val video = DefaultDownloaderFactory(cacheFactory, downloadExecutor).createDownloader(request)
+        if (data.subtitles.isEmpty()) return video
+        return SubtitledDownloader(video, data.subtitles, cache, cacheFactory, onSubtitlesMissing)
     }
 
     private fun encodeRequestData(data: RequestData): ByteArray = try {
@@ -360,6 +385,11 @@ internal class Media3DownloadEngine(
                     val tasks = repository.activeTasks().filter { it.id !in known }
                     Log.i(TAG, "sync requeue=${tasks.size}")
                     if (tasks.isNotEmpty()) onMain { tasks.forEach { enqueue(it) } }
+                    // Downloads left running by the previous process get their service back.
+                    val running = snapshots.any {
+                        it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING
+                    }
+                    if (running) onMain { keepInForeground() }
                 } catch (error: Exception) {
                     Log.w(TAG, "Download sync failed: ${error.javaClass.simpleName}: ${error.message}")
                 }

@@ -573,6 +573,7 @@
     <string name="download_select">Sélectionner</string>
     <string name="download_select_cancel">Annuler la sélection</string>
     <string name="download_selected">Télécharger (%1$d)</string>
+    <string name="download_subtitles_missing">Sous-titres non téléchargés : cette vidéo se lira hors ligne sans eux.</string>
     <string name="download_queued">Ajouté aux téléchargements</string>
     <string name="download_already_present">Déjà téléchargé ou en cours</string>
     <string name="download_failed_generic">Le téléchargement a échoué.</string>

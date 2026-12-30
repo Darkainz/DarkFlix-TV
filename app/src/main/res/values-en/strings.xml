@@ -572,6 +572,7 @@
     <string name="download_select">Select</string>
     <string name="download_select_cancel">Cancel selection</string>
     <string name="download_selected">Download (%1$d)</string>
+    <string name="download_subtitles_missing">Subtitles not downloaded: this video will play offline without them.</string>
     <string name="download_queued">Added to downloads</string>
     <string name="download_already_present">Already downloaded or in progress</string>
     <string name="download_failed_generic">The download failed.</string>

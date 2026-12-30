@@ -139,6 +139,19 @@ class PlayerViewModelHandoverTest {
     private fun playing(vm: PlayerViewModel) = vm.state.value.request?.source?.id
 
     @Test
+    fun `only the playback of a download reads the download cache`() = runTest(dispatcher) {
+        newViewModel(entryStore(), onEpisodeChanged = null).attach()
+        val downloaded = sessions.put(
+            PlaybackRequest(media, season(1, episodes), episode(1), source("a", "vf-1"), offline = true),
+        )
+        newViewModel(entryStore(), key = downloaded, onEpisodeChanged = null).attach()
+        runCurrent()
+
+        assertEquals(listOf(false, true), engine.offline)
+        clearAll()
+    }
+
+    @Test
     fun `lecture auto moves on when the source shows nothing in time`() = runTest(dispatcher) {
         val vm = newViewModel(entryStore(), key = autoSession(), onEpisodeChanged = null)
         vm.attach()
@@ -1146,7 +1159,13 @@ private class FakeEngine : PlayerEngine {
 
     override fun supportsVideoEffects(): Boolean = videoEffectsSupported
 
-    override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource =
+    /** The `offline` of every media source asked for. */
+    val offline = mutableListOf<Boolean>()
+
+    override fun createMediaSource(source: StreamSource, client: OkHttpClient, offline: Boolean): MediaSource =
+        also { this.offline += offline }.proxySource()
+
+    private fun proxySource(): MediaSource =
         Proxy.newProxyInstance(
             MediaSource::class.java.classLoader,
             arrayOf(MediaSource::class.java),

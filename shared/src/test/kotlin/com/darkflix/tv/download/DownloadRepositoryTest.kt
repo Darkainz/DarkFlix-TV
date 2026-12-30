@@ -93,6 +93,7 @@ class DownloadRepositoryTest {
         assertEquals("https://a.example/1080.m3u8?resolved", task.url)
         assertEquals(StreamKind.DASH, task.kind)
         assertEquals(mapOf("Referer" to "https://a.example"), task.headers)
+        assertEquals(listOf("https://a.example/fr.vtt"), task.subtitles)
 
         // The row is all the player needs: resolved URL, headers and subtitles, no provider call.
         repo.updateFromEngine(film.id, DownloadStatus.COMPLETED, 100L, 100L, null)
