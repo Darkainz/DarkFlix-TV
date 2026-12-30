@@ -530,28 +530,42 @@ class DesktopPlayerViewModelTest {
         }
     }
 
+    /** A slow connection is no quicker on the next source: the pick is a maximum, not that source's picture. */
     @Test
-    fun `a quality picked on one source is not asked of another, and is asked again when back on it`() {
-        container.playerPreferences.update { it.copy(maxVideoHeight = 480) }
+    fun `a quality picked in the player stays the maximum on another source, among its own pictures`() {
+        container.playerPreferences.update { it.copy(maxVideoHeight = 1080) }
         val other = source().copy(id = "two", label = "two", url = "https://test.example/two.m3u8")
         play(PlaybackRequest(movie, null, null, source(), alternatives = listOf(other))) { model ->
             relay.onQualities!!.invoke(listOf(1080, 720, 480))
             runCurrent()
             engine.positionMs = 1_000L
-            model.selectQuality(1080)
-            assertEquals(1080, relay.maxHeight)
+            model.selectQuality(480)
 
             model.switchSource(other)
             runCurrent()
 
             assertEquals(480, relay.maxHeight)
-            assertEquals(480, model.state.value.selectedQuality)
             assertTrue(model.state.value.qualities.isEmpty())
+            relay.onQualities!!.invoke(listOf(720, 360))
+            runCurrent()
+            assertEquals(360, model.state.value.selectedQuality)
+        }
+    }
 
-            model.switchSource(source())
+    @Test
+    fun `automatic picked in the player is not bounded again by the setting on another source`() {
+        container.playerPreferences.update { it.copy(maxVideoHeight = 480) }
+        val other = source().copy(id = "two", label = "two", url = "https://test.example/two.m3u8")
+        play(PlaybackRequest(movie, null, null, source(), alternatives = listOf(other))) { model ->
+            relay.onQualities!!.invoke(listOf(720, 360))
+            runCurrent()
+            engine.positionMs = 1_000L
+            model.selectQuality(null)
+
+            model.switchSource(other)
             runCurrent()
 
-            assertEquals(1080, relay.maxHeight)
+            assertNull(relay.maxHeight)
         }
     }
 

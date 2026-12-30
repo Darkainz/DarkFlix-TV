@@ -66,10 +66,12 @@ class DesktopPlayerViewModel(
     /** The stream has shown it can play: from then on, waiting for data is a stall, not a start. */
     private var started = false
 
-    /** The quality picked in the player, which the setting's maximum does not override; null is automatic. */
+    /**
+     * The quality picked in the player, null for automatic. For as long as the player is open it replaces the
+     * setting's maximum, on the next episodes and sources too: the relay picks among what each one offers.
+     */
     private var chosenQuality: Int? = null
-    /** Where [chosenQuality] was picked: another source offers other pictures and starts from the setting. */
-    private var chosenQualityOn: String? = null
+    private var qualityChosen = false
 
     private var chosenAudio: String? = null
     /** Where [chosenAudio] was picked: elsewhere the same name may be another language. */
@@ -199,7 +201,7 @@ class DesktopPlayerViewModel(
         val position = engine.positionMs ?: return
         if (height == state.value.selectedQuality) return
         chosenQuality = height
-        chosenQualityOn = placeOf(source)
+        qualityChosen = true
         _state.update { it.copy(selectedQuality = height) }
         reopen(source, position)
     }
@@ -276,7 +278,7 @@ class DesktopPlayerViewModel(
         relay.audioLanguage = preferences.settings.value.preferredAudioLanguage
         relay.maxHeight = when {
             anyQuality -> null
-            placeOf(source) == chosenQualityOn -> chosenQuality
+            qualityChosen -> chosenQuality
             else -> preferences.settings.value.maxVideoHeight
         }
         val address = if (!canPlay(source)) null else runCatching {
