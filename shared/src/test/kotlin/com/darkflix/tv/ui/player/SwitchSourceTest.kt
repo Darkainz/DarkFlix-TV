@@ -146,6 +146,8 @@ class SwitchSourceTest {
             providers = providers.toList(),
             settings = InMemoryProviderSettings(),
             cache = TwoLevelProviderCache(store = null),
+            // The lookups by title run on the test's clock too, not on real threads.
+            backgroundScope = backgroundScope,
             workContext = EmptyCoroutineContext,
         )
         key = sessions.put(request)
