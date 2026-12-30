@@ -1,9 +1,7 @@
 ---
 import '@fontsource-variable/inter/wght.css';
-import '@fontsource/cormorant-garamond/latin-600.css';
-import '@fontsource/cormorant-garamond/latin-700.css';
+import '@fontsource-variable/bricolage-grotesque/wght.css';
 import '../styles/base.css';
-import '../styles/sections.css';
 import { getImage } from 'astro:assets';
 import banner from '../../../docs/screenshots/banner.png';
 import { REPOSITORY_URL } from '../lib/releases';
@@ -43,7 +41,7 @@ const policy =
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#08070b" />
+    <meta name="theme-color" content="#000000" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
     <link rel="apple-touch-icon" href={`${base}icon.webp`} />

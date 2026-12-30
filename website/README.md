@@ -25,22 +25,21 @@ place de l'API GitHub.
 | Dossier | Contenu |
 | --- | --- |
 | `src/pages`, `src/layouts`, `src/components` | la page, section par section (Astro) |
-| `src/data/site.ts` | textes des fonctionnalités, des appareils et de la galerie |
-| `src/lib` | lecture des versions et choix du niveau de 3D, sans accès au DOM |
-| `src/scripts` | ce qui anime la page dans le navigateur |
-| `src/scene` | la scène three.js |
+| `src/data/site.ts` | textes et images |
+| `src/lib` | lecture des versions GitHub, sans accès au DOM |
+| `src/scripts` | l'écran qui change de forme, les boutons de téléchargement |
 | `src/assets/screens` | captures de l'application |
 | `tests` | tests unitaires et de navigateur |
 
-## Choix techniques
+## Choix
 
-- **Astro** produit du HTML complet : le site se lit et se télécharge sans JavaScript.
-- **TypeScript** pour la lecture des réponses de GitHub, qui viennent de l'extérieur.
-- **three.js** seul, chargé après la page, pour quatre écrans en volume. Pas de modèle 3D à télécharger.
-- Aucune bibliothèque d'interface ni d'animation.
+Une pièce noire, et la lumière vient des écrans. Un seul moment fort à l'ouverture (l'anneau du logo
+allume la télé) et un seul au défilement (le même écran devient télé, PC, tablette, téléphone). Ni 3D ni
+bibliothèque d'animation : du CSS et un petit script. Sans JavaScript, sur un écran très bas ou avec les
+animations réduites, les quatre appareils sont simplement empilés.
 
-Les licences de three.js et des deux polices sont publiées dans `public/licences.txt` : la compléter à chaque
-nouvelle dépendance envoyée au navigateur.
+Les licences des deux polices sont publiées dans `public/licences.txt` : la compléter à chaque nouvelle
+dépendance envoyée au navigateur.
 
 ## Versions et téléchargements
 
@@ -52,17 +51,11 @@ des versions et la page le dit.
 
 Si le nom d'un fichier publié change, mettre à jour `ASSET_NAMES` dans `src/lib/releases.ts`.
 
-## 3D
-
-Quatre niveaux, choisis selon l'appareil : `full`, `lite` (mobile, machine modeste), `still` (mouvement
-réduit) et `off` (pas de WebGL, économie de données), où une image fixe remplace la scène. Pour forcer un
-niveau : `?3d=full`, `?3d=lite`, `?3d=still` ou `?3d=off`.
-
 ## Captures
 
-Les images de `src/assets/screens` viennent de l'application réelle. Il manque le lecteur, les sources et
-la recherche sur télé et sur Windows : ces écrans sont montrés depuis un téléphone. Les affiches et images
-de films et de séries appartiennent à leurs ayants droit ; les vérifier avant toute mise en ligne.
+Les images de `src/assets/screens` viennent de l'application réelle. Les affiches et images de films et de
+séries appartiennent à leurs ayants droit ; les vérifier avant toute mise en ligne. Certains résumés y sont
+en anglais (catalogue sans jeton TMDB).
 
 ## Mise en ligne
 
@@ -73,3 +66,10 @@ Netlify, Vercel). Deux variables facultatives au moment de construire :
 - `SITE_BASE` : le sous-chemin, par exemple `/DarkFlix-TV/` sur GitHub Pages.
 
 Sans `SITE_URL`, aucune adresse n'est inventée et ces balises sont absentes.
+
+## Versions embarquées
+
+`npm run build` lance d’abord `scripts/snapshot.mjs`, qui écrit les dernières versions publiées dans `src/data/releases.json`.
+Les boutons portent ainsi le fichier, la version et la taille même si GitHub ne répond pas au visiteur. Si la requête échoue,
+le dernier instantané est conservé. Il faut reconstruire le site après chaque nouvelle version pour l’actualiser ;
+`GITHUB_TOKEN` évite la limite de requêtes anonymes.

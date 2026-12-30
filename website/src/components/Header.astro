@@ -1,29 +1,15 @@
 ---
 import { REPOSITORY_URL } from '../lib/releases';
 import Mark from './Mark.astro';
-
-const links = [
-  ['#fonctionnalites', 'Fonctionnalités'],
-  ['#appareils', 'Appareils'],
-  ['#versions', 'Versions'],
-  ['#galerie', 'Galerie'],
-  ['#installation', 'Installation'],
-  ['#faq', 'Questions'],
-];
 ---
 
-<header class="site-header">
-  <div class="wrap header-row">
-    <a class="brand" href="#accueil"><Mark /> <span>DarkFlix</span></a>
-    <button class="menu-button" type="button" aria-expanded="false" aria-controls="site-menu" data-menu-button hidden>
-      Menu
-    </button>
-    <nav id="site-menu" aria-label="Sections">
-      <ul>
-        {links.map(([href, label]) => <li><a href={href}>{label}</a></li>)}
-        <li><a href={REPOSITORY_URL} rel="noopener">GitHub</a></li>
-      </ul>
-    </nav>
-    <a class="button header-download" href="#telecharger">Télécharger</a>
-  </div>
+<header class="top">
+  <a class="brand" href="#accueil"><Mark /> <span>DarkFlix</span></a>
+  <nav aria-label="Sections">
+    <a href="#appareils">Appareils</a>
+    <a href="#installation">Installation</a>
+    <a href="#faq">Questions</a>
+    <a href={REPOSITORY_URL} rel="noopener">GitHub</a>
+  </nav>
+  <a class="pill" href="#telecharger">Télécharger</a>
 </header>

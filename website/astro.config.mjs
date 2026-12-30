@@ -6,5 +6,6 @@ export default defineConfig({
   site: process.env.SITE_URL || undefined,
   base: process.env.SITE_BASE || '/',
   build: { inlineStylesheets: 'never' },
-  vite: { build: { assetsInlineLimit: 0, chunkSizeWarningLimit: 700 } },
+  // The default CSS minifier folds animation-timeline into `animation`, which no browser accepts.
+  vite: { build: { cssMinify: false, assetsInlineLimit: 0, chunkSizeWarningLimit: 700 } },
 });

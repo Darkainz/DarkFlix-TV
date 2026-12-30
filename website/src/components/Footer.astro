@@ -5,8 +5,8 @@ import Mark from './Mark.astro';
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 ---
 
-<footer class="site-footer">
-  <div class="wrap">
+<footer class="foot">
+  <div class="column">
     <p class="brand"><Mark /> <span>DarkFlix</span></p>
     <ul>
       <li><a href="#telecharger">Télécharger</a></li>
@@ -17,7 +17,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
       <li><a href={`${base}licences.txt`}>Licences tierces</a></li>
     </ul>
     <p>
-      This product uses the TMDB API but is not endorsed or certified by TMDB. Les marques, affiches et images appartiennent à leurs
+      Les marques, affiches et images appartiennent à leurs
       propriétaires. Ce site ne dépose aucun cookie et ne mesure pas l’audience ; votre navigateur interroge GitHub pour connaître la
       dernière version.
     </p>
