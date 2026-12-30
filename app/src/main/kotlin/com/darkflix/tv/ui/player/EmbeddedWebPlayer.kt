@@ -89,6 +89,13 @@ import com.darkflix.tv.ui.theme.Ember
 import com.darkflix.tv.ui.theme.Mist
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 
 /** Why an embedded page could not be shown. */
 enum class EmbedFailure(private val messageKey: TextKey) {
@@ -320,7 +327,15 @@ fun EmbeddedWebPlayer(
         currentOnVideoPlayed()
     }
 
-    Box(modifier.fillMaxSize().background(DfxBackground)) {
+    // Any touch of the page, its full-screen view included, seen before the page takes it.
+    var touches by remember { mutableIntStateOf(0) }
+    val watchTouches = if (!touchMode) Modifier else Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            touches++
+        }
+    }
+    Box(modifier.fillMaxSize().background(DfxBackground).then(watchTouches)) {
         // Once the renderer is gone (or the page refused), the WebView leaves the composition and is destroyed.
         if (allowed && failed != EmbedFailure.RENDERER_GONE) {
             AndroidView(
@@ -414,7 +429,7 @@ fun EmbeddedWebPlayer(
         if (!sourcesOpen) {
             if (touchMode) {
                 // At the side, halfway up: web players keep their own controls along the top and the bottom.
-                SourcesButton(onOpenSources, Modifier.align(Alignment.CenterEnd))
+                FadingSourcesButton(touches, onOpenSources, Modifier.align(Alignment.CenterEnd))
             } else {
                 WebRemoteBar(remote, title, season, episode, Modifier.align(Alignment.BottomCenter))
                 if (pageLoaded) NoVideoHint(remote, Modifier.align(Alignment.TopCenter))
@@ -871,14 +886,30 @@ private fun WebRemoteBar(
     }
 }
 
-/** Touch screens: the sources button floating over the page, as a finger cannot reach DarkFlix's remote bar. */
+/**
+ * Touch screens: the sources button floating over the page, as a finger cannot reach DarkFlix's remote bar.
+ * It gets out of the way of the film after a few seconds; each new [touches] brings it back.
+ */
+@Composable
+internal fun FadingSourcesButton(touches: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    var visible by remember { mutableStateOf(true) }
+    LaunchedEffect(touches) {
+        visible = true
+        delay(SOURCES_BUTTON_MS)
+        visible = false
+    }
+    AnimatedVisibility(visible, modifier, enter = fadeIn(), exit = fadeOut()) { SourcesButton(onClick) }
+}
+
+private const val SOURCES_BUTTON_MS = 5_000L
+
 @Composable
 private fun SourcesButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val label = stringResource(R.string.sources)
     Box(
         modifier
             .padding(8.dp)
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .background(DfxBackground.copy(alpha = 0.6f))
             .clickable(onClick = onClick)
