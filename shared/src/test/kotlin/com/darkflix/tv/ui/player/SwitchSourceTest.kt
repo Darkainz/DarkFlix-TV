@@ -176,6 +176,15 @@ class SwitchSourceTest {
         runCurrent()
     }
 
+    // ------------------------------------------------------------ the session
+
+    @Test
+    fun `the session of the open player outlives any number of newer ones`() = play { controller ->
+        repeat(200) { sessions.put(request(first, emptyList())) }
+
+        assertEquals("one", sessions.get(key)?.source?.id)
+    }
+
     // ------------------------------------------------------------ the viewer's switch
 
     @Test

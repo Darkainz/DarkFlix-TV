@@ -5,7 +5,6 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.provider.StreamSource
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /** Everything the player needs to start: the title, the episode, the chosen source and where to start. */
 data class PlaybackRequest(
@@ -31,19 +30,36 @@ data class PlaybackRequest(
  * and sends the user back to the source picker.
  */
 class PlaybackSessionStore {
-    private val sessions = ConcurrentHashMap<String, PlaybackRequest>()
+    /** In the order the sessions were created, so that the oldest is the one forgotten. */
+    private val sessions = LinkedHashMap<String, PlaybackRequest>()
 
+    /** The session an open player uses: never forgotten. */
+    private var held: String? = null
+
+    @Synchronized
     fun put(request: PlaybackRequest): String {
         val key = UUID.randomUUID().toString()
         sessions[key] = request
-        if (sessions.size > MAX_SESSIONS) sessions.keys.firstOrNull()?.let(sessions::remove)
+        if (sessions.size > MAX_SESSIONS) sessions.keys.firstOrNull { it != held }?.let(sessions::remove)
         return key
     }
 
+    @Synchronized
     fun get(key: String): PlaybackRequest? = sessions[key]
 
+    @Synchronized
     fun replace(key: String, request: PlaybackRequest) {
         sessions[key] = request
+    }
+
+    @Synchronized
+    fun hold(key: String) {
+        held = key
+    }
+
+    @Synchronized
+    fun release(key: String) {
+        if (held == key) held = null
     }
 
     private companion object {

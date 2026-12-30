@@ -357,6 +357,7 @@ abstract class PlaybackController(
         if (attached || handedOver) return
         val request = _state.value.request ?: return
         attached = true
+        sessions.hold(sessionKey)
         load(request, lastPositionMs, resetTries = false)
     }
 
@@ -366,6 +367,7 @@ abstract class PlaybackController(
         attached = false
         saveProgress(forced = true)
         stopPlayback()
+        sessions.release(sessionKey)
     }
 
     private fun stopPlayback() {
