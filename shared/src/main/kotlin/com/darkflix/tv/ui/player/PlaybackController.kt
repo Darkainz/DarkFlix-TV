@@ -227,9 +227,24 @@ abstract class PlaybackController(
      */
     private var doubted: Resume? = null
 
-    private class Resume(val oldDurationMs: Long, val positionMs: Long, val left: StreamSource?) {
-        /** Less than half as long as the video left: a placeholder or an extract, never the title. */
-        fun isFarShorter(durationMs: Long) = durationMs < maxOf(oldDurationMs, positionMs) / 2
+    private class Resume(
+        val oldDurationMs: Long,
+        val positionMs: Long,
+        val left: StreamSource?,
+        /** The episode's or film's runtime, 0 when unknown. */
+        val runtimeMs: Long,
+    ) {
+        /**
+         * Too short to be the title: a placeholder or an extract. With a runtime, a video half as long is
+         * plausible, and so is one half as long as the video left, the runtime being sometimes an average.
+         * Without one, only the video left and the place reached tell.
+         */
+        fun isFarShorter(durationMs: Long) =
+            if (runtimeMs > 0L) {
+                durationMs < runtimeMs / 2 && (oldDurationMs <= 0L || durationMs < oldDurationMs / 2)
+            } else {
+                durationMs < maxOf(oldDurationMs, positionMs) / 2
+            }
     }
 
     // ------------------------------------------------------------ the native player
@@ -453,10 +468,14 @@ abstract class PlaybackController(
         jumpTo(targetMs)
     }
 
-    /** The video on screen is the title after all, unless it is far too short to be. */
+    /**
+     * The video on screen is the title after all. One far too short to be takes minutes of play: what the
+     * lengths were compared with may itself have been wrong.
+     */
     private fun accept(durationMs: Long) {
         val doubt = doubted ?: return
-        if (!PlaybackFormatting.isKnownDuration(durationMs) || doubt.isFarShorter(durationMs)) return
+        if (!PlaybackFormatting.isKnownDuration(durationMs)) return
+        if (doubt.isFarShorter(durationMs) && playedMs < FAR_SHORTER_ACCEPTED_AFTER_MS) return
         doubted = null
         knownDurationMs = durationMs
     }
@@ -1001,15 +1020,22 @@ abstract class PlaybackController(
         if (from == null || from.source.key != request.source.key || from.episode?.id != request.episode?.id) return
         if (!PlaybackFormatting.isKnownDuration(playback.durationMs)) return
         checkResume(playback.durationMs)
+        // What the page has played, its jumps (a resume, a seek) left out.
+        val advancedMs = playback.positionMs - lastPositionMs
+        if (playback.isPlaying && advancedMs in 1..PAGE_REPORT_MAX_STEP_MS) playedMs += advancedMs
         lastPositionMs = playback.positionMs.coerceAtLeast(0L)
         lastDurationMs = playback.durationMs
-        // A page does not say how long it has played: a minute into the video stands for it.
+        // A minute into the video stands for a minute of it; a far shorter one is judged on what was played.
         if (lastPositionMs >= ACCEPTED_AFTER_MS) accept(playback.durationMs)
         if (doubted == null) knownDurationMs = playback.durationMs
         if (savePolicy.shouldSaveOnTick(clock(), playback.isPlaying, lastPositionMs, lastDurationMs)) {
             saveProgress(forced = false)
         }
     }
+
+    /** An episode's own runtime first: a series' runtime is often missing or an average. */
+    private fun runtimeMs(request: PlaybackRequest): Long =
+        (request.episode?.durationMinutes ?: request.media.runtimeMinutes)?.coerceAtLeast(0)?.let { it * 60_000L } ?: 0L
 
     private fun startedKey(request: PlaybackRequest) = "${request.episode?.id}/${request.source.key}"
 
@@ -1071,7 +1097,7 @@ abstract class PlaybackController(
             episodeId = request.episode?.id
         } else if (_state.value.request?.source?.key != request.source.key) {
             val left = _state.value.request?.let { (pageOf(it) ?: it).source }
-            resumeCheck = Resume(knownDurationMs, startPositionMs, left)
+            resumeCheck = Resume(knownDurationMs, startPositionMs, left, runtimeMs(request))
             leftPositionMs = null
             doubted = null
         }
@@ -1313,6 +1339,12 @@ abstract class PlaybackController(
 
         /** A shorter video played this long is accepted by the viewer, and saved from then on. */
         private const val ACCEPTED_AFTER_MS = 60_000L
+
+        /** A video that looks too short to be the title is accepted only once played this long. */
+        private const val FAR_SHORTER_ACCEPTED_AFTER_MS = 5 * 60_000L
+
+        /** A page reports about every second: a longer step is a jump in its video, not play. */
+        private const val PAGE_REPORT_MAX_STEP_MS = 5_000L
 
         /** Playing this long counts as "this source works". */
         private const val SUCCESS_AFTER_MS = 10_000L

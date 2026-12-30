@@ -7,6 +7,7 @@ import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
+import com.darkflix.tv.playback.EmbedPlayback
 import com.darkflix.tv.playback.EpisodeDirection
 import com.darkflix.tv.playback.FakeStreamProvider
 import com.darkflix.tv.playback.PanelStatus
@@ -918,5 +919,87 @@ class SwitchSourceTest {
             assertEquals(true, controller.state.value.hasNext)
             assertNull(controller.state.value.countdownSeconds)
         }
+    }
+
+    // ------------------------------------------------------------ how long the title should be
+
+    private fun playFilm(runtimeMinutes: Int, body: TestScope.(FakeController) -> Unit) = play(
+        request(first, listOf(second), auto = true).copy(media = movie.copy(runtimeMinutes = runtimeMinutes)),
+        FakeStreamProvider("a"),
+        body = body,
+    )
+
+    @Test
+    fun `a video about as long as the runtime is the title, however long the one before`() = playFilm(23) { controller ->
+        // A file of two parts, then the right one.
+        controller.ready(2_880_000L)
+        watch(controller, 600_000L)
+        controller.switchSource(second)
+        runCurrent()
+
+        controller.ready(1_380_000L)
+        watch(controller, 700_000L)
+        saveNow(controller)
+
+        assertTrue(memory.failures.isEmpty())
+        assertEquals(700_000L, saved()?.positionMs)
+
+        controller.ready(1_380_000L, ended = true)
+        runCurrent()
+        assertEquals(true, saved()?.completed)
+    }
+
+    @Test
+    fun `without a runtime, a much shorter video played for minutes is the title after all`() = play { controller ->
+        controller.ready(2_880_000L)
+        watch(controller, 600_000L)
+        controller.switchSource(second)
+        runCurrent()
+        controller.ready(1_380_000L)
+
+        watch(controller, 660_000L, forMs = 301_000)
+        saveNow(controller)
+        assertEquals(660_000L, saved()?.positionMs)
+
+        controller.ready(1_380_000L, ended = true)
+        runCurrent()
+        assertEquals(true, saved()?.completed)
+    }
+
+    @Test
+    fun `with nothing watched, the runtime tells a placeholder from the title`() = playFilm(100) { controller ->
+        // The first source dies before saying how long it is.
+        controller.fail()
+        runCurrent()
+        assertEquals("two", controller.playing())
+
+        controller.ready(30_000L, ended = true)
+        runCurrent()
+
+        assertNull(saved())
+        assertEquals(listOf("one", "two"), memory.failures)
+    }
+
+    @Test
+    fun `a page much shorter is taken for the title after minutes of play, not for where it resumed`() = play(
+        request(page("a", "a1"), listOf(page("a", "a2"))),
+        FakeStreamProvider("a"),
+    ) { controller ->
+        fun report(positionMs: Long, durationMs: Long) {
+            controller.reportEmbedPosition(controller.state.value.request, EmbedPlayback(positionMs, durationMs, true))
+        }
+        report(600_000L, 2_880_000L)
+        controller.switchSource(page("a", "a2"))
+        runCurrent()
+
+        // The page resumes far in: that says nothing of what has been watched.
+        report(660_000L, 1_380_000L)
+        report(661_000L, 1_380_000L)
+        saveNow(controller)
+        assertEquals(600_000L, saved()?.positionMs)
+
+        for (second in 662L..961L) report(second * 1_000L, 1_380_000L)
+        saveNow(controller)
+        assertEquals(961_000L, saved()?.positionMs)
     }
 }
