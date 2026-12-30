@@ -688,7 +688,10 @@ class DownloadRepository(
         if (previous == null) return
         val old = previous.toDownloadTask(id)
         val new = next.toDownloadTask(id)
-        if (old.url != new.url || old.kind != new.kind || old.height != new.height) engine.discardContent(id)
+        // The stored playlist was narrowed to a height and a language: another choice cannot reuse it.
+        if (old.url != new.url || old.kind != new.kind || old.height != new.height || old.language != new.language) {
+            engine.discardContent(id)
+        }
     }
 
     private fun hasFreeSpace(): Boolean = engine.availableBytes() >= MIN_FREE_BYTES
@@ -812,6 +815,7 @@ class DownloadRepository(
         headers = source.headers,
         height = SourceMetadataParser.qualityInfo(source.qualityLabel).height,
         subtitles = source.subtitles.map { it.url }.filter { StreamMedia.isAllowedUrl(it, StreamKind.PROGRESSIVE) },
+        language = source.language,
     )
 
     // ------------------------------------------------------------ engine callbacks

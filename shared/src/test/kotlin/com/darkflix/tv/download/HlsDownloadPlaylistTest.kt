@@ -1,6 +1,7 @@
 package com.darkflix.tv.download
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,5 +54,64 @@ class HlsDownloadPlaylistTest {
         val kept = HlsPlaylistFilter.selectVariant(text, 720)!!
         assertTrue("wide720.m3u8" in kept)
         assertTrue("sd.m3u8" !in kept)
+    }
+
+    /** Renditions written after the variants, as some packagers do. */
+    private val renditionsLast = """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=3000,RESOLUTION=1920x1080,AUDIO="hi",SUBTITLES="subs"
+        hd.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360,AUDIO="lo",SUBTITLES="subs"
+        sd.m3u8
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="Japanese",LANGUAGE="ja",DEFAULT=YES,AUTOSELECT=YES,URI="hi-ja.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="hi",NAME="French",LANGUAGE="fre",DEFAULT=NO,URI="hi-fr.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="lo",NAME="French",LANGUAGE="fr",URI="lo-fr.m3u8"
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="en.m3u8"
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Français",LANGUAGE="fr",URI="fr.m3u8"
+    """.trimIndent()
+
+    private fun kept(height: Int?, language: String?) = HlsPlaylistFilter.selectVariant(renditionsLast, height, language)!!
+
+    private fun uris(playlist: String) =
+        Regex("""URI="([^"]+)\.m3u8"""").findAll(playlist).map { it.groupValues[1] }.toSet()
+
+    @Test
+    fun `renditions after the variants are kept for the groups of the kept variant`() {
+        assertEquals(setOf("hi-ja", "hi-fr", "en", "fr"), uris(kept(1080, null)))
+        assertEquals(setOf("lo-fr", "en", "fr"), uris(kept(360, null)))
+        // The variant still comes with its address right after its tag.
+        assertTrue(Regex("""#EXT-X-STREAM-INF:[^\n]*\nhd\.m3u8""").containsMatchIn(kept(1080, null)))
+    }
+
+    @Test
+    fun `a French dub keeps only the French audio, marked default`() {
+        val result = kept(1080, "VF")
+        assertEquals(setOf("hi-fr", "en", "fr"), uris(result))
+        val audio = result.lines().single { "TYPE=AUDIO" in it }
+        assertTrue("DEFAULT=YES" in audio)
+        assertTrue("AUTOSELECT=YES" in audio)
+        assertTrue("DEFAULT=NO" !in audio)
+    }
+
+    @Test
+    fun `subtitled French keeps only the French subtitles, marked default, and every audio`() {
+        val result = kept(1080, "VOSTFR")
+        assertEquals(setOf("hi-ja", "hi-fr", "fr"), uris(result))
+        assertTrue("DEFAULT=YES" in result.lines().single { "TYPE=SUBTITLES" in it })
+    }
+
+    @Test
+    fun `every rendition is kept without a matching language`() {
+        val all = setOf("hi-ja", "hi-fr", "en", "fr")
+        assertEquals(all, uris(kept(1080, "VO")))
+        assertEquals(all, uris(kept(1080, "MULTI")))
+        val english = renditionsLast.lines().filterNot { "French" in it || "Français" in it }.joinToString("\n")
+        assertEquals(setOf("hi-ja", "en"), uris(HlsPlaylistFilter.selectVariant(english, 1080, "VF")!!))
+    }
+
+    @Test
+    fun `the download rewrite applies the chosen language`() {
+        val result = String(HlsPlaylistFilter.rewriteForDownload(renditionsLast.toByteArray(), "https://cdn.example/m.m3u8", 1080, "VF"))
+        assertEquals(setOf("hi-fr", "en", "fr"), uris(result))
     }
 }

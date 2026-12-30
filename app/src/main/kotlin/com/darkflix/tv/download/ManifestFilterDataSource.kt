@@ -20,6 +20,7 @@ internal class ManifestFilterDataSource(
     private val upstream: DataSource,
     private val targetHeight: Int?,
     private val dash: Boolean = false,
+    private val language: String? = null,
 ) : DataSource {
     private var served: ByteArrayDataSource? = null
 
@@ -56,7 +57,7 @@ internal class ManifestFilterDataSource(
             if (dash) {
                 DashManifestFilter.rewriteForDownload(manifest, targetHeight)
             } else {
-                HlsPlaylistFilter.rewriteForDownload(manifest, dataSpec.uri.toString(), targetHeight)
+                HlsPlaylistFilter.rewriteForDownload(manifest, dataSpec.uri.toString(), targetHeight, language)
             },
         )
         served = source

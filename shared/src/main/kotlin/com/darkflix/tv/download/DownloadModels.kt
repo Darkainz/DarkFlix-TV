@@ -318,6 +318,8 @@ data class DownloadTask(
     val height: Int? = null,
     /** External subtitle files kept with the stream. */
     val subtitles: List<String> = emptyList(),
+    /** Version the user chose (VF, VOSTFR...), used to keep only its track of an HLS master playlist. */
+    val language: String? = null,
 )
 
 /** Platform side that fetches the bytes: Media3 on Android, a no-op on platforms without downloads. */

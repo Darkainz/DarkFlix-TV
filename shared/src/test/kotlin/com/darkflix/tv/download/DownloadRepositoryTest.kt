@@ -397,6 +397,7 @@ class DownloadRepositoryTest {
         assertEquals(DownloadStatus.QUEUED, item.status)
         assertEquals("VF", item.language)
         val task = engine.enqueued.last()
+        assertEquals("VF", task.language)
         assertEquals("https://a.example/r2.m3u8?resolved", task.url)
         assertEquals(480, task.height)
 

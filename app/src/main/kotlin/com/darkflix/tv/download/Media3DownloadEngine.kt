@@ -102,6 +102,7 @@ internal class Media3DownloadEngine(
         val headers: Map<String, String> = emptyMap(),
         val height: Int? = null,
         val subtitles: List<String> = emptyList(),
+        val language: String? = null,
     )
 
     /** Also the manager of [DarkFlixDownloadService]. */
@@ -133,7 +134,7 @@ internal class Media3DownloadEngine(
             pendingRetries.remove(task.id)?.cancel()
             val request = DownloadRequest.Builder(task.id, Uri.parse(task.url))
                 .setMimeType(StreamMedia.mimeTypeFor(task.kind))
-                .setData(encodeRequestData(RequestData(task.headers, task.height, task.subtitles)))
+                .setData(encodeRequestData(RequestData(task.headers, task.height, task.subtitles, task.language)))
                 .build()
             downloadManager.addDownload(request)
             keepInForeground()
@@ -194,7 +195,11 @@ internal class Media3DownloadEngine(
         // Only the chosen variant of a manifest is kept; HLS segments are unframed like in the player.
         val upstream: DataSource.Factory = when {
             StreamMedia.MIME_HLS.equals(request.mimeType, ignoreCase = true) -> DataSource.Factory {
-                ManifestFilterDataSource(ImageUnframingDataSource(httpFactory.createDataSource()), data.height)
+                ManifestFilterDataSource(
+                    ImageUnframingDataSource(httpFactory.createDataSource()),
+                    data.height,
+                    language = data.language,
+                )
             }
             StreamMedia.MIME_DASH.equals(request.mimeType, ignoreCase = true) -> DataSource.Factory {
                 ManifestFilterDataSource(httpFactory.createDataSource(), data.height, dash = true)
