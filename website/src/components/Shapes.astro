@@ -1,0 +1,43 @@
+---
+import { Image } from 'astro:assets';
+import { shapes } from '../data/site';
+---
+
+<section id="appareils" class="shapes" aria-labelledby="shapes-title" data-shapes>
+  <div class="shapes-view">
+    <h2 id="shapes-title">Un écran. Quatre formes.</h2>
+
+    <!-- Moved by scripts/shapes.ts; without it, the list below says everything. -->
+    <div class="morph" data-morph aria-hidden="true">
+      <div class="morph-glow" data-glow>
+        {shapes.map((s) => <Image src={s.image} width={96} alt="" data-layer />)}
+      </div>
+      <div class="device" data-device>
+        <div class="device-screen">
+          {shapes.map((s) => <Image src={s.image} widths={[640, 1200, 1600, 1920, 2560]} sizes="(min-width: 64rem) 62vw, 92vw" alt="" data-layer />)}
+        </div>
+      </div>
+    </div>
+
+    <ol class="shape-list">
+      {
+        shapes.map((s) => (
+          <li data-shape={s.id}>
+            <Image class="shape-still" src={s.image} widths={[360, 720, 1200]} sizes="(min-width: 64rem) 40rem, 92vw" alt={s.alt} />
+            <h3>{s.title}</h3>
+            <p>{s.text}</p>
+            <p class="needs">{s.needs}</p>
+          </li>
+        ))
+      }
+    </ol>
+
+    <div class="shape-picker" role="group" aria-label="Montrer un appareil">
+      {shapes.map((s, i) => <button type="button" data-go={i} aria-pressed={i === 0 ? 'true' : 'false'}>{s.name}</button>)}
+    </div>
+  </div>
+</section>
+
+<script>
+  import '../scripts/shapes';
+</script>

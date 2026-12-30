@@ -1,0 +1,17 @@
+---
+import { RELEASES_URL } from '../lib/releases';
+---
+
+<section id="versions" class="column block" aria-labelledby="releases-title">
+  <h2 id="releases-title">Nouveautés</h2>
+  <p data-release-status data-state="loading" role="status">
+    <noscript>La dernière version et ses nouveautés se lisent sur GitHub.</noscript>
+  </p>
+  <button class="copy retry" type="button" data-release-retry hidden>Réessayer</button>
+  <div data-release-list></div>
+  <p><a href={RELEASES_URL} rel="noopener">Toutes les versions sur GitHub</a></p>
+</section>
+
+<script>
+  import '../scripts/releases-ui';
+</script>

@@ -1,0 +1,437 @@
+[
+ {
+  "tag_name": "v0.3.9",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-30T08:56:34Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.9",
+  "body": "Android: install `DarkFlix-TV-0.3.9.apk` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries.\n\nBoth apps check for newer releases by themselves. Android updates are signed with the same key; Android asks you to confirm installation.\n\nWindows: run `darkflix-0.3.9-win-x64-nsis.exe`. The installer is not signed yet, so Windows may show \"Windows protected your PC\": choose \"More info\", then \"Run anyway\".\n\nAPK SHA-256: `08288003734a2fce50a258d2acf0051a0f5196ebcca7676d8440984c05ad0d4a`\nWindows SHA-256: `1becdbec88c1c0d1cf2e32f6363ae23f057ed4ca21bfe8bb277fe4179956fb5e`\n\n## What's Changed\n* Fix the Windows player's controls, quality and audio choice by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/75\n* Choisir la source depuis tous les lecteurs by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/76\n* Version 0.3.9 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/77\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.8...v0.3.9",
+  "assets": [
+   {
+    "name": "darkflix-0.3.9-win-x64-nsis.exe",
+    "size": 75129121,
+    "state": "uploaded",
+    "digest": "sha256:1becdbec88c1c0d1cf2e32f6363ae23f057ed4ca21bfe8bb277fe4179956fb5e",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/darkflix-0.3.9-win-x64-nsis.exe"
+   },
+   {
+    "name": "darkflix-0.3.9-win-x64-nsis.exe.blockmap",
+    "size": 79289,
+    "state": "uploaded",
+    "digest": "sha256:96a9bf18a024f928ce3fc4a51c05de99641205082e56fd271bbf7c0ea5f55596",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/darkflix-0.3.9-win-x64-nsis.exe.blockmap"
+   },
+   {
+    "name": "darkflix-0.3.9-win-x64-nsis.exe.sha256",
+    "size": 98,
+    "state": "uploaded",
+    "digest": "sha256:11625e50bb6af30be553a8029aa8d62ee13f07ba131fe92a83e4173bc354e458",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/darkflix-0.3.9-win-x64-nsis.exe.sha256"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.9.apk",
+    "size": 5147716,
+    "state": "uploaded",
+    "digest": "sha256:08288003734a2fce50a258d2acf0051a0f5196ebcca7676d8440984c05ad0d4a",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/DarkFlix-TV-0.3.9.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.9.apk.idsig",
+    "size": 47504,
+    "state": "uploaded",
+    "digest": "sha256:a1722c6dc5e7041d0ec88b6119976b8bc4c2c377bf637f2893038c35abd43032",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/DarkFlix-TV-0.3.9.apk.idsig"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.9.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:00e78991858ee8599f078ea00b94c49d4f966cedf120107063974f68b6ea3fde",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/DarkFlix-TV-0.3.9.apk.sha256"
+   },
+   {
+    "name": "latest.json",
+    "size": 232,
+    "state": "uploaded",
+    "digest": "sha256:3610f090053c1f26778140c9d130495f0be5895f85d983ef435e9fadc84e3747",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/latest.json"
+   },
+   {
+    "name": "latest.yml",
+    "size": 382,
+    "state": "uploaded",
+    "digest": "sha256:c41e029e0c193280577ce81c0580a40b217c0679d6d0ea314a79d81d4102ef32",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.9/latest.yml"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.8",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-29T11:04:56Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.8",
+  "body": "Android: install `DarkFlix-TV-0.3.8.apk` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries.\n\nBoth apps check for newer releases by themselves. Android updates are signed with the same key; Android asks you to confirm installation.\n\nWindows: run `darkflix-0.3.8-win-x64-nsis.exe`. The installer is not signed yet, so Windows may show \"Windows protected your PC\": choose \"More info\", then \"Run anyway\".\n\nAPK SHA-256: `7ff9c4f40baae10941a0fb8e843ca176a90643c5d3b89953a9a37dd228cf9a5f`\nWindows SHA-256: `e6b220d75b0c2ae3f76b5f2d0bbd2c4e8e211a029fadeb0990437444c48e6b0d`\n\n## What's Changed\n* Update Kotlin to 2.4.21 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/61\n* Free the shared logic from Android by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/62\n* Fix auto-play dead ends, reader ads, stuck 480p and reader names by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/63\n* Name texts with generated keys by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/64\n* Free player settings, source memory and logs from Android by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/65\n* Move the shared logic into a :shared module by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/66\n* Add the Windows app's screens, without playback by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/67\n* PC playback 1/2: share the playback rules by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/68\n* Keep the source list at its top while groups arrive by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/69\n* Play titles in the Windows app and redo its episodes screen by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/70\n* Add the Windows installer, its updates and its releases by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/71\n* Add the BingeBang source and its remote controls by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/72\n* Give the Windows app its title bar, installer pages and an update wait screen by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/73\n* Version 0.3.8 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/74\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.7...v0.3.8",
+  "assets": [
+   {
+    "name": "darkflix-0.3.8-win-x64-nsis.exe",
+    "size": 74931804,
+    "state": "uploaded",
+    "digest": "sha256:e6b220d75b0c2ae3f76b5f2d0bbd2c4e8e211a029fadeb0990437444c48e6b0d",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/darkflix-0.3.8-win-x64-nsis.exe"
+   },
+   {
+    "name": "darkflix-0.3.8-win-x64-nsis.exe.blockmap",
+    "size": 78813,
+    "state": "uploaded",
+    "digest": "sha256:e8dd22d2b0b66a66274c1de03fc092f8167a0077c06076a0e1d04bef999eba4b",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/darkflix-0.3.8-win-x64-nsis.exe.blockmap"
+   },
+   {
+    "name": "darkflix-0.3.8-win-x64-nsis.exe.sha256",
+    "size": 98,
+    "state": "uploaded",
+    "digest": "sha256:cb351bb23f1dfe2ad0b77a15b84c6b18859578c75d3b08c616aae4c385f22d0f",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/darkflix-0.3.8-win-x64-nsis.exe.sha256"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.8.apk",
+    "size": 5086276,
+    "state": "uploaded",
+    "digest": "sha256:7ff9c4f40baae10941a0fb8e843ca176a90643c5d3b89953a9a37dd228cf9a5f",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/DarkFlix-TV-0.3.8.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.8.apk.idsig",
+    "size": 47504,
+    "state": "uploaded",
+    "digest": "sha256:73a18522a41ca8c8f466028fa37ff740dee8d32d2e63199323233178576769b3",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/DarkFlix-TV-0.3.8.apk.idsig"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.8.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:b1afe2e695819b9ee8a3a6e44a2654c1ed5764a999be4b0ef76cb1a0d78e59ba",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/DarkFlix-TV-0.3.8.apk.sha256"
+   },
+   {
+    "name": "latest.json",
+    "size": 232,
+    "state": "uploaded",
+    "digest": "sha256:22dff1ce24b554c0519f13a14dea94ad44cb720fcb3e73efd243b07c5a029356",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/latest.json"
+   },
+   {
+    "name": "latest.yml",
+    "size": 382,
+    "state": "uploaded",
+    "digest": "sha256:46fef2354a06f67953ea95e06f12016b8b2d40d9500d633c548aa17e7894f519",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8/latest.yml"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.8-beta.2",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-29T08:32:10Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.8-beta.2",
+  "body": "Beta of DarkFlix for Windows. It updates itself to later betas and to stable versions.\n\nWindows: run `darkflix-0.3.8-beta.2-win-x64-nsis.exe`. The installer is not signed yet, so Windows may show \"Windows protected your PC\": choose \"More info\", then \"Run anyway\".\n\nSHA-256: `09abecb0c000d29920e0d800744c6250f1d8a133ec44744eca997e9f0c6490a9`\n\n## What's Changed\n* Update Kotlin to 2.4.21 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/61\n* Free the shared logic from Android by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/62\n* Fix auto-play dead ends, reader ads, stuck 480p and reader names by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/63\n* Name texts with generated keys by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/64\n* Free player settings, source memory and logs from Android by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/65\n* Move the shared logic into a :shared module by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/66\n* Add the Windows app's screens, without playback by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/67\n* PC playback 1/2: share the playback rules by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/68\n* Keep the source list at its top while groups arrive by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/69\n* Play titles in the Windows app and redo its episodes screen by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/70\n* Add the Windows installer, its updates and its releases by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/71\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.7...v0.3.8-beta.2",
+  "assets": [
+   {
+    "name": "beta.yml",
+    "size": 403,
+    "state": "uploaded",
+    "digest": "sha256:cebacdabc09d3d97856fbe9ab6c001da79d6dcc901f132e5ea8ce00a13c3cee3",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.2/beta.yml"
+   },
+   {
+    "name": "darkflix-0.3.8-beta.2-win-x64-nsis.exe",
+    "size": 74850514,
+    "state": "uploaded",
+    "digest": "sha256:09abecb0c000d29920e0d800744c6250f1d8a133ec44744eca997e9f0c6490a9",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.2/darkflix-0.3.8-beta.2-win-x64-nsis.exe"
+   },
+   {
+    "name": "darkflix-0.3.8-beta.2-win-x64-nsis.exe.blockmap",
+    "size": 78947,
+    "state": "uploaded",
+    "digest": "sha256:f2c874c1fb4685f3ae0a83139a0c67625031021ea6a7799c03f2aec951c97c00",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.2/darkflix-0.3.8-beta.2-win-x64-nsis.exe.blockmap"
+   },
+   {
+    "name": "darkflix-0.3.8-beta.2-win-x64-nsis.exe.sha256",
+    "size": 105,
+    "state": "uploaded",
+    "digest": "sha256:cc065ad97e90750d642b43634e201145b9b5536d282f35475dbd0f9d9ebc0dab",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.2/darkflix-0.3.8-beta.2-win-x64-nsis.exe.sha256"
+   },
+   {
+    "name": "latest.yml",
+    "size": 403,
+    "state": "uploaded",
+    "digest": "sha256:cebacdabc09d3d97856fbe9ab6c001da79d6dcc901f132e5ea8ce00a13c3cee3",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.2/latest.yml"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.8-beta.1",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-29T08:18:25Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.8-beta.1",
+  "body": "Beta of DarkFlix for Windows. It updates itself to later betas and to stable versions.\n\nWindows: run `darkflix-0.3.8-beta.1-win-x64-nsis.exe`. The installer is not signed yet, so Windows may show \"Windows protected your PC\": choose \"More info\", then \"Run anyway\".\n\nSHA-256: `a75958dc559d50c769d9a683a63f891e246ecdd2370e76378ed9d02760afb734`\n\n## What's Changed\n* Update Kotlin to 2.4.21 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/61\n* Free the shared logic from Android by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/62\n* Fix auto-play dead ends, reader ads, stuck 480p and reader names by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/63\n* Name texts with generated keys by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/64\n* Free player settings, source memory and logs from Android by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/65\n* Move the shared logic into a :shared module by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/66\n* Add the Windows app's screens, without playback by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/67\n* PC playback 1/2: share the playback rules by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/68\n* Keep the source list at its top while groups arrive by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/69\n* Play titles in the Windows app and redo its episodes screen by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/70\n* Add the Windows installer, its updates and its releases by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/71\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.7...v0.3.8-beta.1",
+  "assets": [
+   {
+    "name": "beta.yml",
+    "size": 403,
+    "state": "uploaded",
+    "digest": "sha256:5f177350a22aee83d6e171a0952c2effd0ce969908ae669abb4773033926fa9a",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.1/beta.yml"
+   },
+   {
+    "name": "darkflix-0.3.8-beta.1-win-x64-nsis.exe",
+    "size": 74850443,
+    "state": "uploaded",
+    "digest": "sha256:a75958dc559d50c769d9a683a63f891e246ecdd2370e76378ed9d02760afb734",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.1/darkflix-0.3.8-beta.1-win-x64-nsis.exe"
+   },
+   {
+    "name": "darkflix-0.3.8-beta.1-win-x64-nsis.exe.blockmap",
+    "size": 78890,
+    "state": "uploaded",
+    "digest": "sha256:134f49a86b31b145c179267567b86fa40611b313a93785994b836b6979e80599",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.1/darkflix-0.3.8-beta.1-win-x64-nsis.exe.blockmap"
+   },
+   {
+    "name": "darkflix-0.3.8-beta.1-win-x64-nsis.exe.sha256",
+    "size": 105,
+    "state": "uploaded",
+    "digest": "sha256:45fa61e9c927a8e7cb2dd6226487d471c048fd56fa2692d5561858d54ecfc29e",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.1/darkflix-0.3.8-beta.1-win-x64-nsis.exe.sha256"
+   },
+   {
+    "name": "latest.yml",
+    "size": 403,
+    "state": "uploaded",
+    "digest": "sha256:5f177350a22aee83d6e171a0952c2effd0ce969908ae669abb4773033926fa9a",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.8-beta.1/latest.yml"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.7",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-25T03:50:30Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.7",
+  "body": "Install `DarkFlix-TV-0.3.7.apk` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries.\n\nDarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation.\n\nSHA-256: `c1e73e44ad88e32ff0faca5eeb788a1408ccf5fee2b565557b18020c814929f1`\n\n## What's Changed\n* Reprendre la lecture quand le serveur refuse un morceau de vidéo by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/59\n* Version 0.3.7 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/60\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.6...v0.3.7",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.7.apk",
+    "size": 5049412,
+    "state": "uploaded",
+    "digest": "sha256:c1e73e44ad88e32ff0faca5eeb788a1408ccf5fee2b565557b18020c814929f1",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.7/DarkFlix-TV-0.3.7.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.7.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:11e8998099a693e24dda4cd00784f6b961856afab5b9fb83d31fe0737944f54c",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.7/DarkFlix-TV-0.3.7.apk.sha256"
+   },
+   {
+    "name": "latest.json",
+    "size": 231,
+    "state": "uploaded",
+    "digest": "sha256:811c65fa789c398d0dcee7e03ef0d6e592998e521c733835545d7e52fd12b057",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.7/latest.json"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.6",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-23T12:35:37Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.6",
+  "body": "Install `DarkFlix-TV-0.3.6.apk` (Android 6.0 or later). On first launch, add your free TMDB read access token, or continue without one for a basic catalogue with English summaries.\n\nDarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation.\n\nSHA-256: `acf071c6a48d10b5f4647caa278eb9c285ff208a0f9080b1c2963c7601b5fd67`\n\n## What's Changed\n* Catalogue de films et séries sans jeton TMDB by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/55\n* Réglage de langue : interface et métadonnées en français ou en anglais by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/56\n* Ne plus interroger Movix pour les épisodes d'anime by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/57\n* Version 0.3.6 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/58\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.5...v0.3.6",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.6.apk",
+    "size": 5049412,
+    "state": "uploaded",
+    "digest": "sha256:acf071c6a48d10b5f4647caa278eb9c285ff208a0f9080b1c2963c7601b5fd67",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.6/DarkFlix-TV-0.3.6.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.6.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:feb1825d5a27bb08fbcc63a206b801e41241342adc9006f5edc14ae07c596394",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.6/DarkFlix-TV-0.3.6.apk.sha256"
+   },
+   {
+    "name": "latest.json",
+    "size": 231,
+    "state": "uploaded",
+    "digest": "sha256:fadd8a2989e754c09c748abf0f318df5bfa25444ca91950327f0d6b49a16d389",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.6/latest.json"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.5",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-23T07:17:03Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.5",
+  "body": "Install `DarkFlix-TV-0.3.5.apk` (Android 6.0 or later). On first launch, enter your free TMDB read access token.\n\nDarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation.\n\nSHA-256: `5e51b51f469aeeff6a1cf39fe7959dad1eeda750478198de9058862171f859a7`\n\n## What's Changed\n* Corrections après relecture des PR #40, #41 et #42 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/43\n* Rework the player settings panel into five tabs by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/44\n* Drop Vidzy sources whose segment server does not answer by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/45\n* Add \"Lecture auto\": pick a source and move on when it does not start by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/46\n* Add the KissKH and Vodix players to the Movix source by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/47\n* Ajouter les lecteurs Multi et SwiftFlow, et lire Vodix en natif by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/48\n* Lecture auto : vraie HD en priorité et pages mortes écartées by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/49\n* Accueil : le hero « À la une » change de titre tout seul by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/50\n* Hero de l'accueil : progression en direct et OK qui ouvre le bon titre by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/51\n* Lecture auto : passer les pages qui ne lancent jamais le titre by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/52\n* Lecteurs HD de Movix, reprise dans le lecteur web et OK sur la vérification by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/53\n* Version 0.3.5 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/54\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.4...v0.3.5",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.5.apk",
+    "size": 4799444,
+    "state": "uploaded",
+    "digest": "sha256:5e51b51f469aeeff6a1cf39fe7959dad1eeda750478198de9058862171f859a7",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.5/DarkFlix-TV-0.3.5.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.5.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:d54459a58d49b0903aa37e5043a6017b81e0e22661ab6752f5f2dfb377269f8e",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.5/DarkFlix-TV-0.3.5.apk.sha256"
+   },
+   {
+    "name": "latest.json",
+    "size": 231,
+    "state": "uploaded",
+    "digest": "sha256:2a42a128c26421ff02ecdaa5c4e72ea8e2604ef11aa37f0504b6e89d1b5e8994",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.5/latest.json"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.4",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-21T18:53:39Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.4",
+  "body": "Install `DarkFlix-TV-0.3.4.apk` (Android 6.0 or later). On first launch, enter your free TMDB read access token.\n\nDarkFlix TV checks for newer releases in-app. Updates are signed with the same key; Android asks you to confirm installation.\n\nSHA-256: `dca388ded8df170b870134eeb217043465766ea714edb1308269bd729317ce4e`\n\n## What's Changed\n* Charger plus vite les sources Anime-Sama by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/39\n* Add experimental Media3 Smart Upscaling by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/40\n* Add Movix streaming and player controls by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/41\n* Add in-app update delivery by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/42\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.3...v0.3.4",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.4.apk",
+    "size": 4766676,
+    "state": "uploaded",
+    "digest": "sha256:dca388ded8df170b870134eeb217043465766ea714edb1308269bd729317ce4e",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.4/DarkFlix-TV-0.3.4.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.4.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:ffaaa9863107f3c5d745361a1745e879f2fe6db75b3552ccd11c35722b85d5e3",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.4/DarkFlix-TV-0.3.4.apk.sha256"
+   },
+   {
+    "name": "latest.json",
+    "size": 231,
+    "state": "uploaded",
+    "digest": "sha256:cdd240e759e408665679f0a917814e66e28d1ce51d2ada9e7623a1e95753a826",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.4/latest.json"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.3",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-18T18:59:59Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.3",
+  "body": "Install `DarkFlix-TV-0.3.3.apk` (Android 6.0 or later). On first launch, enter your free TMDB read access token.\n\nUpdates are signed with the same key, so they install over the previous release.\n\nSHA-256: `36a07888e983d351acb3c70e33d522e252525d6b99382f637a7ebb0ebd259c02`\n\n## What's Changed\n* Show the web player's controls on touch devices by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/36\n* Retrouver les sources Anime-Sama des animes ouverts depuis une rangée by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/37\n* Version 0.3.3 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/38\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.2...v0.3.3",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.3.apk",
+    "size": 4666502,
+    "state": "uploaded",
+    "digest": "sha256:36a07888e983d351acb3c70e33d522e252525d6b99382f637a7ebb0ebd259c02",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.3/DarkFlix-TV-0.3.3.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.3.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:e11dcb54ff7e86e1deaa75acb492a874aaf24d25b550b2b3e06a5251ab8c6c8b",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.3/DarkFlix-TV-0.3.3.apk.sha256"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.2",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-17T22:19:46Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.2",
+  "body": "Install `DarkFlix-TV-0.3.2.apk` (Android 6.0 or later). On first launch, enter your free TMDB read access token.\n\nUpdates are signed with the same key, so they install over the previous release.\n\nSHA-256: `17d8d260d16a719b696e9c9056303c565402b20b4c67a6d38fc02637f1b84a74`\n\n## What's Changed\n* Serve cartoons and documentaries from StreamBert by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/34\n* Keep genuine captchas usable in embeds, block two fake-prompt ad networks by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/33\n* Version 0.3.2 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/35\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.1...v0.3.2",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.2.apk",
+    "size": 4666502,
+    "state": "uploaded",
+    "digest": "sha256:17d8d260d16a719b696e9c9056303c565402b20b4c67a6d38fc02637f1b84a74",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.2/DarkFlix-TV-0.3.2.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.2.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:7899f55b9d19a8c1b383ef67f85d3d635f226b1a27d7e97035557621c89a08ec",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.2/DarkFlix-TV-0.3.2.apk.sha256"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.1",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-17T17:21:36Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.1",
+  "body": "Install `DarkFlix-TV-0.3.1.apk` (Android 6.0 or later). On first launch, enter your free TMDB read access token.\n\nUpdates are signed with the same key, so they install over the previous release.\n\nSHA-256: `8455a712b9d48c207377d4e822fb5c5359ec23dee5f5e89c497c7610d7250735`\n\n## What's Changed\n* CI: automatic signed release on version tags by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/29\n* Anime-Sama : saisons suivantes, sagas et pages voisines by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/30\n* Corrige un plantage quand un bouton pris par le focus n'a pas de taille by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/31\n* Version 0.3.1 by @Darkainz in https://github.com/Darkainz/DarkFlix-TV/pull/32\n\n\n**Full Changelog**: https://github.com/Darkainz/DarkFlix-TV/compare/v0.3.0...v0.3.1",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.1.apk",
+    "size": 4666502,
+    "state": "uploaded",
+    "digest": "sha256:8455a712b9d48c207377d4e822fb5c5359ec23dee5f5e89c497c7610d7250735",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.1/DarkFlix-TV-0.3.1.apk"
+   },
+   {
+    "name": "DarkFlix-TV-0.3.1.apk.sha256",
+    "size": 88,
+    "state": "uploaded",
+    "digest": "sha256:3b6d5ce7a07e686e3f5dbe0e051e026591c8f401051a14f491352b09615f786d",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.1/DarkFlix-TV-0.3.1.apk.sha256"
+   }
+  ]
+ },
+ {
+  "tag_name": "v0.3.0",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-17T14:56:21Z",
+  "html_url": "https://github.com/Darkainz/DarkFlix-TV/releases/tag/v0.3.0",
+  "body": "First public release of DarkFlix TV: one APK for Android TV, phones and tablets.\n\n### Highlights\n- **Phone and tablet support:** device detection, bottom navigation bar, touch-friendly screens, on-screen keyboard and touch controls in the native player.\n- **Anime-Sama coverage:** many more titles found, with French (VF) and original-language (VOSTFR) versions and better season matching.\n- **Reworked interface:** independent home rows, progressive global search, details and episodes, library, settings.\n- **Playback:** resume, subtitles, audio tracks, next episode, isolated web player.\n- **Hardening:** encrypted key storage, nothing secret in the APK, private-host protection.\n\n### Install\nDownload `DarkFlix-TV-0.3.0.apk` below and install it (Android 6.0 or later). On first launch, enter your free TMDB read access token.\n\nSHA-256: `d4280496a58208f5eff3b08ec5b41d1bdb06df1971cad0c6b88eaf7c0d90285d`\n\nThis is the first signed release. Future updates will use the same signing key, so they install over this one.\n",
+  "assets": [
+   {
+    "name": "DarkFlix-TV-0.3.0.apk",
+    "size": 4666502,
+    "state": "uploaded",
+    "digest": "sha256:d4280496a58208f5eff3b08ec5b41d1bdb06df1971cad0c6b88eaf7c0d90285d",
+    "browser_download_url": "https://github.com/Darkainz/DarkFlix-TV/releases/download/v0.3.0/DarkFlix-TV-0.3.0.apk"
+   }
+  ]
+ }
+]
