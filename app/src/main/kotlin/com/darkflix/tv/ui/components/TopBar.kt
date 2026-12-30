@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.R
@@ -95,6 +96,9 @@ enum class TopLevelDestination(
     /** For the phone bottom bar, where each destination only has a sixth of the width. */
     val shortLabel: String get() = AppStrings.get(shortLabelKey)
 }
+
+/** Narrower than a TV screen (960 dp), the tabs use their short names. */
+private const val FULL_TAB_LABELS_MIN_WIDTH_DP = 900
 
 private val topBarTabs = listOf(
     TopLevelDestination.HOME,
@@ -285,7 +289,12 @@ private fun TopBarTab(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = destination.label,
+                // A tablet held upright has no room for the long names next to the actions.
+                text = if (LocalConfiguration.current.screenWidthDp < FULL_TAB_LABELS_MIN_WIDTH_DP) {
+                    destination.shortLabel
+                } else {
+                    destination.label
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
                     focused -> Void

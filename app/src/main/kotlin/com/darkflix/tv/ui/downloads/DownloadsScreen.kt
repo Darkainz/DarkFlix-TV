@@ -703,12 +703,12 @@ private fun DownloadTitleDetail(
                 )
             }
         }
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (title.canPause) {
                 DarkFlixButton(
