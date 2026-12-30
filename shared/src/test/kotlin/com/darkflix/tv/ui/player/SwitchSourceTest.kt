@@ -1070,6 +1070,20 @@ class SwitchSourceTest {
     }
 
     @Test
+    fun `a placeholder does not vouch for the one that follows it`() = playFilm(100) { controller ->
+        // The first source turns out to be a clip too.
+        controller.ready(30_000L)
+        watch(controller, 20_000L)
+        controller.switchSource(second)
+        runCurrent()
+
+        controller.ready(30_000L, ended = true)
+        runCurrent()
+
+        assertEquals(true, controller.state.value.error?.tooShort)
+    }
+
+    @Test
     fun `a page much shorter is taken for the title after minutes of play, not for where it resumed`() = play(
         request(page("a", "a1"), listOf(page("a", "a2"))),
         FakeStreamProvider("a"),

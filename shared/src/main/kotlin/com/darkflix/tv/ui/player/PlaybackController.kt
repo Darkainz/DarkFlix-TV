@@ -238,12 +238,14 @@ abstract class PlaybackController(
     ) {
         /**
          * Too short to be the title: a placeholder or an extract. With a runtime, a video half as long is
-         * plausible, and so is one half as long as the video left, the runtime being sometimes an average.
-         * Without one, only the video left and the place reached tell.
+         * plausible, and so is one half as long as the video left, the runtime being sometimes an average;
+         * a video left that was only a clip says nothing. Without a runtime, only the video left and the
+         * place reached tell.
          */
         fun isFarShorter(durationMs: Long) =
             if (runtimeMs > 0L) {
-                durationMs < runtimeMs / 2 && (oldDurationMs <= 0L || durationMs < oldDurationMs / 2)
+                durationMs < runtimeMs / 2 &&
+                    (oldDurationMs < EmbedPlayback.MIN_CONTENT_MS || durationMs < oldDurationMs / 2)
             } else {
                 durationMs < maxOf(oldDurationMs, positionMs) / 2
             }
