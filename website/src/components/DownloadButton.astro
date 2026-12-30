@@ -1,0 +1,19 @@
+---
+import { LATEST_URL, type Platform } from '../lib/releases';
+
+interface Props {
+  platform: Platform;
+}
+const { platform } = Astro.props;
+const label = platform === 'android' ? 'APK Android' : 'Installateur Windows';
+---
+
+<a class="button download large" href={LATEST_URL} rel="noopener" data-download={platform}>
+  <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14" />
+  </svg>
+  <span>
+    <span class="download-label" data-download-label>{label}</span>
+    <span class="download-detail" data-download-detail>Dernière version, sur GitHub</span>
+  </span>
+</a>

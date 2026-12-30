@@ -1,0 +1,68 @@
+---
+import { ISSUES_URL, REPOSITORY_URL } from '../lib/releases';
+---
+
+<section id="faq" class="section band" aria-labelledby="faq-title">
+  <div class="wrap narrow faq">
+    <h2 id="faq-title">Questions fréquentes</h2>
+
+    <details>
+      <summary>Qu’est-ce que DarkFlix ?</summary>
+      <p>
+        Une application qui réunit dans une même interface un catalogue de films, de séries et d’animés et les sources qui permettent
+        de les lire. C’est un projet personnel et libre, sous licence MIT : ce qui est disponible dépend des services sur lesquels il
+        s’appuie et peut changer.
+      </p>
+    </details>
+    <details>
+      <summary>DarkFlix fournit-il les films et les séries ?</summary>
+      <p>
+        Non. DarkFlix n’héberge, ne stocke et ne distribue aucun média. Vous êtes responsable de ce que vous regardez et du respect des
+        lois et conditions qui s’appliquent à vous.
+      </p>
+    </details>
+    <details>
+      <summary>Sur quels appareils fonctionne-t-il ?</summary>
+      <p>
+        Android TV, Google TV, téléphones et tablettes sous Android 6.0 ou plus récent, et PC sous Windows 10 ou 11 en 64 bits. Il
+        n’existe pas de version pour iPhone, iPad, Mac, Linux ou navigateur.
+      </p>
+    </details>
+    <details>
+      <summary>Comment l’installer sur un téléviseur Android ?</summary>
+      <p>Il faut y transférer l’APK. Les étapes sont détaillées dans <a href="#installer-tv">Installer sur Android TV</a>.</p>
+    </details>
+    <details>
+      <summary>Pourquoi Windows affiche-t-il un avertissement ?</summary>
+      <p>
+        L’installateur n’est pas encore signé par un certificat d’éditeur. SmartScreen le signale pour tout programme dans ce cas. Les
+        <a href="#installer-windows">étapes d’installation</a> expliquent comment continuer et comment vérifier le fichier.
+      </p>
+    </details>
+    <details>
+      <summary>Faut-il une clé TMDB ?</summary>
+      <p>
+        Non, c’est facultatif. Sans clé, un catalogue de base reste disponible, avec des résumés en anglais. Avec un « jeton d’accès en
+        lecture » gratuit, obtenu dans les paramètres API de votre compte
+        <a href="https://www.themoviedb.org/settings/api" rel="noopener">The Movie Database</a>, le catalogue et les fiches sont plus
+        complets. Le jeton est chiffré sur votre appareil ; il n’est ni dans l’application ni sur ce site.
+      </p>
+    </details>
+    <details>
+      <summary>Comment se font les mises à jour ?</summary>
+      <p>
+        L’application regarde les versions publiées sur GitHub à l’ouverture puis une fois par jour, télécharge et vérifie la nouvelle
+        version, et vous demande avant de l’installer. Sur Android, le système demande aussi confirmation. Une très ancienne version
+        Android (antérieure à 0.3.4) doit être mise à jour à la main une fois.
+      </p>
+    </details>
+    <details>
+      <summary>Comment signaler un problème ?</summary>
+      <p>
+        Ouvrez un <a href={ISSUES_URL} rel="noopener">ticket sur GitHub</a> en indiquant l’appareil, la version de DarkFlix et ce que
+        vous faisiez. N’y copiez jamais de jeton ni d’information personnelle. Le code source est sur
+        <a href={REPOSITORY_URL} rel="noopener">le dépôt</a>.
+      </p>
+    </details>
+  </div>
+</section>

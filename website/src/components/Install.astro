@@ -1,0 +1,43 @@
+---
+// Steps are ordered lists because they are done in order.
+---
+
+<section id="installation" class="section band" aria-labelledby="install-title">
+  <div class="wrap">
+    <h2 id="install-title">Installer</h2>
+    <div class="install-grid">
+      <article id="installer-tv">
+        <h3>Sur Android TV ou Google TV</h3>
+        <ol>
+          <li>Téléchargez l’APK sur un ordinateur ou un téléphone.</li>
+          <li>Transférez-le sur le téléviseur et ouvrez-le avec un gestionnaire de fichiers, ou installez-le depuis un ordinateur avec <code>adb install</code>.</li>
+          <li>Autorisez l’installation depuis cette application si Android le demande.</li>
+          <li>Ouvrez DarkFlix, puis saisissez votre jeton TMDB ou continuez sans.</li>
+        </ol>
+      </article>
+      <article id="installer-android">
+        <h3>Sur téléphone ou tablette</h3>
+        <ol>
+          <li>Téléchargez l’APK depuis cette page avec l’appareil.</li>
+          <li>Ouvrez le fichier et autorisez l’installation depuis cette source.</li>
+          <li>Confirmez l’installation dans l’écran d’Android.</li>
+          <li>Au premier lancement, saisissez votre jeton TMDB ou continuez sans.</li>
+        </ol>
+      </article>
+      <article id="installer-windows">
+        <h3>Sur Windows</h3>
+        <ol>
+          <li>Téléchargez l’installateur <code>.exe</code> et lancez-le.</li>
+          <li>Si « Windows a protégé votre ordinateur » s’affiche, choisissez <strong>Informations complémentaires</strong>, puis <strong>Exécuter quand même</strong>.</li>
+          <li>Suivez les étapes. Aucun droit administrateur n’est demandé.</li>
+        </ol>
+        <p>
+          Cet avertissement vient de l’absence de signature, pas d’une analyse du fichier. Ne continuez que si le fichier vient
+          de la page GitHub de DarkFlix. Pour le contrôler, comparez son empreinte avec celle affichée près du bouton :
+        </p>
+        <pre tabindex="0" aria-label="Commande PowerShell"><code>Get-FileHash .\darkflix-*.exe -Algorithm SHA256</code></pre>
+      </article>
+    </div>
+    <p class="section-next"><a href="#telecharger">Retour au téléchargement</a></p>
+  </div>
+</section>

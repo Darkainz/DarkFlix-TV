@@ -1,0 +1,59 @@
+---
+import { getImage, Image } from 'astro:assets';
+import { screens } from '../data/site';
+import DownloadButton from './DownloadButton.astro';
+
+const sources = { tv: screens.tvHome, windows: screens.winHome, tablet: screens.tabletHome, phone: screens.phoneHome };
+const widths = { tv: 1280, windows: 1024, tablet: 1024, phone: 540 };
+const textures = Object.fromEntries(
+  await Promise.all(
+    Object.entries(sources).map(async ([name, src]) => {
+      const image = await getImage({ src, width: widths[name as keyof typeof widths], format: 'webp', quality: 82 });
+      return [name, image.src];
+    }),
+  ),
+);
+const views = [
+  ['all', 'Tous'],
+  ['tv', 'Télé'],
+  ['windows', 'PC'],
+  ['tablet', 'Tablette'],
+  ['phone', 'Téléphone'],
+];
+---
+
+<section id="accueil" class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div class="hero-text">
+      <h1 id="hero-title">Entrez dans le noir.</h1>
+      <p class="lead">
+        DarkFlix est une application libre pour parcourir et regarder films, séries et animés sur{' '}
+        <strong>Android TV, Google TV, téléphone, tablette et Windows</strong>.
+      </p>
+      <div class="hero-actions">
+        <DownloadButton platform="android" />
+        <DownloadButton platform="windows" />
+      </div>
+      <p class="hero-more"><a href="#fonctionnalites">Découvrir ce que fait DarkFlix</a></p>
+    </div>
+
+    <div class="stage-column">
+      <div class="stage" data-stage data-textures={JSON.stringify(textures)}>
+        <div class="stage-still">
+          <Image class="still-tv" src={screens.tvHome} widths={[480, 800, 1200]} sizes="(min-width: 64rem) 40vw, 80vw" alt="DarkFlix sur un téléviseur, un PC Windows, une tablette et un téléphone." loading="eager" fetchpriority="high" />
+          <Image class="still-windows" src={screens.winHome} widths={[360, 640]} sizes="(min-width: 64rem) 24vw, 46vw" alt="" loading="eager" />
+          <Image class="still-tablet" src={screens.tabletHome} widths={[320, 560]} sizes="(min-width: 64rem) 18vw, 36vw" alt="" loading="eager" />
+          <Image class="still-phone" src={screens.phoneHome} widths={[180, 320]} sizes="(min-width: 64rem) 8vw, 16vw" alt="" loading="eager" />
+        </div>
+        <canvas aria-hidden="true"></canvas>
+      </div>
+      <div class="stage-controls" role="group" aria-label="Appareil montré en 3D" data-stage-controls hidden>
+        {views.map(([id, label]) => <button type="button" data-focus={id} aria-pressed={id === 'all' ? 'true' : 'false'}>{label}</button>)}
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import '../scripts/stage';
+</script>

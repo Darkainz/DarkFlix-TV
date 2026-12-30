@@ -1,0 +1,18 @@
+---
+import { RELEASES_URL } from '../lib/releases';
+---
+
+<section id="versions" class="section" aria-labelledby="releases-title">
+  <div class="wrap narrow">
+    <h2 id="releases-title">Versions et nouveautés</h2>
+    <p data-release-status data-state="loading" role="status">
+      <noscript>La dernière version et ses nouveautés se lisent sur GitHub.</noscript>
+    </p>
+    <div data-release-list></div>
+    <p class="section-next"><a href={RELEASES_URL} rel="noopener">Toutes les versions sur GitHub</a></p>
+  </div>
+</section>
+
+<script>
+  import '../scripts/releases-ui';
+</script>

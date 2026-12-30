@@ -1,0 +1,390 @@
+/* The app's own palette and fonts, so the site and the screens it shows read as one thing. */
+:root {
+  --ink: #08070b;
+  --raised: #121018;
+  --raised-2: #1c1a22;
+  --line: rgb(255 255 255 / 0.12);
+  --ivory: #f3eee6;
+  --muted: #b3acbc;
+  --ember: #ff6b3d;
+  --amber: #f2c879;
+  --on-ember: #1a0a05;
+  --display: 'Cormorant Garamond', Georgia, serif;
+  --body: 'Inter Variable', system-ui, sans-serif;
+  --gutter: clamp(1.25rem, 4vw, 3rem);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+  -webkit-text-size-adjust: 100%;
+}
+
+html.is-locked {
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--ivory);
+  font-family: var(--body);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--display);
+  font-weight: 600;
+  line-height: 1.08;
+  margin: 0 0 0.6em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(3rem, 2rem + 4.6vw, 5.75rem);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: clamp(2.25rem, 1.8rem + 2vw, 3.5rem);
+}
+
+h3 {
+  font-size: clamp(1.6rem, 1.4rem + 0.6vw, 2rem);
+}
+
+p {
+  margin: 0 0 1em;
+  max-width: 68ch;
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--ivory);
+  text-decoration-color: var(--ember);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.22em;
+}
+
+a:hover {
+  color: var(--ember);
+}
+
+code {
+  font-size: 0.9em;
+  background: var(--raised-2);
+  border-radius: 0.3em;
+  padding: 0.1em 0.35em;
+  overflow-wrap: anywhere;
+}
+
+pre {
+  background: var(--raised-2);
+  border-radius: 0.75rem;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+}
+
+pre code {
+  padding: 0;
+  overflow-wrap: normal;
+}
+
+/* The focus ring of the TV app: ivory edge and ember glow. */
+:focus-visible {
+  outline: 3px solid var(--ivory);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px var(--ink), 0 0 26px 8px rgb(255 107 61 / 0.75);
+}
+
+main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.wrap {
+  width: min(100% - var(--gutter) * 2, 76rem);
+  margin-inline: auto;
+}
+
+.wrap.narrow {
+  width: min(100% - var(--gutter) * 2, 50rem);
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -5rem;
+  z-index: 30;
+  background: var(--ivory);
+  color: var(--ink);
+  padding: 0.6rem 1rem;
+  border-radius: 99px;
+}
+
+.skip:focus {
+  top: 0.75rem;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.15rem;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--raised-2);
+}
+
+button:hover {
+  border-color: var(--ivory);
+}
+
+button[aria-pressed='true'],
+button[aria-selected='true'] {
+  background: var(--ivory);
+  border-color: var(--ivory);
+  color: var(--ink);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  min-height: 2.75rem;
+  padding: 0.55rem 1.35rem;
+  border: 2px solid var(--ember);
+  border-radius: 99px;
+  background: var(--ember);
+  color: var(--on-ember);
+  font-weight: 700;
+  line-height: 1.25;
+  text-decoration: none;
+  text-align: left;
+}
+
+.button:hover {
+  color: var(--on-ember);
+  background: #ff845c;
+  border-color: #ff845c;
+}
+
+.button.secondary,
+.button[data-state='missing'] {
+  background: transparent;
+  color: var(--ivory);
+  border-color: var(--line);
+}
+
+.button.secondary:hover,
+.button[data-state='missing']:hover {
+  border-color: var(--ember);
+  color: var(--ivory);
+}
+
+.download.large {
+  padding-block: 0.7rem;
+  border-radius: 1.1rem;
+}
+
+.download svg {
+  flex: none;
+}
+
+.download-label,
+.download-detail {
+  display: block;
+}
+
+.download-detail {
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--display);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.mark {
+  color: var(--ember);
+  flex: none;
+}
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgb(8 7 11 / 0.88);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+
+.header-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  min-height: 4.25rem;
+}
+
+.header-row nav {
+  order: 3;
+  width: 100%;
+}
+
+.header-row ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.header-row nav a {
+  display: inline-block;
+  padding-block: 0.4rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.header-row nav a:hover {
+  color: var(--ivory);
+}
+
+.header-download {
+  margin-left: auto;
+}
+
+.menu-button {
+  margin-left: auto;
+}
+
+.has-menu .menu-button ~ .header-download {
+  margin-left: 0;
+}
+
+.has-menu .header-row nav {
+  display: none;
+}
+
+.has-menu .header-row nav.is-open {
+  display: block;
+}
+
+.has-menu nav ul {
+  flex-direction: column;
+}
+
+@media (max-width: 26rem) {
+  .header-row .brand {
+    font-size: 1.05rem;
+    letter-spacing: 0.2em;
+  }
+
+  .header-row .mark {
+    display: none;
+  }
+
+  .header-row {
+    gap: 0.5rem;
+  }
+
+  .header-row button,
+  .header-download {
+    padding-inline: 0.8rem;
+    font-size: 0.95rem;
+  }
+}
+
+@media (min-width: 68rem) {
+  .menu-button,
+  .has-menu .menu-button {
+    display: none;
+  }
+
+  .header-row nav,
+  .has-menu .header-row nav {
+    display: block;
+    order: 0;
+    width: auto;
+    margin-left: auto;
+  }
+
+  .has-menu nav ul {
+    flex-direction: row;
+  }
+
+  .header-row ul {
+    padding: 0;
+  }
+
+  .header-download,
+  .has-menu .menu-button ~ .header-download {
+    margin-left: 0;
+  }
+}
+
+.site-footer {
+  border-top: 1px solid var(--line);
+  padding-block: 3rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.site-footer .brand {
+  color: var(--ivory);
+}
+
+.site-footer ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.75rem;
+  list-style: none;
+  padding: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

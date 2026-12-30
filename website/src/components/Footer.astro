@@ -1,0 +1,22 @@
+---
+import { ISSUES_URL, RELEASES_URL, REPOSITORY_URL } from '../lib/releases';
+import Mark from './Mark.astro';
+---
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p class="brand"><Mark /> <span>DarkFlix</span></p>
+    <ul>
+      <li><a href="#telecharger">Télécharger</a></li>
+      <li><a href={RELEASES_URL} rel="noopener">Versions</a></li>
+      <li><a href={REPOSITORY_URL} rel="noopener">Code source</a></li>
+      <li><a href={ISSUES_URL} rel="noopener">Signaler un problème</a></li>
+      <li><a href={`${REPOSITORY_URL}/blob/main/LICENSE`} rel="noopener">Licence MIT</a></li>
+    </ul>
+    <p>
+      This product uses the TMDB API but is not endorsed or certified by TMDB. Les marques, affiches et images appartiennent à leurs
+      propriétaires. Ce site ne dépose aucun cookie et ne mesure pas l’audience ; votre navigateur interroge GitHub pour connaître la
+      dernière version.
+    </p>
+  </div>
+</footer>

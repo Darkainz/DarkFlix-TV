@@ -1,0 +1,27 @@
+---
+import { Image } from 'astro:assets';
+import { features } from '../data/site';
+---
+
+<section id="fonctionnalites" class="section" aria-labelledby="features-title">
+  <div class="wrap">
+    <h2 id="features-title">Ce que DarkFlix sait faire</h2>
+    <p class="section-intro">
+      DarkFlix n’héberge aucun contenu : c’est le lecteur qui réunit un catalogue et les sources que vous activez.
+    </p>
+    <ul class="features">
+      {
+        features.map((feature) => (
+          <li class:list={['feature', { tall: feature.shot.image.height > feature.shot.image.width }]}>
+            <div>
+              <h3>{feature.title}</h3>
+              <p>{feature.text}</p>
+            </div>
+            <Image src={feature.shot.image} alt={feature.shot.alt} widths={[360, 640, 1000]} sizes="(min-width: 56rem) 34rem, 90vw" />
+          </li>
+        ))
+      }
+    </ul>
+    <p class="section-next"><a href="#telecharger">Aller au téléchargement</a></p>
+  </div>
+</section>

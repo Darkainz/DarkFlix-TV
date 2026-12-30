@@ -1,0 +1,31 @@
+---
+import { Image } from 'astro:assets';
+import { devices } from '../data/site';
+import DownloadButton from './DownloadButton.astro';
+---
+
+<section id="appareils" class="section band" aria-labelledby="devices-title">
+  <div class="wrap" data-tabs>
+    <h2 id="devices-title">Choisissez votre appareil</h2>
+    <p class="section-intro">Deux fichiers couvrent tout : un APK pour Android, un installateur pour Windows.</p>
+    <div class="tabs" data-tablist hidden>
+      {devices.map((device) => <button type="button" id={`tab-${device.id}`} data-tab={device.id} aria-controls={`panel-${device.id}`}>{device.tab}</button>)}
+    </div>
+    {
+      devices.map((device) => (
+        <div class:list={['device', `device-${device.id}`]} id={`panel-${device.id}`} data-panel={device.id}>
+          <div class="device-shot">
+            <Image src={device.shot.image} alt={device.shot.alt} widths={[360, 720, 1200]} sizes="(min-width: 56rem) 40rem, 92vw" />
+          </div>
+          <div class="device-text">
+            <h3>{device.title}</h3>
+            <p>{device.text}</p>
+            <ul>{device.controls.map((control) => <li>{control}</li>)}</ul>
+            <p class="requirement">{device.requirement}</p>
+            <DownloadButton platform={device.platform} />
+          </div>
+        </div>
+      ))
+    }
+  </div>
+</section>
