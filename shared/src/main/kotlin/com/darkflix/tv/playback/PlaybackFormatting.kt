@@ -63,6 +63,13 @@ object PlaybackFormatting {
             normalized == number.toString()
     }
 
+    /** [quality] unless [label] already says it ("Internet Archive · 360p"), so it is not shown twice. */
+    fun qualityNotInLabel(label: String, quality: String?): String? {
+        val wanted = quality?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val word = Regex("""(?<![\p{L}\p{N}])${Regex.escape(wanted)}(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+        return wanted.takeUnless { word.containsMatchIn(label) }
+    }
+
     /**
      * Label in the app language for a language code or a version tag: "fr" -> "Français", "jpn" -> "Japonais",
      * "VOSTFR" -> "VOSTFR". Null or blank stays null.

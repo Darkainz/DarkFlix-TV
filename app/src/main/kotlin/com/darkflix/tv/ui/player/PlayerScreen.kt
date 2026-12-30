@@ -870,7 +870,7 @@ private fun EndOverlay(
 private fun sourceLine(source: StreamSource): String =
     listOfNotNull(
         source.label.takeIf { it.isNotBlank() },
-        source.qualityLabel,
+        PlaybackFormatting.qualityNotInLabel(source.label, source.qualityLabel),
         PlaybackFormatting.languageLabel(source.language),
     ).joinToString(" · ")
 

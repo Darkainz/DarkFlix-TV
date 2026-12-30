@@ -3,6 +3,7 @@ package com.darkflix.tv.ui.player
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.TextKey
 import com.darkflix.tv.core.Texts
+import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.provider.StreamSource
 
 /** Tabs of the player settings panel, in display order. */
@@ -43,7 +44,7 @@ internal data class PlayerCapabilities(
 /** "Provider · quality · language" for the panel header, or null when there is no source. */
 internal fun sourceTitle(source: StreamSource?): String? {
     if (source == null) return null
-    return listOfNotNull(source.label, source.qualityLabel, source.language)
+    return listOfNotNull(source.label, PlaybackFormatting.qualityNotInLabel(source.label, source.qualityLabel), source.language)
         .map(String::trim)
         .filter(String::isNotEmpty)
         .joinToString(" · ")

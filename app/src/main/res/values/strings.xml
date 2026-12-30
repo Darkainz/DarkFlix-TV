@@ -150,7 +150,8 @@
     <string name="nav_movies">Films</string>
     <string name="nav_series">Séries</string>
     <string name="nav_library">Ma liste</string>
-    <string name="nav_downloads">Téléch.</string>
+    <string name="nav_downloads">Téléchargements</string>
+    <string name="nav_downloads_short">Téléch.</string>
     <string name="nav_search">Recherche</string>
     <string name="nav_settings">Réglages</string>
     <string name="player_tab_source">Source</string>
@@ -563,10 +564,10 @@
     <string name="pc_update_installing_short">Installation…</string>
     <string name="library_empty_downloads">Les films et épisodes téléchargés apparaîtront ici.</string>
     <string name="download_quality_title">Options de téléchargement</string>
-    <string name="download_dialog_eyebrow">Téléchargement</string>
     <string name="download_confirm">Confirmer</string>
     <string name="download_quality_best">Meilleure disponible</string>
-    <string name="download_quality_unknown">Inconnue</string>
+    <string name="download_quality_unknown">Qualité de la source</string>
+    <string name="download_quality_unknown_hint">Résolution non précisée par la source</string>
     <string name="download_language_unknown">Inconnue</string>
     <string name="download_no_source">Aucune source téléchargeable pour ce titre.</string>
     <string name="download_season">Télécharger la saison</string>
@@ -627,8 +628,14 @@
     <string name="downloads_episodes_progress">%1$d/%2$d épisodes</string>
     <string name="downloads_title_pause_all">Tout mettre en pause</string>
     <string name="downloads_title_resume_all">Tout reprendre</string>
-    <string name="downloads_delete_all_title">Supprimer les téléchargements ?</string>
-    <string name="downloads_delete_all_message">Les %1$d téléchargements de « %2$s » seront supprimés de cet appareil.</string>
+    <plurals name="downloads_delete_all_title">
+        <item quantity="one">Supprimer le téléchargement ?</item>
+        <item quantity="other">Supprimer les téléchargements ?</item>
+    </plurals>
+    <plurals name="downloads_delete_all_message">
+        <item quantity="one">%1$d téléchargement de « %2$s » sera supprimé de cet appareil.</item>
+        <item quantity="other">Les %1$d téléchargements de « %2$s » seront supprimés de cet appareil.</item>
+    </plurals>
     <string name="downloads_title_downloading">Téléchargement en cours</string>
     <string name="downloads_title_queued">En attente</string>
     <string name="downloads_title_paused">En pause</string>

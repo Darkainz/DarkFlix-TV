@@ -2,6 +2,7 @@ package com.darkflix.tv.ui.downloads
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,6 +47,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -177,8 +182,13 @@ fun DownloadsScreen(
     }
     pendingTitleRemoval?.let { title ->
         ConfirmDialog(
-            title = stringResource(R.string.downloads_delete_all_title),
-            message = stringResource(R.string.downloads_delete_all_message, title.items.size, title.title),
+            title = pluralStringResource(R.plurals.downloads_delete_all_title, title.items.size),
+            message = pluralStringResource(
+                R.plurals.downloads_delete_all_message,
+                title.items.size,
+                title.items.size,
+                title.title,
+            ),
             confirmLabel = stringResource(R.string.confirm_remove),
             onConfirm = {
                 pendingTitleRemoval = null
@@ -356,6 +366,7 @@ private fun DownloadCardFrame(
     summary: @Composable ColumnScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
+    val firstAction = remember { FocusRequester() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -363,7 +374,10 @@ private fun DownloadCardFrame(
     ) {
         DarkFlixCard(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                // By geometry, Down could skip Pause / Resume and land on the destructive button.
+                .focusProperties { down = firstAction },
             // Not scaled: it would grow over its own buttons.
             focusedScale = 1f,
             containerColor = containerColor,
@@ -378,7 +392,12 @@ private fun DownloadCardFrame(
             )
         }
         Row(
-            modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+            modifier = Modifier
+                // Above the focused card, whose glow spills over its edges.
+                .zIndex(2f)
+                .padding(start = 10.dp, top = 8.dp, end = 10.dp, bottom = 10.dp)
+                .focusRequester(firstAction)
+                .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             content = actions,

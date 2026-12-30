@@ -94,6 +94,24 @@ class DownloadsRemoteTest {
     }
 
     @Test
+    fun `down from an active card lands on Pause, not on Annuler`() {
+        show {
+            ActiveTitleCard(
+                title = title(DownloadStatus.DOWNLOADING),
+                speedBytesPerSecond = 0L,
+                onOpen = {},
+                onPause = {},
+                onResume = {},
+                onRetry = {},
+                onCancel = {},
+            )
+        }
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        compose.onNodeWithText("Pause").assertIsFocused()
+    }
+
+    @Test
     fun `a downloaded title card lets the remote reach its buttons`() {
         show {
             DownloadedTitleCard(
