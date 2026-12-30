@@ -578,6 +578,13 @@ abstract class PlaybackController(
         _state.update { it.copy(switchingSource = null) }
     }
 
+    /** The viewer's latest request wins: an adjacent episode still being searched is no longer wanted. */
+    private fun cancelEpisodeSearch() {
+        episodeJob?.cancel()
+        episodeJob = null
+        _state.update { it.copy(episodeBusy = false) }
+    }
+
     /** Back to the source the viewer left, at the same place. */
     fun switchBack() {
         val previous = _state.value.previousSource ?: return
@@ -587,6 +594,7 @@ abstract class PlaybackController(
     private fun switchSource(source: StreamSource, positionMs: Long?) {
         val request = _state.value.request ?: return
         if (handedOver) return
+        cancelEpisodeSearch()
         if (source.sameAs(request.source)) {
             cancelPendingSwitch()
             return
@@ -619,6 +627,7 @@ abstract class PlaybackController(
     fun switchProviderAuto(providerId: String) {
         val request = _state.value.request ?: return
         if (handedOver) return
+        cancelEpisodeSearch()
         val candidates = SourcePick.order(
             listedSources(request).filter { it.providerId == providerId },
             pickPreference(), sourceMemory::score, sourceMemory::height,

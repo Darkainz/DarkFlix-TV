@@ -1,6 +1,12 @@
 package com.darkflix.tv.playback
 
+import com.darkflix.tv.provider.MediaProvider
+import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.ResolvableStreams
 import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.StreamSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -105,7 +111,7 @@ class EpisodeContinuationTest {
     }
 
     /** The episode after the first, chosen by the viewer on a VF player of provider "a". */
-    private suspend fun nextAfterChoice(vararg providers: FakeStreamProvider): ContinuationResult {
+    private suspend fun nextAfterChoice(vararg providers: MediaProvider): ContinuationResult {
         val current = PlaybackRequest(
             media = series("a", "b"),
             season = season(1, episodes = episodes),
@@ -127,6 +133,39 @@ class EpisodeContinuationTest {
         val b = FakeStreamProvider(id = "b", streamsFor = { listOf(source("b", "b1", language = "VF")) })
 
         assertEquals("a5", nextAfterChoice(a, b).sourceId())
+    }
+
+    @Test
+    fun `after a choice, five players of the chosen provider are tried at most`() = runTest {
+        val a = FakeStreamProvider(
+            id = "a",
+            streamsFor = { (1..8).map { source("a", "a$it", language = "VF") } },
+            failResolve = setOf("a1", "a2", "a3", "a4", "a5"),
+        )
+        val b = FakeStreamProvider(id = "b", streamsFor = { listOf(source("b", "b1", language = "VF")) })
+
+        assertEquals("b1", nextAfterChoice(a, b).sourceId())
+    }
+
+    /** A provider whose links take a while. */
+    private class SlowLinks(private val inner: FakeStreamProvider) : MediaProvider by inner, ResolvableStreams {
+        override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+            delay(25_000)
+            return inner.resolve(source)
+        }
+    }
+
+    @Test
+    fun `after a choice, slow links of the chosen provider are not waited for without end`() = runTest {
+        val a = FakeStreamProvider(
+            id = "a",
+            streamsFor = { (1..5).map { source("a", "a$it", language = "VF") } },
+            failResolve = setOf("a1", "a2", "a3"),
+        )
+        val b = FakeStreamProvider(id = "b", streamsFor = { listOf(source("b", "b1", language = "VF")) })
+
+        assertEquals("b1", nextAfterChoice(SlowLinks(a), b).sourceId())
+        assertTrue(currentTime <= 61_000)
     }
 
     @Test

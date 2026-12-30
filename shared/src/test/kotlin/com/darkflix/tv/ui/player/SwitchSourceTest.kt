@@ -439,6 +439,39 @@ class SwitchSourceTest {
         }
     }
 
+    /** The next episode is being looked for, on slow links, and the viewer picks another player meanwhile. */
+    private fun pickDuringEpisodeSearch(pick: (FakeController) -> Unit) {
+        val episodes = listOf(episode(1), episode(2))
+        val a = FakeStreamProvider("a", episodes = episodes, streamsFor = { listOf(source("a", "a-e2")) })
+        val show = series("a", "b", seasons = listOf(season(1, episodes)))
+        play(
+            PlaybackRequest(
+                show, season(1, episodes), episodes[0], source("a", "a-e1"),
+                alternatives = listOf(source("b", "x")),
+            ),
+            SlowLinks(a), FakeStreamProvider("b"),
+        ) { controller ->
+            controller.changeEpisode(EpisodeDirection.NEXT)
+            runCurrent()
+            assertEquals(true, controller.state.value.episodeBusy)
+
+            pick(controller)
+            settle()
+
+            assertEquals("x", controller.playing())
+            assertEquals(1, controller.state.value.request?.episode?.number)
+            assertEquals(false, controller.state.value.episodeBusy)
+        }
+    }
+
+    @Test
+    fun `a source picked during an episode search wins over it`() =
+        pickDuringEpisodeSearch { it.switchSource(source("b", "x")) }
+
+    @Test
+    fun `automatic picked during an episode search wins over it`() =
+        pickDuringEpisodeSearch { it.switchProviderAuto("b") }
+
     /** "Lecture auto" on a source that shows nothing, and a choice that takes longer than it is given. */
     private fun slowStartAndSlowChoice(failResolve: Set<String> = emptySet(), body: TestScope.(FakeController) -> Unit) = play(
         request(first, listOf(second, source("b", "x")), auto = true),

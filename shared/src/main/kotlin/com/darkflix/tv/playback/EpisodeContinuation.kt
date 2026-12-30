@@ -12,6 +12,7 @@ import com.darkflix.tv.provider.StreamProgress
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Outcome of a move to the previous or next episode. */
 sealed interface ContinuationResult {
@@ -100,10 +101,13 @@ class EpisodeContinuation(
                     val (own, others) = step.sources.partition { it.providerId == providerId }
                     val listed = EpisodeNavigation.preferred(own, current.source) +
                         EpisodeNavigation.preferred(others, current.source)
-                    // Every candidate of the viewer's provider, as soon as it answers.
+                    // The viewer's provider first, as soon as it answers: more tries than elsewhere, within a time.
                     if (!ownTried && providerId !in step.pendingProviders) {
                         ownTried = true
-                        ready = firstReady(candidates(listed).filter { it.providerId == providerId }, listed)
+                        val tries = candidates(listed).filter { it.providerId == providerId }
+                        ready = withTimeoutOrNull(OWN_PROVIDER_TIME_MS) {
+                            firstReady(tries.take(MAX_OWN_PROVIDER_ATTEMPTS), listed)
+                        }
                     }
                     // None of them: the other providers, once they have all answered.
                     if (ready == null && step.done) {
@@ -126,6 +130,10 @@ class EpisodeContinuation(
 
     companion object {
         const val DEFAULT_MAX_RESOLVE_ATTEMPTS = 3
+
+        /** After a choice: the players of that provider tried, and for how long, before the other providers. */
+        private const val MAX_OWN_PROVIDER_ATTEMPTS = 5
+        private const val OWN_PROVIDER_TIME_MS = 60_000L
 
         /**
          * Collects [progress] until [EpisodeNavigation.decide] picks a source, and returns it with every
