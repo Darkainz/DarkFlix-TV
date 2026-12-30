@@ -35,6 +35,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Offline downloads: the shared source of truth (Room table) and the rules for turning a title,
@@ -71,6 +73,9 @@ class DownloadRepository(
 
     /** Keeps a removal from landing between the last check of a retry and the row it writes back. */
     private val retryWrites = Mutex()
+
+    /** Readers that failed lately, per title; kept in memory only. */
+    private val failures = ConcurrentHashMap<String, List<Failure>>()
 
     /** Binds the platform engine once it exists (it is built over this repository). */
     fun attachEngine(engine: DownloadEngine) {
@@ -633,8 +638,9 @@ class DownloadRepository(
     /**
      * Queues a failed download again. When streaming providers are available, the source is resolved
      * freshly first: signed links expire and hosts rotate them, so replaying the stored URL would fail
-     * again. The same language and resolution are kept, preferring another reader/URL over the one
-     * that failed. Falls back to the stored source when no fresh candidate can be found.
+     * again. The same language and resolution are kept, preferring a reader and a host that have not
+     * failed for this title lately, then another reader/URL than the one that just failed. Falls back
+     * to the stored source when no fresh candidate can be found.
      */
     suspend fun retry(id: String) {
         val row = dao.download(id) ?: return
@@ -653,6 +659,8 @@ class DownloadRepository(
             )
             return
         }
+        // A full disk says nothing about the reader.
+        if (row.errorMessage != AppStrings.get(Texts.download_no_space)) rememberFailure(row.mediaId, payload.source)
         val manager = providerManager
         val refreshed = if (manager != null) {
             attempt { freshPayload(payload, manager, failed = payload.source) }
@@ -694,6 +702,19 @@ class DownloadRepository(
         }
     }
 
+    private fun rememberFailure(mediaId: String, source: DownloadSource) {
+        val now = clock()
+        val failure = Failure(readerKey(source), hostOf(source.url), now)
+        failures[mediaId] = recentFailures(mediaId, now) + failure
+    }
+
+    private fun recentFailures(mediaId: String, now: Long = clock()): List<Failure> =
+        failures[mediaId].orEmpty().filter { now - it.at < FAILURE_MEMORY_MILLIS }
+
+    private fun readerKey(source: DownloadSource): String = "${source.providerId}|${source.id}"
+
+    private fun hostOf(url: String): String? = url.toHttpUrlOrNull()?.host
+
     private fun hasFreeSpace(): Boolean = engine.availableBytes() >= MIN_FREE_BYTES
 
     /** Same title/episode with a freshly resolved source at the stored language and quality. */
@@ -717,7 +738,7 @@ class DownloadRepository(
             .filter { !it.pending }
         if (pool.isEmpty()) return null
         val quality = DownloadQuality(SourceMetadataParser.qualityInfo(failed.qualityLabel).height)
-        val selected = selectRefreshCandidate(pool, quality, failed) ?: return null
+        val selected = selectRefreshCandidate(pool, quality, failed, recentFailures(payload.media.id)) ?: return null
         val source = selected.source.copy(
             qualityLabel = selected.qualityLabel ?: selected.source.qualityLabel,
         )
@@ -725,14 +746,17 @@ class DownloadRepository(
     }
 
     /**
-     * Picks the candidate closest to [quality] like [DownloadProbe.select], preferring another reader
-     * than the one that failed, then any other URL (fresh signed link), then the same source again.
+     * Picks the candidate closest to [quality] like [DownloadProbe.select], among the readers that have
+     * not failed lately on a host that has not either, else among those that have not failed. When every
+     * one has, another reader than the last [failed] one, then any other URL (fresh signed link), then
+     * the same source again.
      * The chosen candidate is narrowed to the selected height so the engine keeps that variant.
      */
     private fun selectRefreshCandidate(
         pool: List<DownloadCandidate>,
         quality: DownloadQuality,
         failed: DownloadSource,
+        recent: List<Failure>,
     ): DownloadCandidate? {
         if (pool.isEmpty()) return null
         fun sameReader(candidate: DownloadCandidate): Boolean =
@@ -752,9 +776,15 @@ class DownloadRepository(
                 ?: best
             return candidate.copy(height = chosenHeight, heights = listOf(chosenHeight))
         }
+        val failedReaders = recent.map { it.reader }.toSet()
+        val failedHosts = recent.mapNotNull { it.host }.toSet()
+        val untriedReader = pool.filter { readerKey(it.source) !in failedReaders }
+        val untriedHost = untriedReader.filter { hostOf(it.source.url) !in failedHosts }
         val differentReader = pool.filterNot(::sameReader)
         val differentUrl = pool.filter { it.source.url != failed.url }
-        return selectIn(differentReader.filter { it.source.url != failed.url })
+        return selectIn(untriedHost)
+            ?: selectIn(untriedReader)
+            ?: selectIn(differentReader.filter { it.source.url != failed.url })
             ?: selectIn(differentReader)
             ?: selectIn(differentUrl)
             ?: selectIn(pool)
@@ -976,6 +1006,9 @@ class DownloadRepository(
         /** Floor below which nothing is queued: a stream's size is rarely known before it is fetched. */
         private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
+        /** How long a failed reader or host is avoided: outages and blocks often outlast a few retries. */
+        private const val FAILURE_MEMORY_MILLIS = 30L * 60 * 1000
+
         private val ACTIVE_STATUSES = setOf(
             DownloadStatus.QUEUED.name,
             DownloadStatus.DOWNLOADING.name,
@@ -1023,6 +1056,8 @@ class DownloadRepository(
         fun unavailable(): DownloadRepository = DownloadRepository(NoDownloadDao)
     }
 }
+
+private data class Failure(val reader: String, val host: String?, val at: Long)
 
 /** Events driving a progressive download probe. */
 private sealed interface ProbeEvent {

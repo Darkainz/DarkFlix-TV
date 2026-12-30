@@ -505,6 +505,38 @@ class DownloadRepositoryTest {
     }
 
     @Test
+    fun `retry does not go back to any reader or host that already failed while another is left`() = runTest {
+        fun reader(id: String, host: String) =
+            source("a", id, language = "VF", quality = "720p").copy(url = "https://$host/$id.m3u8", resolverKey = null)
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                listOf(reader("r1", "one.example"), reader("r2", "two.example"), reader("r3", "one.example"), reader("r4", "four.example"))
+            }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        suspend fun failAndRetry(): String {
+            repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "HTTP 500")
+            repo.retry(queued.id)
+            return engine.enqueued.last().url
+        }
+
+        assertEquals("https://one.example/r1.m3u8", engine.enqueued.single().url)
+        assertEquals("https://two.example/r2.m3u8", failAndRetry())
+        // r1 failed already, and r3 is on its host.
+        assertEquals("https://four.example/r4.m3u8", failAndRetry())
+        // Only r3 has not failed.
+        assertEquals("https://one.example/r3.m3u8", failAndRetry())
+        // Nothing else is left: a failed one is taken again rather than giving up.
+        assertTrue(failAndRetry() != "https://one.example/r3.m3u8")
+
+        // Failures are forgotten after a while.
+        now += 60 * 60 * 1000L
+        assertEquals("https://two.example/r2.m3u8", failAndRetry())
+        assertEquals("https://four.example/r4.m3u8", failAndRetry())
+    }
+
+    @Test
     fun `a new link drops the bytes of the old one, the same link keeps them`() = runTest {
         var url = "https://a.example/first.m3u8"
         val manager = managerOf(
