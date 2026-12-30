@@ -26,6 +26,10 @@ fun escapeStep(sourcesOpen: Boolean, fullscreen: Boolean, help: Boolean): Escape
     else -> EscapeStep.LEAVE
 }
 
+/** Whether the controls may leave a picture that is moving: never from under the pointer, nor beside the sources. */
+fun barsMayHide(playing: Boolean, pointerOnBars: Boolean, panelOpen: Boolean): Boolean =
+    playing && !pointerOnBars && !panelOpen
+
 /** The player command of a key press in the window, or null when the key is not one of the player's. */
 fun shortcutFor(event: KeyEvent): PlayerCommand? {
     if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return null
