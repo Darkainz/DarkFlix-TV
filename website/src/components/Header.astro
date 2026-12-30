@@ -1,0 +1,15 @@
+---
+import { REPOSITORY_URL } from '../lib/releases';
+import Mark from './Mark.astro';
+---
+
+<header class="top">
+  <a class="brand" href="#accueil"><Mark /> <span>DarkFlix</span></a>
+  <nav aria-label="Sections">
+    <a href="#appareils">Appareils</a>
+    <a href="#installation">Installation</a>
+    <a href="#faq">Questions</a>
+    <a href={REPOSITORY_URL} rel="noopener">GitHub</a>
+  </nav>
+  <a class="pill" href="#telecharger">Télécharger</a>
+</header>

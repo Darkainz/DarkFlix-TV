@@ -1,0 +1,33 @@
+---
+import Download from '../components/Download.astro';
+import Faq from '../components/Faq.astro';
+import Footer from '../components/Footer.astro';
+import Header from '../components/Header.astro';
+import Hero from '../components/Hero.astro';
+import Install from '../components/Install.astro';
+import Qualities from '../components/Qualities.astro';
+import Releases from '../components/Releases.astro';
+import Shapes from '../components/Shapes.astro';
+import Base from '../layouts/Base.astro';
+---
+
+<Base
+  title="DarkFlix : télécharger l’application pour Android TV, mobile et Windows"
+  description="DarkFlix est une application libre et gratuite pour parcourir et regarder films, séries et animés sur Android TV, téléphone, tablette et Windows. APK et installateur officiels."
+>
+  <Header />
+  <main id="contenu" tabindex="-1">
+    <Hero />
+    <Shapes />
+    <Qualities />
+    <Download />
+    <Install />
+    <Faq />
+    <Releases />
+  </main>
+  <Footer />
+</Base>
+
+<script>
+  import '../scripts/platform';
+</script>

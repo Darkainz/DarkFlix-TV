@@ -86,6 +86,35 @@ class LoopbackRelayTest {
 
     private val local = Regex("http://127\\.0\\.0\\.1:\\d+/[0-9a-f]{32}/[0-9a-f]{24}\\.(m3u8|mp4|vtt|ts)")
 
+    /** The rule itself is tested with VidzyToken: here, that every level of playlist goes through it. */
+    @Test
+    fun `a playlist's token follows its addresses down to the segments`() {
+        val asked = CopyOnWriteArrayList<String>()
+        val host = upstream { exchange ->
+            asked.add(exchange.requestURI.toString())
+            when (exchange.requestURI.path) {
+                "/master.m3u8" -> send(exchange, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nindex.m3u8")
+                "/index.m3u8" -> send(exchange, "#EXTM3U\n#EXTINF:4,\nseg-1.ts")
+                else -> send(exchange, 200, byteArrayOf(1))
+            }
+        }
+        val relay = LoopbackRelay(
+            OkHttpClient(),
+            backoffMillis = emptyList(),
+            isPrivateHost = { false },
+            guardDns = { it },
+            maxEntries = 10,
+            maxPlaylistBytes = 1L shl 20,
+            carryToken = { url, from -> url.newBuilder().encodedQuery(from.encodedQuery).build() },
+        ).also { closeables.add(it) }
+
+        val master = get(relay.register("${host.base}/master.m3u8?s=sig&e=42", emptyMap(), true, false))
+        val variant = get(lines(master.text).single())
+        get(lines(variant.text).single())
+
+        assertEquals(listOf("/master.m3u8", "/index.m3u8", "/seg-1.ts").map { "$it?s=sig&e=42" }, asked.toList())
+    }
+
     @Test
     fun `rewrites every address of a playlist and serves the children`() {
         val segment = ByteArray(100_000) { it.toByte() }

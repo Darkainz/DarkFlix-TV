@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -188,7 +189,7 @@ private fun HomeContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(heroHeight + topBarHeight)
+                        .heightIn(min = heroHeight + topBarHeight)
                         .alignToViewportTop(viewportHeightPx)
                         .onFocusChanged { rotation.heroHasFocus = it.hasFocus }
                         .onPreviewKeyEvent { event ->
@@ -211,7 +212,7 @@ private fun HomeContent(
                             HeroBanner(
                                 hero = hero,
                                 focus = focus,
-                                height = heroHeight,
+                                minHeight = heroHeight,
                                 pageIndex = heroPage,
                                 pageCount = heroRows.size,
                                 isFavorite = hero.media.id in favoriteIds,
@@ -318,11 +319,15 @@ private fun HeroBackdrop(media: Media?, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Text and buttons of the hero. [minHeight] is its share of the screen: on a short one (a phone in
+ * landscape) the banner grows to its content instead of squeezing the synopsis and the buttons away.
+ */
 @Composable
-private fun HeroBanner(
+internal fun HeroBanner(
     hero: HeroItem,
     focus: FocusMemory,
-    height: Dp,
+    minHeight: Dp,
     pageIndex: Int?,
     pageCount: Int,
     isFavorite: Boolean,
@@ -343,16 +348,17 @@ private fun HeroBanner(
     val metadata = listOfNotNull(media.releaseYear?.toString(), duration).joinToString(" · ")
     val phone = LocalFormFactor.current == FormFactor.PHONE
 
-    Box(modifier = Modifier.fillMaxWidth().height(height)) {
+    Box(modifier = Modifier.fillMaxWidth().heightIn(min = minHeight)) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .widthIn(max = HERO_TEXT_MAX_WIDTH)
-                .height(height)
+                .heightIn(min = minHeight)
                 .padding(
                     start = DarkFlixSpacing.ScreenHorizontal,
                     end = if (phone) DarkFlixSpacing.ScreenHorizontal else 0.dp,
-                    top = HERO_CONTENT_TOP,
+                    // A short screen needs every dp for the buttons to stay above the bottom bar.
+                    top = if (minHeight < HERO_SHORT_HEIGHT) HERO_CONTENT_TOP_SHORT else HERO_CONTENT_TOP,
                 ),
             verticalArrangement = Arrangement.spacedBy(HERO_CONTENT_GAP),
         ) {
@@ -568,5 +574,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mediaRow(
 
 private const val HERO_PLAY_KEY = "hero-play"
 private val HERO_CONTENT_TOP = 24.dp
+private val HERO_CONTENT_TOP_SHORT = 8.dp
+/** Below this share of the screen the banner is on a phone held in landscape. */
+private val HERO_SHORT_HEIGHT = 200.dp
 private val HERO_CONTENT_GAP = 6.dp
 private val HERO_TEXT_MAX_WIDTH = 500.dp

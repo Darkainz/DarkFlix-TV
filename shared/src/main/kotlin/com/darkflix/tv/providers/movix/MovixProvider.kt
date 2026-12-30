@@ -1,5 +1,6 @@
 package com.darkflix.tv.providers.movix
 
+import com.darkflix.tv.playback.VidzyToken
 import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.SafeDns

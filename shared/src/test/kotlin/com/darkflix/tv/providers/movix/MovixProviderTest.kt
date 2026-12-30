@@ -162,6 +162,34 @@ class MovixProviderTest {
     }
 
     @Test
+    fun `Vidzy check asks for the variant and segment with the master's token`() = runTest {
+        val master = "https://u1.vidzy.org/hls/abc/master.m3u8?s=sig&e=42"
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            val signed = url.queryParameter("s") == "sig" && url.queryParameter("e") == "42"
+            val body = when (url.pathSegments.last()) {
+                "master.m3u8" -> "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nindex.m3u8\n"
+                "index.m3u8" -> "#EXTM3U\n#EXTINF:4,\nseg-1.ts\n"
+                else -> "data"
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (signed) 200 else 403).message("")
+                .body(body.toResponseBody("application/vnd.apple.mpegurl".toMediaType()))
+                .build()
+        }.build()
+        val api = MovixApi(
+            ProviderContext(
+                httpClient = client,
+                json = Json { ignoreUnknownKeys = true },
+                cache = TestProviderCache(),
+                settings = InMemoryProviderSettings(),
+            ),
+        )
+
+        assertTrue(api.firstSegmentResponds(master, referer = "https://vidzy.org/embed", origin = "https://vidzy.org"))
+    }
+
+    @Test
     fun `uses the Vidzy embed origin and page as HLS request headers`() = runTest {
         val embedUrl = "https://vidzy.test/embed?id=fixture"
         val embedOrigin = "https://vidzy.test"

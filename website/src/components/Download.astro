@@ -1,0 +1,39 @@
+---
+import { RELEASES_URL } from '../lib/releases';
+import { download, known } from '../data/release';
+import DownloadButton from './DownloadButton.astro';
+
+const files = { android: download('android').asset, windows: download('windows').asset };
+// "<" is escaped so that release notes can never close the script element.
+const embedded = JSON.stringify(known).replaceAll('<', '\\u003c');
+---
+
+<section id="telecharger" class="download-zone" aria-labelledby="download-title">
+  <div class="column">
+    <h2 id="download-title">Allumez DarkFlix.</h2>
+    <p>Gratuit, au code ouvert. Les fichiers viennent directement des <a href={RELEASES_URL} rel="noopener">versions publiées sur GitHub</a>.</p>
+    <div class="two">
+      <div>
+        <h3>Android</h3>
+        <p>Télé, téléphone et tablette.</p>
+        <DownloadButton platform="android" />
+        <div class="download-note" data-download-note="android">
+          {files.android && <span class="file-name">{files.android.name}</span>}
+          {files.android?.sha256 && <details><summary>Empreinte SHA-256</summary><code>{files.android.sha256}</code></details>}
+        </div>
+        <p class="to-tv"><a href="#installer-tv">Installer sur une télé</a></p>
+      </div>
+      <div>
+        <h3>Windows</h3>
+        <p>PC sous Windows 10 ou 11, 64 bits.</p>
+        <DownloadButton platform="windows" />
+        <div class="download-note" data-download-note="windows">
+          {files.windows && <span class="file-name">{files.windows.name}</span>}
+          {files.windows?.sha256 && <details><summary>Empreinte SHA-256</summary><code>{files.windows.sha256}</code></details>}
+        </div>
+        <p class="warning">L’installateur n’est pas encore signé : <a href="#installer-windows">que faire si Windows vous avertit</a>.</p>
+      </div>
+    </div>
+  </div>
+  <script type="application/json" data-known-releases is:inline set:html={embedded} />
+</section>

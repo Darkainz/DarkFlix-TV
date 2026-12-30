@@ -1,0 +1,15 @@
+---
+import { Image } from 'astro:assets';
+import { movie, qualities, sources } from '../data/site';
+---
+
+<section class="qualities" aria-labelledby="qualities-title">
+  <h2 id="qualities-title">Fait pour regarder, pas pour chercher.</h2>
+  <ul>
+    {qualities.map((q) => (<li><h3>{q.title}</h3><p>{q.text}</p></li>))}
+  </ul>
+  <div class="pair">
+    <Image src={movie.image} widths={[640, 1000, 1600]} sizes="(min-width: 64rem) 52rem, 92vw" alt={movie.alt} />
+    <Image src={sources.image} widths={[360, 720]} sizes="(min-width: 64rem) 18rem, 60vw" alt={sources.alt} />
+  </div>
+</section>

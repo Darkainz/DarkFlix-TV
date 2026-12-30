@@ -1,0 +1,38 @@
+---
+import { Image } from 'astro:assets';
+import { home } from '../data/site';
+import { publishedOn, stable } from '../data/release';
+import DownloadButton from './DownloadButton.astro';
+
+const tv = home;
+---
+
+<section id="accueil" class="hero" aria-labelledby="hero-title">
+  <h1 id="hero-title">Éteignez la lumière.</h1>
+  <p class="lead">
+    Films, séries et animés dans une seule application, libre et gratuite, pour la télé, le téléphone, la tablette et le PC.
+  </p>
+  <div class="actions" data-actions>
+    <DownloadButton platform="android" />
+    <DownloadButton platform="windows" />
+  </div>
+  <p class="help" data-help>
+    <span data-published>{stable && `Version ${stable.version}, publiée le ${publishedOn}.`}</span>{' '}
+    Gratuit, code ouvert. <a href="#installation" data-help-link>Comment l’installer</a>
+  </p>
+  <div class="elsewhere" data-unsupported hidden>
+    <p>DarkFlix n’existe pas pour iPhone, iPad, Mac ni Linux.</p>
+    <button class="button" type="button" data-copy>Copier le lien pour un autre appareil</button>
+    <span role="status" data-copied></span>
+    <p><a href="#telecharger">Voir les fichiers Android et Windows</a></p>
+  </div>
+  <p class="after" data-after role="status"></p>
+
+  <div class="screen-room">
+    <Image class="glow" src={tv.image} width={96} alt="" aria-hidden="true" loading="eager" />
+    <div class="set">
+      <Image src={tv.image} widths={[640, 1200, 1920]} sizes="(min-width: 80rem) 72rem, 92vw" alt={tv.alt} loading="eager" fetchpriority="high" />
+      <span class="eclipse" aria-hidden="true"></span>
+    </div>
+  </div>
+</section>

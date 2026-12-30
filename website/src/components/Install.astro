@@ -1,0 +1,50 @@
+---
+// Steps are ordered lists because they are done in order.
+---
+
+<section id="installation" class="column block" aria-labelledby="install-title">
+  <div>
+    <h2 id="install-title">Installer</h2>
+    <div class="steps">
+      <article id="installer-tv">
+        <h3>Sur Android TV ou Google TV</h3>
+        <ol>
+          <li>Sur un ordinateur, téléchargez l’APK et copiez-le sur une clé USB.</li>
+          <li>Sur la télé, installez un gestionnaire de fichiers depuis le Play Store.</li>
+          <li>Branchez la clé, ouvrez le gestionnaire de fichiers et choisissez l’APK.</li>
+          <li>Quand Android le demande, autorisez ce gestionnaire à installer des applications. Le réglage se trouve aussi dans « Sources inconnues », sous Applications ; son emplacement varie d’une télé à l’autre.</li>
+          <li>Ouvrez DarkFlix, puis saisissez votre jeton TMDB ou continuez sans.</li>
+        </ol>
+        <details class="advanced">
+          <summary>Avancé : depuis un ordinateur</summary>
+          <p>Avec le débogage réseau activé sur la télé : <code>adb connect adresse-de-la-télé</code>, puis <code>adb install DarkFlix-TV.apk</code> en reprenant le nom exact du fichier.</p>
+        </details>
+      </article>
+      <article id="installer-android">
+        <h3>Sur téléphone ou tablette</h3>
+        <ol>
+          <li>Téléchargez l’APK depuis cette page avec l’appareil.</li>
+          <li>Ouvrez le fichier et autorisez l’installation depuis cette source.</li>
+          <li>Confirmez l’installation dans l’écran d’Android.</li>
+          <li>Au premier lancement, saisissez votre jeton TMDB ou continuez sans.</li>
+        </ol>
+      </article>
+      <article id="installer-windows">
+        <h3>Sur Windows</h3>
+        <ol>
+          <li>Téléchargez l’installateur <code>.exe</code> et lancez-le.</li>
+          <li>Si « Windows a protégé votre ordinateur » s’affiche, choisissez <strong>Informations complémentaires</strong>, puis <strong>Exécuter quand même</strong>.</li>
+          <li>Suivez les étapes. Aucun droit administrateur n’est demandé.</li>
+          <li>Sous Windows 10, si DarkFlix signale que Microsoft Edge WebView2 manque, installez-le depuis le site de Microsoft puis relancez l’application.</li>
+        </ol>
+        <p>
+          Cet avertissement vient de l’absence de signature, pas d’une analyse du fichier. Ne continuez que si le fichier vient
+          de la page GitHub de DarkFlix. Pour le contrôler, comparez son empreinte avec « Empreinte SHA-256 » sous le bouton Windows ou, à défaut, avec « Windows SHA-256 » dans les
+          notes de la version sur GitHub (majuscules ou minuscules, peu importe). Si le fichier n’est pas dans Téléchargements, adaptez le chemin :
+        </p>
+        <pre tabindex="0" aria-label="Commande PowerShell"><code>Get-FileHash "$HOME\Downloads\darkflix-*-win-x64-nsis.exe" -Algorithm SHA256</code></pre>
+      </article>
+    </div>
+    <p class="back"><a href="#telecharger">Retour au téléchargement</a></p>
+  </div>
+</section>

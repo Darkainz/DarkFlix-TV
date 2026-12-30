@@ -1,0 +1,64 @@
+---
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/bricolage-grotesque/wght.css';
+import '../styles/base.css';
+import { getImage } from 'astro:assets';
+import banner from '../assets/banner.png';
+import { REPOSITORY_URL } from '../lib/releases';
+
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const shared = await getImage({ src: banner, format: 'png' });
+// Social networks want a full address: it exists only when the host has given one.
+const absolute = (path: string) => (Astro.site ? new URL(path, Astro.site).href : null);
+const image = absolute(shared.src);
+const canonical = absolute(Astro.url.pathname);
+const structured = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'DarkFlix',
+  description,
+  applicationCategory: 'MultimediaApplication',
+  operatingSystem: 'Android 6.0, Windows 10, Windows 11',
+  license: `${REPOSITORY_URL}/blob/main/LICENSE`,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
+};
+const policy =
+  "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+  "font-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'";
+---
+
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {import.meta.env.PROD && <meta http-equiv="Content-Security-Policy" content={policy} />}
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+    <link rel="apple-touch-icon" href={`${base}icon.webp`} />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:site_name" content="DarkFlix" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {image && <meta property="og:image" content={image} />}
+    {image && <meta property="og:image:alt" content="Logo DarkFlix : un anneau orange et le nom en lettres ivoire." />}
+    {canonical && <meta property="og:url" content={canonical} />}
+    {canonical && <link rel="canonical" href={canonical} />}
+    <meta name="twitter:card" content={image ? 'summary_large_image' : 'summary'} />
+    <script type="application/ld+json" is:inline set:html={JSON.stringify(structured)} />
+  </head>
+  <body>
+    <a class="skip" href="#contenu">Aller au contenu</a>
+    <slot />
+  </body>
+</html>
