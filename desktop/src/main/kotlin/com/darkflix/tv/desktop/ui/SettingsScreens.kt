@@ -151,6 +151,9 @@ fun SettingsScreen(container: DesktopContainer, entry: Entry) {
                     Choose(Texts.settings_subtitle_language, label(SettingsViewModel.LANGUAGE_CHOICES, player.preferredSubtitleLanguage)) {
                         change { it.copy(preferredSubtitleLanguage = SettingsViewModel.next(SettingsViewModel.LANGUAGE_CHOICES, it.preferredSubtitleLanguage)) }
                     }
+                    Choose(Texts.settings_max_quality, label(SettingsViewModel.QUALITY_CHOICES, player.maxVideoHeight)) {
+                        change { it.copy(maxVideoHeight = SettingsViewModel.next(SettingsViewModel.QUALITY_CHOICES, it.maxVideoHeight)) }
+                    }
                     Choose(Texts.player_step, "${player.seekStepSeconds} s") {
                         change { it.copy(seekStepSeconds = SEEK_STEPS_SECONDS[(SEEK_STEPS_SECONDS.indexOf(it.seekStepSeconds) + 1) % SEEK_STEPS_SECONDS.size]) }
                     }

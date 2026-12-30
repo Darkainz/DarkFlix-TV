@@ -55,6 +55,21 @@ class LoopbackRelay internal constructor(
     @Volatile
     override var onRefused: ((status: Int) -> Unit)? = null
 
+    @Volatile
+    override var maxHeight: Int? = null
+
+    @Volatile
+    override var onQualities: ((List<Int>) -> Unit)? = null
+
+    @Volatile
+    override var audioName: String? = null
+
+    @Volatile
+    override var audioLanguage: String? = null
+
+    @Volatile
+    override var onAudios: ((List<AudioOption>, String) -> Unit)? = null
+
     private data class Entry(
         val url: HttpUrl,
         val extension: String,
@@ -370,7 +385,8 @@ class LoopbackRelay internal constructor(
      * What cannot be relayed is removed: the player must never see an upstream address.
      */
     private fun rewrite(text: String, base: HttpUrl, parent: Entry): String {
-        val lines = text.removePrefix("\uFEFF").lines().map { it.trim() }
+        val current = synchronized(lock) { parent.generation == generation }
+        val lines = offered(text.removePrefix("\uFEFF").lines().map { it.trim() }, current)
         val fragmented = lines.any { it.startsWith("#EXT-X-MAP:") }
         var count = 0
         fun local(url: HttpUrl, extension: String): String {
@@ -409,6 +425,81 @@ class LoopbackRelay internal constructor(
         pending.filterNot { it.second }.forEach { out.append(it.first).append('\n') }
         return out.toString()
     }
+
+    /** A variant of a master playlist: the lines of its tag and address, and what its tag says. */
+    private class Variant(val tag: Int, val address: Int, val height: Int?, val bandwidth: Long, val audio: String?, val codecs: String)
+
+    private class Rendition(val line: Int, val group: String?, val option: AudioOption)
+
+    private fun attributes(line: String) = ATTRIBUTE.findAll(line.substringAfter(':'))
+        .associate { it.groupValues[1].uppercase() to it.groupValues[2].trim('"') }
+
+    private fun variants(lines: List<String>): List<Variant> = lines.indices.mapNotNull { tag ->
+        if (!lines[tag].startsWith("#EXT-X-STREAM-INF")) return@mapNotNull null
+        val address = (tag + 1 until lines.size).firstOrNull { lines[it].isNotEmpty() && !lines[it].startsWith("#") }
+            ?: return@mapNotNull null
+        val said = attributes(lines[tag])
+        val size = said["RESOLUTION"]?.split('x')
+        val width = size?.getOrNull(0)?.toIntOrNull()
+        val height = size?.getOrNull(1)?.toIntOrNull()
+        // A wide film is shorter than its class (1920x800 is 1080p); 2048x1080 is already 1080p.
+        val shown = if (width == null || height == null) null else if (width * 90 <= height * 176) height else (width * 9 + 8) / 16
+        Variant(tag, address, shown, said["BANDWIDTH"]?.toLongOrNull() ?: 0L, said["AUDIO"], said["CODECS"].orEmpty())
+    }
+
+    /** The audio tracks of a master playlist. One without an address of its own is the sound inside the video. */
+    private fun renditions(lines: List<String>): List<Rendition> = lines.indices.mapNotNull { line ->
+        if (!lines[line].startsWith("#EXT-X-MEDIA:")) return@mapNotNull null
+        val said = attributes(lines[line])
+        val name = said["NAME"]?.takeIf { said["TYPE"] == "AUDIO" } ?: return@mapNotNull null
+        Rendition(line, said["GROUP-ID"], AudioOption(name, said["LANGUAGE"], said["DEFAULT"] == "YES"))
+    }
+
+    /**
+     * The lines of a master playlist the player is given: all of them, or, under [maxHeight], with one variant
+     * only, and with the wanted audio track alone in its group. The Windows player has no way to hold a quality
+     * itself, stays low for long after a seek, and freezes the picture when it is told to switch track.
+     */
+    private fun offered(lines: List<String>, tell: Boolean): List<String> {
+        val variants = variants(lines)
+        // H.264 where the stream has it: Windows does not decode every other codec.
+        val decodable = variants.filter { it.codecs.isEmpty() || "avc" in it.codecs }
+        val choosable = if (decodable.any { "avc" in it.codecs && it.height != null }) decodable else variants
+        val heights = choosable.mapNotNull { it.height }.distinct().sortedDescending()
+        if (heights.size >= 2 && tell) onQualities?.invoke(heights)
+        // Under a maximum, a single H.264 height still has to be kept apart from the codecs left out.
+        val height = if (heights.size >= 2 || choosable.size < variants.size) pickHeight(heights, maxHeight) else null
+        var pool = if (height == null) variants else choosable.filter { it.height == height }
+
+        val renditions = renditions(lines)
+        // Only the groups a remaining variant plays: a track of another could be picked and not heard.
+        val played = pool.mapNotNullTo(HashSet()) { it.audio }
+        val heard = renditions.filter { played.isEmpty() || it.group in played }
+        val options = heard.map { it.option }.distinctBy { it.name }
+        val wanted = if (options.size < 2) null else pickAudio(options, audioName, audioLanguage)
+        if (options.size >= 2 && tell) {
+            onAudios?.invoke(options, (wanted ?: options.firstOrNull { it.isDefault } ?: options.first()).name)
+        }
+        // In each group, the wanted track under its name, else its language.
+        val chosen = if (wanted == null) emptyMap() else heard.groupBy { it.group }.mapNotNull { (group, tracks) ->
+            val pick = pickAudio(tracks.map { it.option }, wanted.name, wanted.language) ?: return@mapNotNull null
+            group to tracks.first { it.option == pick }
+        }.toMap()
+        // Where one group has it, the variants playing another group would be heard in another language.
+        if (chosen.isNotEmpty()) pool = pool.filter { it.audio == null || it.audio in chosen }.ifEmpty { pool }
+        if (height != null) {
+            // The first audio group listed is the one every player can decode.
+            pool = listOf(pool.filter { it.audio == pool.first().audio }.maxBy { it.bandwidth })
+        }
+
+        val kept = chosen.values.mapTo(HashSet()) { it.line }
+        val dropped = variants.filter { it !in pool }.flatMapTo(HashSet()) { listOf(it.tag, it.address) }
+        heard.filter { it.group in chosen && it.line !in kept }.forEach { dropped.add(it.line) }
+        return lines.indices.filter { it !in dropped }.map { if (it in kept) asDefault(lines[it]) else lines[it] }
+    }
+
+    private fun asDefault(line: String): String =
+        line.replace(DEFAULTING, "").trimEnd(',') + ",DEFAULT=YES,AUTOSELECT=YES"
 
     /** The tag with its `URI="..."` made local, or null when it names something that cannot be relayed. */
     private fun rewriteTag(line: String, base: HttpUrl, local: (HttpUrl, String) -> String): String? {
@@ -483,6 +574,7 @@ class LoopbackRelay internal constructor(
         val REDIRECTS = setOf(301, 302, 303, 307, 308)
         val MP4_SUFFIXES = setOf("mp4", "m4s", "m4a", "m4v", "cmfv", "cmfa")
         val RANGE = Regex("bytes=\\d*-\\d*")
+        private val DEFAULTING = Regex("(?<=[:,])(DEFAULT|AUTOSELECT)=(YES|NO),?")
         val ATTRIBUTE = Regex("([A-Za-z0-9-]+)=(\"[^\"]*\"?|[^,]*)")
     }
 }
