@@ -390,9 +390,12 @@ class SwitchSourceTest {
     // ------------------------------------------------------------ while a choice is being prepared
 
     /** A provider whose links take a while. */
-    private class SlowLinks(private val inner: FakeStreamProvider) : MediaProvider by inner, ResolvableStreams {
+    private class SlowLinks(
+        private val inner: FakeStreamProvider,
+        private val delayMs: Long = 2_000,
+    ) : MediaProvider by inner, ResolvableStreams {
         override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
-            delay(2_000)
+            delay(delayMs)
             return inner.resolve(source)
         }
     }
@@ -434,6 +437,60 @@ class SwitchSourceTest {
             assertNull(controller.state.value.switchingSource)
             assertNull(controller.state.value.previousSource)
         }
+    }
+
+    /** "Lecture auto" on a source that shows nothing, and a choice that takes longer than it is given. */
+    private fun slowStartAndSlowChoice(failResolve: Set<String> = emptySet(), body: TestScope.(FakeController) -> Unit) = play(
+        request(first, listOf(second, source("b", "x")), auto = true),
+        FakeStreamProvider("a"), SlowLinks(FakeStreamProvider("b", failResolve = failResolve), delayMs = 30_000),
+    ) { controller ->
+        controller.switchSource(source("b", "x"))
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+
+        // Past its time to start, but kept while the choice is being prepared.
+        assertEquals("one", controller.playing())
+        assertTrue(controller.position != null)
+        assertTrue(memory.failures.isEmpty())
+        assertNull(controller.state.value.error)
+        body(controller)
+    }
+
+    @Test
+    fun `the source playing is not given up while a choice is being prepared`() = slowStartAndSlowChoice { controller ->
+        advanceTimeBy(11_000)
+        runCurrent()
+
+        assertEquals("x", controller.playing())
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `it is given up once the choice cannot be prepared`() = slowStartAndSlowChoice(setOf("x")) { controller ->
+        advanceTimeBy(11_000)
+        runCurrent()
+
+        assertEquals("two", controller.playing())
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `the player looks for another source again when the choice it gave way to fails`() = play(
+        request(first, listOf(second, source("b", "x")), auto = true),
+        FakeStreamProvider("a"), SlowLinks(FakeStreamProvider("b", failResolve = setOf("x"))),
+    ) { controller ->
+        controller.switchSource(source("b", "x"))
+        runCurrent()
+        controller.fail()
+        runCurrent()
+        assertEquals("one", controller.playing())
+
+        advanceTimeBy(3_000)
+        runCurrent()
+
+        assertEquals("two", controller.playing())
+        assertNull(controller.state.value.error)
     }
 
     /** A choice of b's player is being prepared while a's first one plays. */

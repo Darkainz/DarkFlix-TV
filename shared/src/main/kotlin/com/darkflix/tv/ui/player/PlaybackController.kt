@@ -182,6 +182,9 @@ abstract class PlaybackController(
     /** The app is in the background: nothing may start playing. */
     private var stopped = false
 
+    /** The player's own pick gave way to the viewer's choice: it is owed if that choice cannot be played. */
+    private var fallbackOwed = false
+
     /** Time the current source has been playing, and whether that already counted as a success. */
     private var playedMs = 0L
     private var successRecorded = false
@@ -602,6 +605,7 @@ abstract class PlaybackController(
             if (handedOver || _state.value.request?.episode?.id != request.episode?.id) return@launch
             if (result !is ProviderResult.Success) {
                 showNotice((result as? ProviderResult.Failure)?.error?.message ?: AppStrings.get(Texts.sources_none_prepared))
+                payOwedFallback()
                 return@launch
             }
             takeOver(result.value, positionMs)
@@ -653,7 +657,10 @@ abstract class PlaybackController(
                 failures++
             }
             _state.update { it.copy(switchingSource = null) }
-            if (failures > 0) showNotice(none)
+            if (failures > 0) {
+                showNotice(none)
+                payOwedFallback()
+            }
         }
     }
 
@@ -734,6 +741,9 @@ abstract class PlaybackController(
                     if (handedOver) return@launch
                     // The viewer's choice is being prepared: the player's own pick gives way.
                     if (automatic && _state.value.switchingSource != null) {
+                        // Looked for again if the choice fails: this try is not counted.
+                        automaticTries.merge(result.source.providerId, -1, Int::plus)
+                        fallbackOwed = !keepPage
                         giveUpFallback()
                         return@launch
                     }
@@ -765,6 +775,13 @@ abstract class PlaybackController(
                 }
             }
         }
+    }
+
+    /** The viewer's choice could not be played while what was on screen had failed: the player carries on. */
+    private fun payOwedFallback() {
+        if (!fallbackOwed) return
+        fallbackOwed = false
+        if (_state.value.error != null) fallBack(automatic = true)
     }
 
     private fun giveUpFallback() {
@@ -1051,6 +1068,7 @@ abstract class PlaybackController(
         lastPositionMs = startPositionMs.coerceAtLeast(0L)
         lastDurationMs = 0L
         fallbackJob?.cancel()
+        fallbackOwed = false
         playedMs = 0L
         successRecorded = false
         startWatchdogJob?.cancel()
@@ -1112,7 +1130,8 @@ abstract class PlaybackController(
             // Time only counts while the player is meant to play: a pause (or the app in the background,
             // which pauses) is not a source that does not start.
             var waitedMs = 0L
-            while (waitedMs < AUTO_START_TIMEOUT_MS) {
+            // A source is not given up while the viewer's own choice is being prepared to replace it.
+            while (waitedMs < AUTO_START_TIMEOUT_MS || _state.value.switchingSource != null) {
                 delay(TICK_MS)
                 if (hasStarted(request)) return@launch
                 waitedMs = if (nativePlayWhenReady == true) waitedMs + TICK_MS else 0L
