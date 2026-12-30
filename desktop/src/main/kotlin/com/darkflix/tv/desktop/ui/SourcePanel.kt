@@ -112,7 +112,7 @@ internal class SourceActions(
     val retry: () -> Unit,
     /** Asks the providers that failed again. */
     val search: () -> Unit,
-    /** What already plays was picked: a choice still being prepared is dropped. */
+    /** What already plays was picked: a choice or an episode still being prepared is dropped. */
     val keep: () -> Unit,
     val close: () -> Unit,
 )

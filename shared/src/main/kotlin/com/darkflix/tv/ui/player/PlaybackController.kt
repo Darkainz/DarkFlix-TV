@@ -503,7 +503,7 @@ abstract class PlaybackController(
 
     /** Reloads the same source at the last position reached before the error. */
     fun retry() {
-        cancelPendingSwitch()
+        stayOnSource()
         val request = _state.value.request ?: return
         retriedSource = startedKey(request)
         recoveryAttempts = 0
@@ -597,6 +597,13 @@ abstract class PlaybackController(
         _state.update { it.copy(switchingSource = null) }
     }
 
+    /** The viewer stays with what is playing: whatever was being looked for to replace it is dropped. */
+    fun stayOnSource() {
+        if (handedOver) return
+        cancelEpisodeSearch()
+        cancelPendingSwitch()
+    }
+
     /** The viewer's latest request wins: an adjacent episode still being searched is no longer wanted. */
     private fun cancelEpisodeSearch() {
         episodeJob?.cancel()
@@ -613,11 +620,11 @@ abstract class PlaybackController(
     private fun switchSource(source: StreamSource, positionMs: Long?) {
         val request = _state.value.request ?: return
         if (handedOver) return
-        cancelEpisodeSearch()
         if (source.sameAs(request.source)) {
-            cancelPendingSwitch()
+            stayOnSource()
             return
         }
+        cancelEpisodeSearch()
         // Pressed again while its link is being prepared: it is on its way.
         if (source.key == _state.value.switchingSource) return
         // Whatever was being prepared is no longer what the viewer wants, even if this one cannot play.

@@ -150,7 +150,7 @@ fun PlayerScreen(
             back = viewModel::switchBack,
             retry = viewModel::retry,
             search = viewModel::loadSources,
-            keep = viewModel::cancelPendingSwitch,
+            keep = viewModel::stayOnSource,
             close = { sources = null },
         )
     }

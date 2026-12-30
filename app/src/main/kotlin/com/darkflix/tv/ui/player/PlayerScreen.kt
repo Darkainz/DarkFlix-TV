@@ -164,10 +164,10 @@ private fun SourcesOverlay(
         if (state.isEnded || episode != openedOnEpisode || moved) onClose()
     }
     // The source already playing needs nothing but the panel gone, or another try when it just failed. Either
-    // way a choice still being prepared is dropped.
+    // way a choice or an episode still being prepared is dropped.
     fun pick(source: StreamSource) {
         if (source.sameAs(current)) {
-            if (state.error != null) viewModel.retry() else viewModel.cancelPendingSwitch()
+            if (state.error != null) viewModel.retry() else viewModel.stayOnSource()
             onClose()
         } else {
             askedFrom = current.key
@@ -207,7 +207,7 @@ private fun SourcesOverlay(
             onAuto = { providerId ->
                 val auto = state.sourceGroups.firstOrNull { it.providerId == providerId }?.auto
                 if (auto != null && auto.sameAs(current) && state.error == null) {
-                    viewModel.cancelPendingSwitch()
+                    viewModel.stayOnSource()
                     onClose()
                 } else {
                     askedFrom = current.key

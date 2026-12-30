@@ -441,7 +441,7 @@ class SwitchSourceTest {
     }
 
     /** The next episode is being looked for, on slow links, and the viewer picks another player meanwhile. */
-    private fun pickDuringEpisodeSearch(pick: (FakeController) -> Unit) {
+    private fun pickDuringEpisodeSearch(expected: String = "x", pick: (FakeController) -> Unit) {
         val episodes = listOf(episode(1), episode(2))
         val a = FakeStreamProvider("a", episodes = episodes, streamsFor = { listOf(source("a", "a-e2")) })
         val show = series("a", "b", seasons = listOf(season(1, episodes)))
@@ -459,7 +459,7 @@ class SwitchSourceTest {
             pick(controller)
             settle()
 
-            assertEquals("x", controller.playing())
+            assertEquals(expected, controller.playing())
             assertEquals(1, controller.state.value.request?.episode?.number)
             assertEquals(false, controller.state.value.episodeBusy)
         }
@@ -472,6 +472,14 @@ class SwitchSourceTest {
     @Test
     fun `automatic picked during an episode search wins over it`() =
         pickDuringEpisodeSearch { it.switchProviderAuto("b") }
+
+    @Test
+    fun `staying on the source playing gives up the episode search`() =
+        pickDuringEpisodeSearch(expected = "a-e1") { it.stayOnSource() }
+
+    @Test
+    fun `trying the source playing again gives up the episode search`() =
+        pickDuringEpisodeSearch(expected = "a-e1") { it.retry() }
 
     /** "Lecture auto" on a source that shows nothing, and a choice that takes longer than it is given. */
     private fun slowStartAndSlowChoice(failResolve: Set<String> = emptySet(), body: TestScope.(FakeController) -> Unit) = play(
@@ -586,8 +594,8 @@ class SwitchSourceTest {
 
     /** What a panel does when the "Automatique" that would play what already plays is picked. */
     @Test
-    fun `cancelling drops the choice being prepared`() = choicePending { controller ->
-        controller.cancelPendingSwitch()
+    fun `staying on the source playing drops the choice being prepared`() = choicePending { controller ->
+        controller.stayOnSource()
 
         assertChoiceDropped(controller, "one")
     }
