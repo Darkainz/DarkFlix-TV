@@ -82,6 +82,9 @@ class DownloadRepository(
         this.engine = engine
     }
 
+    /** Room left where downloads are stored, null when the platform cannot tell. */
+    fun availableBytes(): Long? = engine.availableBytes().takeIf { it != Long.MAX_VALUE }
+
     /** Every download, newest titles first, episodes of a title in order. */
     val downloads: Flow<List<DownloadItem>> = dao.downloads().map { rows -> rows.map { it.toDomain() } }
 
@@ -129,7 +132,8 @@ class DownloadRepository(
     ): DownloadProbe = coroutineScope {
         val events = Channel<ProbeEvent>(Channel.UNLIMITED)
         val anime = media.type == MediaType.ANIME
-        val durationSeconds = episode?.durationMinutes?.times(60)
+        val minutes = if (episode != null) episode.durationMinutes else media.runtimeMinutes
+        val durationSeconds = minutes?.takeIf { it > 0 }?.times(60)
         val rawOrder = LinkedHashMap<String, StreamSource>()
         // Anime-Sama's lien.php calls pass a global 3 s spacing limiter: stacking 4-6 concurrent reader
         // resolves makes them expire together, and cancelled calls still push the next limiter slot by 3 s.
@@ -188,6 +192,7 @@ class DownloadRepository(
                 seasonId = season?.id,
                 episodeId = episode?.id,
                 candidates = sorted,
+                durationSeconds = durationSeconds,
             )
         }
 
@@ -212,6 +217,7 @@ class DownloadRepository(
                 heights = heights,
                 pending = false,
                 hasUnknownHeights = inspected?.hasUnknownHeightVariants == true,
+                bitrates = inspected?.bitrates.orEmpty(),
             )
         }
 

@@ -309,6 +309,42 @@ class EpisodesViewModelTest {
     }
 
     @Test
+    fun `a season shows its estimated total only when every episode size is known`() = runTest {
+        for (knownDurations in listOf(true, false)) {
+            val library = testLibrary()
+            library.remember(show)
+            val fake = provider().apply {
+                episodesResult = { season ->
+                    ProviderResult.Success(
+                        (1..3).map { number ->
+                            episode(number, season.number).copy(durationMinutes = 10.takeIf { knownDurations || number < 3 })
+                        },
+                    )
+                }
+                streamsResult = { ProviderResult.Success(listOf(com.darkflix.tv.playback.source("a", "one", quality = "HD"))) }
+                resolveResult = { ProviderResult.Success(it.copy(resolverKey = null)) }
+            }
+            val manifestProbe = com.darkflix.tv.download.StreamProbe { _, _ ->
+                com.darkflix.tv.download.StreamProbeResult(height = 1080, bitrates = mapOf(1080 to 8_000_000L))
+            }
+            val engine = FakeDownloadEngine().apply { freeBytes = 5_000_000_000L }
+            val downloads = DownloadRepository(FakeDownloadDao(), clock = { 1_000L }, streamProbe = manifestProbe)
+                .also { it.attachEngine(engine) }
+            val vm = EpisodesViewModel(show.id, null, testManager(fake), library, downloads)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.requestSeasonDownload()
+            advanceUntilIdle()
+
+            val dialog = vm.uiState.value.downloadDialog!!
+            // Three episodes of ten minutes at 8 Mbit/s.
+            assertEquals(if (knownDurations) 1_800_000_000L else null, dialog.estimates[DownloadQuality(1080)])
+            assertEquals(5_000_000_000L, dialog.freeBytes)
+        }
+    }
+
+    @Test
     fun `probing a season waits for an explicit language and remembers it for the next download`() = runTest {
         val library = testLibrary()
         library.remember(show)

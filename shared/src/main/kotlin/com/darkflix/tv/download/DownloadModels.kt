@@ -56,6 +56,8 @@ data class DownloadCandidate(
     val pending: Boolean = false,
     /** The manifest advertised at least one video variant whose height is unknown. */
     val hasUnknownHeights: Boolean = false,
+    /** Bits per second of each height, as far as the manifest advertises them. */
+    val bitrates: Map<Int, Long> = emptyMap(),
 ) {
     /** Every height of this candidate (manifest heights first, then a non-empty initial height), highest first. */
     val availableHeights: List<Int>
@@ -112,6 +114,8 @@ data class DownloadProbe(
     val episodeId: String?,
     /** Best first: highest known height first, unknown heights last, provider order for ties. */
     val candidates: List<DownloadCandidate>,
+    /** Length of the film or episode, null when the providers do not say. */
+    val durationSeconds: Int? = null,
 ) {
     val key: String get() = DownloadRepository.downloadId(mediaId, seasonId, episodeId)
 
@@ -161,6 +165,21 @@ data class DownloadProbe(
     }
 
     /**
+     * Approximate size of a download at [quality] in [language]: bitrate x duration. Null when either
+     * is unknown.
+     */
+    fun estimatedBytes(quality: DownloadQuality, language: String? = null): Long? {
+        val seconds = durationSeconds?.takeIf { it > 0 } ?: return null
+        val candidate = select(quality, language) ?: return null
+        val bitrate = candidate.bitrates[candidate.height]?.takeIf { it > 0 } ?: return null
+        return bitrate / 8 * seconds
+    }
+
+    /** [estimatedBytes] of each of the [options] that has one. */
+    fun estimates(options: List<DownloadQuality>, language: String?): Map<DownloadQuality, Long> =
+        options.mapNotNull { quality -> estimatedBytes(quality, language)?.let { quality to it } }.toMap()
+
+    /**
      * Resolves the user's manual (quality, language) choice to a candidate. Every source/mirror of
      * the chosen pool stays in [DownloadProbe.candidates] for retry fallback.
      */
@@ -205,6 +224,10 @@ data class DownloadQualityUiState(
     val options: List<DownloadQuality> = emptyList(),
     val missingLanguageEpisodes: List<Int> = emptyList(),
     val missingLanguageOptions: List<String> = emptyList(),
+    /** Approximate size of each option (every picked episode together); absent when unknown. */
+    val estimates: Map<DownloadQuality, Long> = emptyMap(),
+    /** Room left for downloads, set when several episodes are asked for. */
+    val freeBytes: Long? = null,
 ) {
     /** True while the user still has to pick a language before seeing resolutions. */
     val needsLanguage: Boolean get() = languages.isNotEmpty() && selectedLanguage == null
@@ -225,6 +248,7 @@ data class DownloadQualityUiState(
                 languages = emptyList(),
                 selectedLanguage = null,
                 options = probe.optionsFor(null),
+                estimates = probe.estimates(probe.optionsFor(null), null),
                 probingQuality = probe.hasPending(null),
                 missingLanguageEpisodes = emptyList(),
                 missingLanguageOptions = emptyList(),
@@ -238,6 +262,7 @@ data class DownloadQualityUiState(
             languages = found,
             selectedLanguage = selected,
             options = selected?.let(probe::optionsFor).orEmpty(),
+            estimates = selected?.let { probe.estimates(probe.optionsFor(it), it) }.orEmpty(),
             probingQuality = selected != null && probe.hasPending(selected),
             missingLanguageEpisodes = emptyList(),
             missingLanguageOptions = emptyList(),

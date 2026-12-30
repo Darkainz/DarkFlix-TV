@@ -46,6 +46,7 @@ import com.darkflix.tv.core.NoticeCenter
 import com.darkflix.tv.download.DownloadQuality
 import com.darkflix.tv.download.DownloadQualityUiState
 import com.darkflix.tv.download.DownloadStatus
+import com.darkflix.tv.ui.downloads.DownloadFormatting
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.BoneSoft
 import com.darkflix.tv.ui.theme.DarkFlixFocus
@@ -170,9 +171,13 @@ fun DownloadQualityDialog(
                                     quality = quality,
                                     selected = selectedQuality?.height == quality.height,
                                     recommended = index == 0,
+                                    estimatedBytes = state.estimates[quality],
                                     onClick = { selectedQuality = quality },
                                 )
                             }
+                            val total = selectedQuality?.let { state.estimates[it] }
+                            val free = state.freeBytes
+                            if (total != null && free != null) DownloadTotalLine(total, free)
                             if (state.probingQuality) {
                                 DialogLoadingLine(stringResource(R.string.download_quality_resolutions))
                             }
@@ -276,6 +281,7 @@ private fun DownloadQualityOption(
     quality: DownloadQuality,
     selected: Boolean,
     recommended: Boolean,
+    estimatedBytes: Long?,
     onClick: () -> Unit,
 ) {
     DarkFlixCard(
@@ -319,6 +325,13 @@ private fun DownloadQualityOption(
                     style = MaterialTheme.typography.labelLarge,
                     color = Bone,
                 )
+                estimatedBytes?.let(DownloadFormatting::formatBytes)?.let { size ->
+                    Text(
+                        text = stringResource(R.string.download_size_estimate, size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Mist,
+                    )
+                }
                 if (quality.height == null) {
                     Text(
                         text = stringResource(R.string.download_quality_best_hint),
@@ -336,6 +349,23 @@ private fun DownloadQualityOption(
             }
         }
     }
+}
+
+/** Estimated size of every picked episode against the room left, flagged when it does not fit. */
+@Composable
+private fun DownloadTotalLine(totalBytes: Long, freeBytes: Long) {
+    val total = DownloadFormatting.formatBytes(totalBytes) ?: return
+    val free = DownloadFormatting.formatBytes(freeBytes) ?: return
+    val fits = totalBytes <= freeBytes
+    Text(
+        text = stringResource(
+            if (fits) R.string.download_size_total else R.string.download_size_total_too_big,
+            total,
+            free,
+        ),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (fits) Mist else Ember,
+    )
 }
 
 @Composable

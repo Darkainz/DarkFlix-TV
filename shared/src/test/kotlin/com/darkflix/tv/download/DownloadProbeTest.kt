@@ -485,6 +485,37 @@ class DownloadProbeTest {
     }
 
     @Test
+    fun `a size is estimated from the bitrate and the duration, and only from both`() {
+        val source = DownloadSource("a", "r", "r", "https://a.example/m.m3u8", StreamKind.HLS)
+        val candidate = DownloadCandidate(source, height = 1080, heights = listOf(1080, 720), bitrates = mapOf(1080 to 8_000_000L))
+        val probe = DownloadProbe("m", null, null, listOf(candidate), durationSeconds = 100)
+
+        assertEquals(100_000_000L, probe.estimatedBytes(DownloadQuality(1080)))
+        assertEquals(100_000_000L, probe.estimatedBytes(DownloadQuality.BEST))
+        assertNull(probe.estimatedBytes(DownloadQuality(720)))
+        assertNull(probe.estimatedBytes(DownloadQuality.UNKNOWN))
+        assertNull(probe.copy(durationSeconds = null).estimatedBytes(DownloadQuality.BEST))
+    }
+
+    @Test
+    fun `each HLS height keeps the bitrate of the variant a download would take`() {
+        val result = ManifestParsing.hls(
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=6000,AVERAGE-BANDWIDTH=5000,RESOLUTION=1920x1080
+            a.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=4000,RESOLUTION=1920x1080
+            b.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x720
+            c.m3u8
+            #EXT-X-STREAM-INF:RESOLUTION=640x360
+            d.m3u8
+            """.trimIndent(),
+        )
+        assertEquals(mapOf(1080 to 5000L, 720 to 2000L), result.bitrates)
+    }
+
+    @Test
     fun `dialog state waits for an explicit language and preselects only a saved preference`() = runTest {
         val a = FakeStreamProvider(
             "a",

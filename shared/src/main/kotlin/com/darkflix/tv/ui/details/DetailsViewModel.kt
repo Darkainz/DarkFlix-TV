@@ -185,6 +185,7 @@ class DetailsViewModel(
         downloadDialog.value = dialog.copy(
             selectedLanguage = actual,
             options = probe.optionsFor(actual),
+            estimates = probe.estimates(probe.optionsFor(actual), actual),
             probingQuality = probe.hasPending(actual),
         )
     }

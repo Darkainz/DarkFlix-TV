@@ -458,9 +458,12 @@ class EpisodesViewModel(
             val heights = probed.flatMap { (_, probe) -> probe.optionsFor(null).mapNotNull { it.height } }
                 .distinct()
                 .sortedDescending()
+            val options = listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) }
             return DownloadQualityUiState(
-                options = listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) },
+                options = options,
                 probingQuality = pending.probing || probed.any { (_, probe) -> probe.hasPending(null) },
+                estimates = totalEstimates(pending, options, main = null),
+                freeBytes = downloads.availableBytes(),
             )
         }
         val explicit = canonicalLanguage(languages, pending.language)
@@ -490,15 +493,37 @@ class EpisodesViewModel(
         }
         val heights = langChoices.mapNotNull { it.height }.distinct().sortedDescending()
         val hasUnknownHeight = langChoices.any { it.unknown }
+        val options = listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) } +
+            if (hasUnknownHeight) listOf(DownloadQuality.UNKNOWN) else emptyList()
         return DownloadQualityUiState(
             languages = languages,
             selectedLanguage = main,
-            options = listOf(DownloadQuality.BEST) + heights.map { DownloadQuality(it) } +
-                if (hasUnknownHeight) listOf(DownloadQuality.UNKNOWN) else emptyList(),
+            options = options,
+            estimates = totalEstimates(pending, options, main),
+            freeBytes = downloads.availableBytes(),
             probingQuality = pending.probing && probed.any { (episode, probe) ->
                 probe.hasPending(episodeAssignedLanguage(episode, pending, main))
             },
         )
+    }
+
+    /**
+     * Approximate total of the episodes still to download at each of [options]. An option is left out
+     * as soon as one episode's size is unknown: a partial sum would look like the whole.
+     */
+    private fun totalEstimates(
+        pending: PendingDownload,
+        options: List<DownloadQuality>,
+        main: String?,
+    ): Map<DownloadQuality, Long> {
+        val missing = pending.episodes.filter { episode -> uiState.value.downloadFor(episode.id)?.isFailed != false }
+        if (missing.isEmpty()) return emptyMap()
+        return options.mapNotNull { quality ->
+            val sizes = missing.map { episode ->
+                pending.probes[episode.id]?.estimatedBytes(quality, episodeAssignedLanguage(episode, pending, main))
+            }
+            if (sizes.any { it == null }) null else quality to sizes.filterNotNull().sum()
+        }.toMap()
     }
 
     private fun clearProbe() {

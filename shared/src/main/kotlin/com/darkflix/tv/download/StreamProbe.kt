@@ -30,6 +30,8 @@ data class StreamProbeResult(
     val subtitleLanguages: List<String> = emptyList(),
     /** True when a master playlist has variants whose height is not advertised. */
     val hasUnknownHeightVariants: Boolean = false,
+    /** Bits per second of the stream a download of each height takes; only the advertised ones. */
+    val bitrates: Map<Int, Long> = emptyMap(),
 )
 
 /**
@@ -129,6 +131,8 @@ object ManifestParsing {
         val subtitleLanguages = linkedSetOf<String>()
         var bestHeight = 0
         var bestBitrate = 0L
+        // Per height: peak and average bitrate of the variant with the highest peak, the one downloaded.
+        val variantBitrates = mutableMapOf<Int, Pair<Long, Long>>()
         var anyVariant = false
         var hasUnknownHeightVariant = false
 
@@ -142,6 +146,10 @@ object ManifestParsing {
                     if (height > 0) heights += height else hasUnknownHeightVariant = true
                     val bandwidth = BANDWIDTH.find(line)?.groupValues?.get(1)?.toLongOrNull()
                         ?: AVERAGE_BANDWIDTH.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    if (height > 0 && bandwidth > (variantBitrates[height]?.first ?: 0L)) {
+                        val average = AVERAGE_BANDWIDTH.find(line)?.groupValues?.get(1)?.toLongOrNull()
+                        variantBitrates[height] = bandwidth to (average?.takeIf { it > 0 } ?: bandwidth)
+                    }
                     if (height > bestHeight) {
                         bestHeight = height
                         bestBitrate = bandwidth
@@ -168,6 +176,7 @@ object ManifestParsing {
                 audioLanguages = audioLanguages.toList(),
                 subtitleLanguages = subtitleLanguages.toList(),
                 hasUnknownHeightVariants = hasUnknownHeightVariant,
+                bitrates = variantBitrates.mapValues { it.value.second },
             )
         }
         // A media playlist may itself carry EXT-X-MEDIA? Rare, but keep whatever was found.
@@ -195,6 +204,7 @@ object ManifestParsing {
         val subtitleLanguages = linkedSetOf<String>()
         val bitratesByHeight = mutableMapOf<Int, Long>()
         var hasUnknownHeightVariant = false
+        var audioBitrate = 0L
 
         fun visit(element: Element) {
             if (element.localNameOrTag() == "AdaptationSet") {
@@ -209,6 +219,7 @@ object ManifestParsing {
 
                 val children = directChildren(element).filter { it.localNameOrTag() == "Representation" }
                 children.forEach { rep ->
+                    if (isAudio) audioBitrate = maxOf(audioBitrate, attrLong(rep, "bandwidth") ?: 0L)
                     val setHeight = attrInt(element, "height") ?: 0
                     val repHeight = attrInt(rep, "height") ?: setHeight
                     val width = attrInt(rep, "width") ?: attrInt(element, "width") ?: 0
@@ -236,6 +247,8 @@ object ManifestParsing {
             audioLanguages = audioLanguages.toList(),
             subtitleLanguages = subtitleLanguages.toList(),
             hasUnknownHeightVariants = hasUnknownHeightVariant,
+            // Audio is a separate representation in DASH.
+            bitrates = bitratesByHeight.filterValues { it > 0 }.mapValues { it.value + audioBitrate },
         )
     }
 

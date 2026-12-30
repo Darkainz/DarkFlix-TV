@@ -596,6 +596,9 @@
     <string name="download_quality_label">Quality</string>
     <string name="download_quality_best_hint">Highest quality offered by the source</string>
     <string name="download_quality_recommended">Recommended</string>
+    <string name="download_size_estimate">≈ %1$s (estimate)</string>
+    <string name="download_size_total">Estimated total ≈ %1$s · %2$s free</string>
+    <string name="download_size_total_too_big">Estimated total ≈ %1$s: more than the free space (%2$s)</string>
     <string name="download_dialog_choose_quality_hint">Choose a quality to start the download.</string>
     <string name="download_selection_title">Select episodes</string>
     <string name="download_select_all">Select all</string>
