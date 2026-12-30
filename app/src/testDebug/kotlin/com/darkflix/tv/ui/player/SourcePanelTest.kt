@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
@@ -19,6 +20,7 @@ import com.darkflix.tv.playback.PanelEntry
 import com.darkflix.tv.playback.PanelGroup
 import com.darkflix.tv.playback.PanelStatus
 import com.darkflix.tv.playback.PickReason
+import com.darkflix.tv.playback.key
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import org.junit.Assert.assertEquals
@@ -74,6 +76,7 @@ class SourcePanelTest {
                 onPick = { actions += "pick:${it.id}" },
                 onBack = { actions += "back" },
                 onServer = { actions += "server:$it" },
+                onRetry = { actions += "search" },
                 onClose = { actions += "close" },
             )
         }
@@ -133,6 +136,39 @@ class SourcePanelTest {
         show()
 
         compose.onNodeWithText("The server is chosen in the page.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a provider that failed offers to search again`() {
+        state = state.copy(groups = listOf(movix, group("jellyfin").copy(status = PanelStatus.FAILED)))
+        show()
+
+        compose.onNodeWithTag(SOURCE_PANEL_LIST).performScrollToNode(hasText("JELLYFIN", substring = true))
+        row("JELLYFIN").assert(hasText("Retry", substring = true))
+        row("JELLYFIN").performClick()
+
+        assertEquals(listOf("search"), actions)
+    }
+
+    @Test
+    fun `a provider with nothing has no mark to unfold it`() {
+        state = state.copy(groups = listOf(movix, group("jellyfin").copy(status = PanelStatus.EMPTY)))
+        show()
+
+        compose.onNodeWithTag(SOURCE_PANEL_LIST).performScrollToNode(hasText("JELLYFIN", substring = true))
+        row("JELLYFIN").assert(!hasText("+"))
+    }
+
+    @Test
+    fun `the way back says when it is being prepared`() {
+        val before = source("other", "before")
+        state = state.copy(previous = before, switching = before.key)
+        show()
+
+        compose.onNodeWithTag(SOURCE_PANEL_LIST)
+            .performScrollToNode(hasText("Back to the previous one", substring = true))
+
+        row("Back to the previous one").assert(hasText("Preparing…", substring = true))
     }
 
     @Test

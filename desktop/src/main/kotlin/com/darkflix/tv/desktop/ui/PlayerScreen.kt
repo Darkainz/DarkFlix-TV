@@ -149,6 +149,7 @@ fun PlayerScreen(
             auto = viewModel::switchProviderAuto,
             back = viewModel::switchBack,
             retry = viewModel::retry,
+            search = viewModel::loadSources,
             keep = viewModel::cancelPendingSwitch,
             close = { sources = null },
         )
@@ -301,7 +302,9 @@ fun PlayerScreen(
     // What is said about the playback stays; only the controls come and go.
     val bottomControls: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.fillMaxWidth()) {
-            state.notice?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Bone, modifier = Modifier.background(if (overlaid) Scrim else Color.Transparent).padding(horizontal = 20.dp, vertical = 4.dp)) }
+            // A source still being prepared is said here once the panel, which shows it, is closed.
+            val notice = state.notice ?: AppStrings.get(Texts.preparing).takeIf { state.switchingSource != null && menu == null }
+            notice?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Bone, modifier = Modifier.background(if (overlaid) Scrim else Color.Transparent).padding(horizontal = 20.dp, vertical = 4.dp)) }
             state.countdownSeconds?.let {
                 Row(Modifier.background(if (overlaid) Scrim else Color.Transparent).padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(AppStrings.get(Texts.pc_next_in, it), style = MaterialTheme.typography.titleMedium, color = Ember)
@@ -783,7 +786,7 @@ private fun ShortcutList(onClose: () -> Unit) {
             Texts.pc_shortcut_next, Texts.pc_shortcut_sources, Texts.pc_shortcut_escape, Texts.pc_shortcut_help,
         )
         lines.forEach { Text(AppStrings.get(it), style = MaterialTheme.typography.bodyMedium, color = Mist) }
-        PillButton(AppStrings.get(Texts.pc_cancel), onClose)
+        PillButton(AppStrings.get(Texts.close), onClose)
     }
 }
 

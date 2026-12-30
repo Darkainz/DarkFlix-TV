@@ -546,6 +546,16 @@ class SwitchSourceTest {
     }
 
     @Test
+    fun `picking again the source being prepared does not start it over`() = choicePending { controller ->
+        advanceTimeBy(1_500)
+        controller.switchSource(source("b", "x"))
+        advanceTimeBy(600)
+        runCurrent()
+
+        assertEquals("x", controller.playing())
+    }
+
+    @Test
     fun `picking the source already playing drops the choice being prepared`() = choicePending { controller ->
         controller.switchSource(first)
 

@@ -28,7 +28,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -140,6 +139,8 @@ internal fun SourcePanel(
     onPick: (StreamSource) -> Unit,
     onBack: () -> Unit,
     onServer: (Int) -> Unit,
+    /** Asks the providers that failed again. */
+    onRetry: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -220,19 +221,29 @@ internal fun SourcePanel(
                 when (row) {
                     is PanelRow.Previous -> PanelItem(
                         title = stringResource(R.string.source_back_to_previous, row.source.label),
+                        trailing = if (state.switching == row.source.key) stringResource(R.string.preparing) else null,
                         modifier = focus,
                         onClick = onBack,
                     )
                     is PanelRow.Provider -> PanelItem(
                         title = row.group.providerName,
                         subtitle = providerSummary(row.group),
-                        trailing = if (row.expanded) "−" else "+",
+                        // A failed provider is searched again from its line; with nothing, there is nothing to unfold.
+                        trailing = when (row.group.status) {
+                            PanelStatus.FAILED -> stringResource(R.string.retry)
+                            PanelStatus.EMPTY -> null
+                            else -> if (row.expanded) "−" else "+"
+                        },
                         selected = row.group.current,
                         modifier = focus,
                         onClick = {
                             moved = true
                             val id = row.group.providerId
-                            expanded = if (row.expanded) expanded - id else expanded + id
+                            when (row.group.status) {
+                                PanelStatus.FAILED -> onRetry()
+                                PanelStatus.EMPTY -> Unit
+                                else -> expanded = if (row.expanded) expanded - id else expanded + id
+                            }
                         },
                     )
                     is PanelRow.Auto -> PanelItem(
@@ -312,12 +323,19 @@ private fun PanelItem(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
     ) {
         Row(
-            Modifier.fillMaxWidth().alpha(if (dimmed) 0.5f else 1f).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Only the name is muted: the reason under it has to stay readable.
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (dimmed) DfxMuted else DfxOnSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 subtitle?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = DfxMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

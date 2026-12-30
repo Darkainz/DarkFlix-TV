@@ -1,5 +1,7 @@
 package com.darkflix.tv.desktop.ui
 
+import com.darkflix.tv.core.AppStrings
+import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.Episode
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -24,6 +26,7 @@ class SourcePanelTest {
         back = { calls += "back" },
         retry = { calls += "retry" },
         keep = { calls += "keep" },
+        search = { calls += "search" },
         close = { calls += "close" },
     )
 
@@ -178,6 +181,34 @@ class SourcePanelTest {
         // Still preparing, or it could not be.
         assertFalse(menu.isDone(state()))
         assertTrue(menu.isDone(state(current = two)))
+    }
+
+    @Test
+    fun `the panel closes when the source playing as it opened is picked again after the player moved on`() {
+        val menu = SourceMenu(state())
+        val moved = state(current = two, groups = listOf(group("b", one, two, current = two)))
+
+        menu.choose(PanelRow.Player(moved.sourceGroups.single().entries.first(), "B"), moved, actions)
+
+        assertEquals(listOf("pick one"), calls)
+        assertFalse(menu.isDone(moved))
+        assertTrue(menu.isDone(state()))
+    }
+
+    @Test
+    fun `a provider that failed is searched again from its line, one with nothing does nothing`() {
+        val failed = group("c").copy(status = PanelStatus.FAILED)
+        val empty = group("d").copy(status = PanelStatus.EMPTY)
+        val now = state(groups = listOf(group("b", one), failed, empty))
+        val menu = SourceMenu(now)
+
+        menu.choose(PanelRow.Provider(failed, false), now, actions)
+        menu.choose(PanelRow.Provider(empty, false), now, actions)
+
+        assertEquals(listOf("search"), calls)
+        assertEquals("+", providerMark(PanelRow.Provider(group("b", one), false)))
+        assertEquals(AppStrings.get(Texts.retry), providerMark(PanelRow.Provider(failed, false)))
+        assertEquals(null, providerMark(PanelRow.Provider(empty, false)))
     }
 
     @Test

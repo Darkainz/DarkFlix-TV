@@ -599,6 +599,8 @@ abstract class PlaybackController(
             cancelPendingSwitch()
             return
         }
+        // Pressed again while its link is being prepared: it is on its way.
+        if (source.key == _state.value.switchingSource) return
         // Whatever was being prepared is no longer what the viewer wants, even if this one cannot play.
         cancelPendingSwitch()
         if (!supportsSource(source)) {
@@ -633,6 +635,8 @@ abstract class PlaybackController(
             pickPreference(), sourceMemory::score, sourceMemory::height,
         )
         val none = AppStrings.get(Texts.player_provider_none, providerName(providerId))
+        val first = candidates.firstOrNull()?.key
+        if (first != null && first == _state.value.switchingSource) return
         cancelPendingSwitch()
         if (candidates.isEmpty()) {
             showNotice(none)

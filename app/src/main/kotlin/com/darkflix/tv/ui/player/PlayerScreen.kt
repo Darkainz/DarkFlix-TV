@@ -138,6 +138,11 @@ fun PlayerScreen(
     }
 }
 
+/** What is said over the video once the panel is gone, a source still being prepared included. */
+@Composable
+private fun noticeOverVideo(state: PlayerUiState): String? =
+    state.notice ?: state.switchingSource?.let { stringResource(R.string.preparing) }
+
 /** The sources panel over either player, on its right side; a tap on the rest of the picture closes it. */
 @Composable
 private fun SourcesOverlay(
@@ -150,12 +155,13 @@ private fun SourcesOverlay(
     val current = request.source
     val episode = request.episode?.id
     val openedOnEpisode = remember { episode }
-    val openedOnSource = remember { current.key }
-    var asked by remember { mutableStateOf(false) }
+    /** The source playing when the viewer last asked for another one. */
+    var askedFrom by remember { mutableStateOf<String?>(null) }
     // The panel goes once what the viewer asked for plays, or with the episode it lists. A source that fails
     // to be prepared, or the player moving on by itself before any choice, leaves it open.
     LaunchedEffect(episode, current.key, state.isEnded) {
-        if (state.isEnded || episode != openedOnEpisode || (asked && current.key != openedOnSource)) onClose()
+        val moved = askedFrom != null && current.key != askedFrom
+        if (state.isEnded || episode != openedOnEpisode || moved) onClose()
     }
     // The source already playing needs nothing but the panel gone, or another try when it just failed. Either
     // way a choice still being prepared is dropped.
@@ -164,7 +170,7 @@ private fun SourcesOverlay(
             if (state.error != null) viewModel.retry() else viewModel.cancelPendingSwitch()
             onClose()
         } else {
-            asked = true
+            askedFrom = current.key
             viewModel.switchSource(source)
         }
     }
@@ -204,16 +210,17 @@ private fun SourcesOverlay(
                     viewModel.cancelPendingSwitch()
                     onClose()
                 } else {
-                    asked = true
+                    askedFrom = current.key
                     viewModel.switchProviderAuto(providerId)
                 }
             },
             onPick = ::pick,
             onBack = {
-                asked = true
+                askedFrom = current.key
                 viewModel.switchBack()
             },
             onServer = pageServers::select,
+            onRetry = viewModel::loadSources,
             onClose = onClose,
             modifier = Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight(),
         )
@@ -353,7 +360,7 @@ private fun EmbedContent(
             }
         }
         if (sourcesVisible) return@Box
-        state.notice?.let { notice ->
+        noticeOverVideo(state)?.let { notice ->
             NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp))
         }
         state.error?.let { error ->
@@ -374,6 +381,7 @@ private fun NativePlayerContent(
     onCloseSources: () -> Unit,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
+    val tvHint = LocalFormFactor.current.isTv
     var settingsVisible by remember { mutableStateOf(false) }
     var subtitlesFirst by remember { mutableStateOf(false) }
     // The panel reopens on the tab the viewer left it on.
@@ -666,7 +674,8 @@ private fun NativePlayerContent(
         }
 
         AnimatedVisibility(
-            visible = hintVisible && !controlsVisible && !panelOpen && !blockingOverlay,
+            // It speaks of the remote's keys: nothing for a touch screen.
+            visible = tvHint && hintVisible && !controlsVisible && !panelOpen && !blockingOverlay,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
             enter = fadeIn(tween(200)),
             exit = fadeOut(tween(400)),
@@ -706,7 +715,7 @@ private fun NativePlayerContent(
         // Under the sources panel there is only the picture: the panel shows the notice itself.
         if (sourcesVisible) return@Box
 
-        state.notice?.let { notice ->
+        noticeOverVideo(state)?.let { notice ->
             NoticeBanner(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp))
         }
 

@@ -36,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -111,6 +110,8 @@ internal class SourceActions(
     val auto: (providerId: String) -> Unit,
     val back: () -> Unit,
     val retry: () -> Unit,
+    /** Asks the providers that failed again. */
+    val search: () -> Unit,
     /** What already plays was picked: a choice still being prepared is dropped. */
     val keep: () -> Unit,
     val close: () -> Unit,
@@ -123,11 +124,10 @@ internal class SourceActions(
  */
 internal class SourceMenu(opened: PlayerUiState) {
     private val episodeId = opened.request?.episode?.id
-    private val sourceKey = opened.request?.source?.key
     private val endedAtOpen = opened.isEnded
 
-    /** The viewer asked for another source. */
-    private var asked = false
+    /** The source playing when the viewer last asked for another one. */
+    private var askedFrom: String? = null
 
     private var expanded by mutableStateOf(opened.sourceGroups.filter { it.current }.map { it.providerId }.toSet())
     private var cursor by mutableStateOf(start(panelRows(opened, expanded))?.key)
@@ -170,19 +170,23 @@ internal class SourceMenu(opened: PlayerUiState) {
         val current = state.request?.source ?: return
         when (row) {
             is PanelRow.Previous -> {
-                asked = true
+                askedFrom = current.key
                 actions.back()
             }
             is PanelRow.Provider -> {
                 val id = row.group.providerId
-                expanded = if (row.expanded) expanded - id else expanded + id
+                when (row.group.status) {
+                    PanelStatus.FAILED -> actions.search()
+                    PanelStatus.EMPTY -> Unit
+                    else -> expanded = if (row.expanded) expanded - id else expanded + id
+                }
             }
             is PanelRow.Auto -> {
                 if (row.group.auto?.sameAs(current) == true && state.error == null) {
                     actions.keep()
                     actions.close()
                 } else {
-                    asked = true
+                    askedFrom = current.key
                     actions.auto(row.group.providerId)
                 }
             }
@@ -194,7 +198,7 @@ internal class SourceMenu(opened: PlayerUiState) {
                     if (state.error != null) actions.retry() else actions.keep()
                     actions.close()
                 } else {
-                    asked = true
+                    askedFrom = current.key
                     actions.pick(source)
                 }
             }
@@ -208,7 +212,7 @@ internal class SourceMenu(opened: PlayerUiState) {
      */
     fun isDone(state: PlayerUiState): Boolean =
         state.request?.episode?.id != episodeId ||
-            (asked && state.request?.source?.key != sourceKey) ||
+            (askedFrom != null && state.request?.source?.key != askedFrom) ||
             (state.isEnded && !endedAtOpen)
 
     /** The source playing, or its provider, or the first line. */
@@ -273,11 +277,12 @@ private fun Line(row: PanelRow, state: PlayerUiState, highlighted: Boolean, modi
     when (row) {
         is PanelRow.Previous -> PanelItem(
             AppStrings.get(Texts.source_back_to_previous, row.source.label), onClick, highlighted, modifier,
+            busy = state.switchingSource == row.source.key,
         )
         is PanelRow.Provider -> PanelItem(
             row.group.providerName, onClick, highlighted, modifier,
             subtitle = providerSummary(row.group),
-            trailing = if (row.expanded) "−" else "+",
+            trailing = providerMark(row),
             current = row.group.current,
         )
         is PanelRow.Auto -> PanelItem(
@@ -340,13 +345,13 @@ private fun PanelItem(
                     },
                 )
                 .border(2.dp, if (highlighted) Ember else Color.Transparent, shape)
-                .alpha(if (dimmed) 0.5f else 1f)
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, color = Bone, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Only the name is muted: the reason under it has to stay readable.
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = if (dimmed) Mist else Bone, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (subtitle != null) {
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Mist, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -359,6 +364,13 @@ private fun PanelItem(
             }
         }
     }
+}
+
+/** What a provider's line offers: another search when it failed, unfolding when it has something. */
+internal fun providerMark(row: PanelRow.Provider): String? = when (row.group.status) {
+    PanelStatus.FAILED -> AppStrings.get(Texts.retry)
+    PanelStatus.EMPTY -> null
+    else -> if (row.expanded) "−" else "+"
 }
 
 /** Where a provider stands: searching, its players with the best one's known facts, nothing, or a failure. */
