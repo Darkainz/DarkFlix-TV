@@ -1,6 +1,11 @@
 package com.darkflix.tv.desktop.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
@@ -352,6 +357,7 @@ fun PlayerScreen(
                     else -> {
                         // Zoomed, the picture is larger than its place and must not cover the controls.
                         VideoPlayerSurface(playerState, Modifier.fillMaxSize().clipToBounds(), contentScale = fit.scale)
+                        VideoClickArea({ run(PlayerCommand.TOGGLE) }, Modifier.fillMaxSize())
                         if (state.isBuffering) Loading(AppStrings.get(Texts.player_loading_stream))
                     }
                 }
@@ -365,6 +371,47 @@ fun PlayerScreen(
         }
         if (!overlaid) bottomControls(Modifier)
     }
+}
+
+/**
+ * The picture of a native video: a click pauses it, or resumes it. A web page takes its own clicks,
+ * and the controls are drawn above this, so a click on them never reaches it.
+ */
+@Composable
+internal fun VideoClickArea(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val toggle by rememberUpdatedState(onClick)
+    Box(modifier.pointerInput(Unit) { detectTapGestures { toggle() } })
+}
+
+/** A slider drawn as a thin line with a small dot, in a row tall enough to aim at. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ThinSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val color = if (enabled) Ember else Mist
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = enabled,
+        modifier = modifier.height(28.dp),
+        // The dot's own box gives the slider its height: that is the area that answers a click.
+        thumb = {
+            Box(Modifier.size(width = 12.dp, height = 28.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(12.dp).background(color, CircleShape))
+            }
+        },
+        track = { slider ->
+            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Glass15)) {
+                Box(Modifier.fillMaxWidth(slider.value.coerceIn(0f, 1f)).fillMaxHeight().background(color))
+            }
+        },
+    )
 }
 
 /** [content], saying whether the pointer is over it. */
@@ -518,7 +565,7 @@ internal fun BottomBar(
             val duration = state.durationMs.coerceAtLeast(1L).toFloat()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(PlaybackFormatting.formatTime(state.positionMs), style = MaterialTheme.typography.labelMedium, color = Bone)
-                Slider(
+                ThinSlider(
                     // Nothing to aim at before the length is known: a click would lose the resume position.
                     enabled = state.durationMs > 0L,
                     value = when {
@@ -573,7 +620,7 @@ internal fun BottomBar(
             // Beside a panel, the spinner of an episode being searched takes the slider's room, not a button's.
             if (!state.isEmbed && !(narrow && state.episodeBusy)) {
                 val label = AppStrings.get(Texts.pc_volume)
-                Slider(
+                ThinSlider(
                     value = if (state.isMuted) 0f else volume,
                     onValueChange = viewModel::setVolume,
                     modifier = Modifier.width(if (narrow) 70.dp else 110.dp).semantics { contentDescription = label },
