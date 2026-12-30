@@ -155,13 +155,14 @@ private fun SourcesOverlay(
     val current = request.source
     val episode = request.episode?.id
     val openedOnEpisode = remember { episode }
+    val endedAtOpen = remember { state.isEnded }
     /** The source playing when the viewer last asked for another one. */
     var askedFrom by remember { mutableStateOf<String?>(null) }
     // The panel goes once what the viewer asked for plays, or with the episode it lists. A source that fails
     // to be prepared, or the player moving on by itself before any choice, leaves it open.
     LaunchedEffect(episode, current.key, state.isEnded) {
         val moved = askedFrom != null && current.key != askedFrom
-        if (state.isEnded || episode != openedOnEpisode || moved) onClose()
+        if ((state.isEnded && !endedAtOpen) || episode != openedOnEpisode || moved) onClose()
     }
     // The source already playing needs nothing but the panel gone, or another try when it just failed. Either
     // way a choice or an episode still being prepared is dropped.
@@ -726,6 +727,7 @@ private fun NativePlayerContent(
                 onRetry = viewModel::retry,
                 onNextSource = viewModel::nextSource,
                 onOpenSources = { openSources() },
+                onBackToPrevious = state.previousSource?.let { { viewModel.switchBack() } },
             )
             state.isEnded -> EndOverlay(
                 countdownSeconds = state.countdownSeconds,
@@ -797,13 +799,17 @@ private fun ErrorOverlay(
     onRetry: () -> Unit,
     onNextSource: () -> Unit,
     onOpenSources: () -> Unit,
+    onBackToPrevious: (() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(error.message, error.busy) { if (!error.busy) runCatching { focus.requestFocus() } }
     Box(Modifier.fillMaxSize().background(DfxBackground.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
         val actions = buildList {
-            if (error.canTryNextSource) add(DialogAction(stringResource(R.string.next_source), primary = true, onClick = onNextSource))
-            add(DialogAction(stringResource(R.string.retry), primary = !error.canTryNextSource, onClick = onRetry))
+            // A video too short: going back takes the place of another try.
+            val back = onBackToPrevious?.takeIf { error.tooShort }
+            if (back != null) add(DialogAction(stringResource(R.string.player_back_to_previous), primary = true, onClick = back))
+            if (error.canTryNextSource) add(DialogAction(stringResource(R.string.next_source), primary = back == null, onClick = onNextSource))
+            if (back == null) add(DialogAction(stringResource(R.string.retry), primary = !error.canTryNextSource, onClick = onRetry))
             add(DialogAction(stringResource(R.string.choose_other_source), onClick = onOpenSources))
         }
         PlayerDialog(

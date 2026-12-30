@@ -56,6 +56,8 @@ data class PlayerErrorUi(
     val canTryNextSource: Boolean,
     /** A "Source suivante" resolution is running. */
     val busy: Boolean = false,
+    /** The video ended and was too short to be the title: going back is offered rather than another try. */
+    val tooShort: Boolean = false,
 )
 
 /** Everything the player screen renders. */
@@ -435,8 +437,12 @@ abstract class PlaybackController(
 
     // ------------------------------------------------------------ transport
 
+    /** A video too short is over, behind what says so: only the actions offered there start anything. */
+    private val endedTooShort: Boolean get() = _state.value.error?.tooShort == true
+
     fun togglePlayPause() {
         val playing = nativePlaying ?: return
+        if (endedTooShort) return
         if (playing) {
             pauseNative()
         } else {
@@ -464,6 +470,7 @@ abstract class PlaybackController(
 
     /** The viewer moved in the video: a shorter one is thereby accepted. */
     protected fun viewerSeek(targetMs: Long) {
+        if (endedTooShort) return
         nativeDurationMs?.let(::accept)
         jumpTo(targetMs)
     }
@@ -508,6 +515,11 @@ abstract class PlaybackController(
         retriedSource = startedKey(request)
         recoveryAttempts = 0
         if (handedOver || fallbackJob?.isActive == true) return
+        if (endedTooShort) {
+            // It is over where it stands: another try plays it from its start.
+            releasePlayer()
+            lastPositionMs = 0L
+        }
         if (request.source.unresolved == null) {
             load(request, lastPositionMs, resetTries = false)
         } else {
@@ -812,7 +824,10 @@ abstract class PlaybackController(
                     val message = AppStrings.get(Texts.player_no_other_source) +
                         (result.lastError?.let { " ($it)" } ?: "")
                     val latest = _state.value.request ?: request
-                    _state.update { it.copy(error = PlayerErrorUi(message, canTryNextSource = hasUntried(latest))) }
+                    _state.update {
+                        val tooShort = it.error?.tooShort == true
+                        it.copy(error = PlayerErrorUi(message, canTryNextSource = hasUntried(latest), tooShort = tooShort))
+                    }
                 }
             }
         }
@@ -1241,9 +1256,12 @@ abstract class PlaybackController(
     }
 
     private fun onEnded() {
-        // The end of a placeholder finishes nothing: no progress, no next episode.
-        if (doubted != null) return
         val duration = nativeDurationMs ?: 0L
+        // The end of a placeholder finishes nothing: no progress, no next episode, no end screen.
+        doubted?.let {
+            if (it.isFarShorter(duration)) showTooShort()
+            return
+        }
         if (PlaybackFormatting.isKnownDuration(duration)) {
             lastPositionMs = duration
             lastDurationMs = duration
@@ -1251,6 +1269,15 @@ abstract class PlaybackController(
         }
         saveProgress(forced = true)
         if (preferences.settings.value.autoplayNextEpisode && _state.value.hasNext) startCountdown()
+    }
+
+    private fun showTooShort() {
+        val request = _state.value.request ?: return
+        val error = PlayerErrorUi(AppStrings.get(Texts.player_too_short), hasUntried(request), tooShort = true)
+        // An end reported again keeps what is shown, and what is being done about it.
+        _state.update { state ->
+            state.copy(isEnded = false, isBuffering = false, error = state.error?.takeIf { it.tooShort } ?: error)
+        }
     }
 
     private fun startCountdown() {

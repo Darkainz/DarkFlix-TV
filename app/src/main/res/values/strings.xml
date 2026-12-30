@@ -212,6 +212,8 @@
     <string name="player_provider_none">%1$s : aucun lecteur n’a pu être préparé.</string>
     <string name="player_other_length">La durée de cette vidéo diffère : vérifiez la position.</string>
     <string name="player_beyond_end">Cette vidéo est plus courte : reprise depuis le début.</string>
+    <string name="player_too_short">Cette vidéo est trop courte pour être la bonne : choisissez une autre source.</string>
+    <string name="player_back_to_previous">Revenir au précédent</string>
     <string name="source_auto">Automatique</string>
     <string name="source_show_players">Voir tous les lecteurs</string>
     <string name="source_hide_players">Masquer les lecteurs</string>

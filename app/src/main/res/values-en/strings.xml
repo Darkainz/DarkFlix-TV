@@ -211,6 +211,8 @@
     <string name="player_provider_none">%1$s: no player could be prepared.</string>
     <string name="player_other_length">This video has a different length: check the position.</string>
     <string name="player_beyond_end">This video is shorter: starting from the beginning.</string>
+    <string name="player_too_short">This video is too short to be the right one: choose another source.</string>
+    <string name="player_back_to_previous">Back to the previous one</string>
     <string name="source_auto">Automatic</string>
     <string name="source_show_players">Show all players</string>
     <string name="source_hide_players">Hide players</string>

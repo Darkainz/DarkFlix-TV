@@ -950,6 +950,65 @@ class SwitchSourceTest {
         }
     }
 
+    // ------------------------------------------------------------ the end of a video too short
+
+    @Test
+    fun `a placeholder that ends shows what can be done instead, not an end screen`() = play { controller ->
+        watchThenSwitch(controller, 1_800_000L)
+        controller.ready(30_000L)
+
+        controller.ready(30_000L, ended = true)
+        runCurrent()
+
+        val state = controller.state.value
+        assertEquals(false, state.isEnded)
+        assertEquals(true, state.error?.tooShort)
+        assertEquals(AppStrings.get(Texts.player_too_short), state.error?.message)
+        assertEquals("one", state.previousSource?.id)
+
+        controller.switchBack()
+        runCurrent()
+        assertEquals("one", controller.playing())
+        assertEquals(1_800_000L, controller.loaded.last().second)
+        assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `trying a video that was too short again plays it from its start`() = play { controller ->
+        watchThenSwitch(controller, 10_000L)
+        controller.ready(30_000L)
+        watch(controller, 30_000L)
+        controller.ready(30_000L, ended = true)
+        runCurrent()
+
+        controller.retry()
+        runCurrent()
+
+        assertEquals("two", controller.playing())
+        assertEquals(0L, controller.loaded.last().second)
+        assertNull(controller.state.value.error)
+        assertEquals(10_000L, saved()?.positionMs)
+    }
+
+    @Test
+    fun `an end reported again leaves the next source being prepared`() = play(
+        request(first, listOf(second, page("b", "b1")), auto = true).copy(media = movie.copy(runtimeMinutes = 100)),
+        FakeStreamProvider("a"),
+        SlowLinks(FakeStreamProvider("b")),
+    ) { controller ->
+        controller.fail()
+        runCurrent()
+        controller.ready(30_000L, ended = true)
+        controller.nextSource()
+        runCurrent()
+
+        // The player of Windows reports again when anything else about it changes.
+        controller.ready(30_000L, ended = true)
+
+        assertEquals(true, controller.state.value.error?.busy)
+        assertEquals(false, controller.state.value.isEnded)
+    }
+
     // ------------------------------------------------------------ how long the title should be
 
     private fun playFilm(runtimeMinutes: Int, body: TestScope.(FakeController) -> Unit) = play(
@@ -1007,6 +1066,7 @@ class SwitchSourceTest {
 
         assertNull(saved())
         assertEquals(listOf("one", "two"), memory.failures)
+        assertEquals(true, controller.state.value.error?.tooShort)
     }
 
     @Test

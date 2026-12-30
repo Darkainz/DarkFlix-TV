@@ -349,7 +349,11 @@ fun PlayerScreen(
                         Text(error.message, style = MaterialTheme.typography.titleMedium, color = Bone)
                         if (error.busy) Loading()
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PillButton(AppStrings.get(Texts.retry), viewModel::retry, primary = true)
+                            if (error.tooShort && state.previousSource != null) {
+                                PillButton(AppStrings.get(Texts.player_back_to_previous), viewModel::switchBack, primary = true)
+                            } else {
+                                PillButton(AppStrings.get(Texts.retry), viewModel::retry, primary = true)
+                            }
                             if (error.canTryNextSource) PillButton(AppStrings.get(Texts.pc_next_source), viewModel::nextSource)
                             PillButton(AppStrings.get(Texts.pc_choose_source), { openSources() })
                         }
