@@ -1,5 +1,7 @@
 package com.darkflix.tv.providers.movix
 
+import com.darkflix.tv.core.AppLog
+import com.darkflix.tv.playback.key
 import com.darkflix.tv.domain.model.ExternalIds
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
@@ -925,6 +927,60 @@ class MovixProviderTest {
 
         assertEquals(listOf("VF", "VOSTFR"), sources.mapNotNull { it.language }.sorted())
         assertTrue(sources.all { it.label == "Movix · SwiftFlow" && it.kind == StreamKind.WEB_EMBED })
+    }
+
+    @Test
+    fun `one player listed in two languages gives two sources with their own keys`() = runTest {
+        val sources = movieSources { path ->
+            if (path != "/api/tmdb/movie/603") return@movieSources null
+            """{"player_links":[
+               {"decoded_url":"https://voe.example/e/1","language":"French"},
+               {"decoded_url":"https://voe.example/e/1","language":"VOSTFR"}]}"""
+        }
+
+        assertEquals(2, sources.size)
+        assertEquals(2, sources.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun `KissKH is still awaited when it takes a few seconds`() = runTest {
+        val sources = movieSources { path ->
+            if (!path.startsWith("/api/kisskh/movie/603")) return@movieSources null
+            Thread.sleep(3_500)
+            """{"sources":[{"type":"hls","url":"https://cdn.example/slow.m3u8"}]}"""
+        }
+
+        assertEquals("https://cdn.example/slow.m3u8", sources.single().url)
+    }
+
+    @Test
+    fun `playlist warnings never carry a playlist reference`() = runTest {
+        val warnings = mutableListOf<String>()
+        AppLog.install(object : AppLog.Sink {
+            override fun info(tag: String, message: String) = Unit
+            override fun warn(tag: String, message: String) { warnings += message }
+        })
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setBody(
+                when (request.requestUrl?.encodedPath) {
+                    "/master.m3u8" -> "#EXTM3U\nsegment.ts?token=SECRET"
+                    else -> ""
+                },
+            )
+        }
+        server.start()
+        try {
+            val api = MovixApi(providerContext(server), testApiBaseResolver = { null })
+            // Plain HTTP on the test server: the reference cannot resolve to HTTPS, which is what gets logged.
+            api.firstSegmentResponds(server.url("/master.m3u8").toString(), referer = "", origin = "")
+
+            assertTrue(warnings.isNotEmpty())
+            assertTrue(warnings.toString(), warnings.none { "SECRET" in it })
+        } finally {
+            AppLog.install(null)
+            server.shutdown()
+        }
     }
 
     private fun providerContext(

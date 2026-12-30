@@ -88,6 +88,7 @@ class AnimeSamaHttpClient(
         .build(),
     private val limiter: AnimeSamaRateLimiter = AnimeSamaRateLimiter.Shared,
     private val domain: AnimeSamaDomainManager? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val catalogClient = client.withRedirectPolicy(::isAnimeSamaSiteUrl)
 
@@ -100,24 +101,27 @@ class AnimeSamaHttpClient(
             .build()
     }
 
-    private class CachedPage(val html: String, val expiresAt: Long)
+    private class CachedPage(val html: String, val fetchedAt: Long)
 
     private val pageCache = ConcurrentHashMap<String, CachedPage>()
 
     /**
      * [getCatalog] for a season or language page, kept in memory for [PAGE_CACHE_TTL_MS]. These pages are read
      * several times for one title (the details, each language, each episode) and each read costs a request
-     * spaced by [limiter]. Never use it for `lien.php` or for the page whose `epsJeton` is about to be used:
-     * that token must be fresh.
+     * spaced by [limiter]. Never use it for `lien.php`. For the page whose `epsJeton` is about to be used,
+     * pass a short [maxAgeMillis]: the age is counted from the fetch, so reading the page again never renews it.
      */
-    suspend fun getCatalogCached(url: String): String? {
-        val now = System.currentTimeMillis()
-        pageCache[url]?.takeIf { it.expiresAt > now }?.let { return it.html }
+    suspend fun getCatalogCached(url: String, maxAgeMillis: Long = PAGE_CACHE_TTL_MS): String? {
+        cachedCatalog(url, maxAgeMillis)?.let { return it }
         val html = getCatalog(url) ?: return null
         if (pageCache.size >= MAX_CACHED_PAGES) pageCache.clear()
-        pageCache[url] = CachedPage(html, System.currentTimeMillis() + PAGE_CACHE_TTL_MS)
+        pageCache[url] = CachedPage(html, clock())
         return html
     }
+
+    /** The page kept by [getCatalogCached] if it was fetched less than [maxAgeMillis] ago; no request. */
+    fun cachedCatalog(url: String, maxAgeMillis: Long = PAGE_CACHE_TTL_MS): String? =
+        pageCache[url]?.takeIf { clock() - it.fetchedAt < minOf(maxAgeMillis, PAGE_CACHE_TTL_MS) }?.html
 
     /**
      * Fetches an embed page. The host of [url] is the one the site pointed to, so it is the only non-official
@@ -135,10 +139,13 @@ class AnimeSamaHttpClient(
             .header("Accept", "text/html,application/xhtml+xml")
             .header("User-Agent", ANIME_SAMA_USER_AGENT)
             .build()
-        // Reader pages live on third-party hosts (Vidmoly, etc.), not on Anime-Sama: putting them
-        // through the site's 3-second spacing limiter serializes every reader behind each other and
-        // multiplied download-probe times by 10 s per reader. Redirects are still strictly checked.
-        return fetchWithRetry { fetchReaderOnce(request, readerClient) }
+        // Most reader pages live on third-party hosts (Vidmoly, etc.): putting them through the site's
+        // 3-second spacing limiter serializes every reader behind each other and multiplied download-probe
+        // times by 10 s per reader. One named on the site's own host keeps that spacing.
+        val onSite = isAnimeSamaHost(initialHost)
+        return fetchWithRetry {
+            if (onSite) fetchOnce(request, readerClient) else read(request, readerClient)
+        }
     }
 
     /** Posts a form to the catalogue (search). Throws [IllegalArgumentException] for a non-official URL. */
@@ -181,7 +188,7 @@ class AnimeSamaHttpClient(
             "Anime-Sama catalogue requests must use an official HTTPS URL."
         }
 
-    private suspend fun fetchReaderOnce(request: Request, client: OkHttpClient): String =
+    private suspend fun read(request: Request, client: OkHttpClient): String =
         client.await(request).use { response ->
             if (!response.isSuccessful) {
                 throw AnimeSamaHttpException(response.code, response.header("Retry-After")?.let(::parseRetryAfterMillis))
@@ -189,15 +196,9 @@ class AnimeSamaHttpClient(
             response.body?.string()?.takeIf { it.isNotBlank() } ?: throw EmptyResponseException()
         }
 
-    /** One catalogue request through the limiter, body read inside the lock so the next request waits for it. */
-    private suspend fun fetchOnce(request: Request, client: OkHttpClient): String = limiter.serialized {
-        client.await(request).use { response ->
-            if (!response.isSuccessful) {
-                throw AnimeSamaHttpException(response.code, response.header("Retry-After")?.let(::parseRetryAfterMillis))
-            }
-            response.body?.string()?.takeIf { it.isNotBlank() } ?: throw EmptyResponseException()
-        }
-    }
+    /** One request to the site through the limiter, body read inside the lock so the next request waits for it. */
+    private suspend fun fetchOnce(request: Request, client: OkHttpClient): String =
+        limiter.serialized { read(request, client) }
 
     /** Runs [attempt] and, if it fails transiently, once more (after any `Retry-After`). */
     private suspend fun fetchWithRetry(attempt: suspend () -> String): String =
