@@ -18,6 +18,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.darkflix.tv.playback.ConnectionSpeed
 import com.darkflix.tv.playback.ImageUnframingDataSource
+import com.darkflix.tv.playback.StreamCookies
 import com.darkflix.tv.playback.VidzyToken
 import com.darkflix.tv.provider.StreamKind
 import androidx.media3.exoplayer.ExoPlayer
@@ -44,16 +45,20 @@ internal interface PlayerEngine {
 
     fun supportsVideoEffects(): Boolean = false
 
-    /** Media source of [source], fetched through [client] with the source's own HTTP headers. */
-    fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource
+    /**
+     * Media source of [source], fetched through [client] with the source's own HTTP headers.
+     * [offline] plays a completed download.
+     */
+    fun createMediaSource(source: StreamSource, client: OkHttpClient, offline: Boolean = false): MediaSource
 
     /** A media session for [player] with a unique [id]; null when the platform refuses one. */
     fun createMediaSession(player: ExoPlayer, id: String): MediaSession?
 }
 
 /**
- * The real engine: ExoPlayer through OkHttp, with external subtitles. When [downloadCache] is given,
- * a stream whose bytes were downloaded is read from that cache first, so it plays without a network.
+ * The real engine: ExoPlayer through OkHttp, with external subtitles. A completed download is read from
+ * [downloadCache], so it plays without a network. Online playback never reads it: a stored manifest only
+ * lists the quality that was downloaded, even of a download that failed halfway.
  */
 @OptIn(UnstableApi::class)
 internal class Media3PlayerEngine(
@@ -68,8 +73,9 @@ internal class Media3PlayerEngine(
 
     override fun supportsVideoEffects(): Boolean = VideoEnhancementCapability.isSupported(appContext)
 
-    override fun createMediaSource(source: StreamSource, client: OkHttpClient): MediaSource {
-        val httpFactory = OkHttpDataSource.Factory(VidzyToken.client(client, source.url))
+    override fun createMediaSource(source: StreamSource, client: OkHttpClient, offline: Boolean): MediaSource {
+        val streamClient = StreamCookies.client(client, source.url, source.headers)
+        val httpFactory = OkHttpDataSource.Factory(VidzyToken.client(streamClient, source.url))
             .setDefaultRequestProperties(source.headers)
         // HLS segments stored inside image files carry marker blocks Media3 cannot parse: they are left out.
         val upstreamFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
@@ -77,10 +83,11 @@ internal class Media3PlayerEngine(
         } else {
             httpFactory
         }
-        // A downloaded stream is already in the shared cache, keyed by its URI: read it from there.
-        val videoFactory: DataSource.Factory = if (downloadCache != null) {
+        // A downloaded stream is in the shared cache, keyed by its URI: read it from there.
+        val cache = downloadCache.takeIf { offline }
+        val videoFactory: DataSource.Factory = if (cache != null) {
             CacheDataSource.Factory()
-                .setCache(downloadCache)
+                .setCache(cache)
                 .setUpstreamDataSourceFactory(upstreamFactory)
                 .setCacheWriteDataSinkFactory(null)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
@@ -150,7 +157,7 @@ internal class Media3PlayerEngine(
 /**
  * [upstream], except that a subtitle file its server refuses or cannot be reached for reads as an
  * empty one: Media3 would otherwise stop the whole video for it (including offline playback of a
- * downloaded stream, whose subtitles are not cached for offline use). [subtitleTypes] gives the MIME
+ * downloaded stream whose subtitle file could not be kept). [subtitleTypes] gives the MIME
  * type of each subtitle file.
  */
 @OptIn(UnstableApi::class)

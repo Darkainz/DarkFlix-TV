@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,6 +68,7 @@ import com.darkflix.tv.ui.components.DarkFlixButtonStyle
 import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.DarkFlixLoadingIndicator
 import com.darkflix.tv.ui.components.DarkFlixBadge
+import com.darkflix.tv.ui.components.DownloadIcon
 import com.darkflix.tv.ui.components.DownloadQualityDialog
 import com.darkflix.tv.ui.components.Eclipse
 import com.darkflix.tv.ui.components.downloadStatusLabel
@@ -379,8 +382,9 @@ private fun Synopsis(text: String, focus: FocusMemory, onOpen: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ActionsRow(
+internal fun ActionsRow(
     media: Media,
     state: DetailsUiState,
     focus: FocusMemory,
@@ -389,12 +393,13 @@ private fun ActionsRow(
     onOpenEpisodes: (String?) -> Unit,
     onDownload: () -> Unit,
 ) {
-    Row(
+    val action = state.playAction ?: return
+    // Wraps: on a phone held upright the four actions do not fit on one line.
+    FlowRow(
         modifier = Modifier.padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val action = state.playAction ?: return
-        val compact = LocalFormFactor.current == FormFactor.PHONE
         DarkFlixButton(
             text = action.label,
             onClick = { onPlay(action.target) },
@@ -410,7 +415,7 @@ private fun ActionsRow(
         )
         if (!media.isPlayableDirectly) {
             DarkFlixButton(
-                text = if (compact) "" else stringResource(R.string.episodes),
+                text = stringResource(R.string.episodes),
                 onClick = { onOpenEpisodes(null) },
                 icon = Icons.AutoMirrored.Filled.List,
                 modifier = Modifier.focusMemory(focus, "episodes"),
@@ -418,15 +423,15 @@ private fun ActionsRow(
         }
         if (media.isPlayableDirectly) {
             DarkFlixButton(
-                text = if (compact) "" else stringResource(R.string.download),
+                text = stringResource(R.string.download),
                 onClick = onDownload,
-                icon = Icons.Filled.Add,
+                icon = DownloadIcon,
                 modifier = Modifier.focusMemory(focus, "download"),
             )
         }
         if (media.isPlayableDirectly && state.sourceNames.isNotEmpty()) {
             DarkFlixButton(
-                text = if (compact) "" else stringResource(R.string.sources),
+                text = stringResource(R.string.sources),
                 onClick = { onPlay(PlayTarget.Sources(media.id)) },
                 icon = Icons.Filled.Info,
                 modifier = Modifier.focusMemory(focus, "sources"),

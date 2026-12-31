@@ -211,6 +211,7 @@ object SourceFallback {
             source = source,
             alternatives = all.filterNot { it.sameAs(source) }.distinctBy { it.key },
             startPositionMs = startPositionMs,
+            offline = source == request.downloaded,
         )
     }
 }

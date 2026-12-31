@@ -58,34 +58,19 @@ class AnimeSamaPlaybackProvider(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
 ) : AnimeSamaPlayback {
     private val sessionPageMutex = Mutex()
-    private val sessionPages = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
     /**
      * Returns the season page HTML carrying `epsJeton`. [listReaders] has usually just fetched it seconds
-     * ago: reusing that in-memory page (up to [SESSION_PAGE_TTL_MS]) avoids re-queueing every reader behind
-     * the site's 3-second rate limiter just to re-download the same token. Concurrent misses for one season
-     * still share a single fresh fetch.
+     * ago: reusing that in-memory page (fetched less than [SESSION_PAGE_TTL_MS] ago) avoids re-queueing every
+     * reader behind the site's 3-second rate limiter just to re-download the same token. Concurrent misses for
+     * one season still share a single fresh fetch.
      */
-    private suspend fun sessionCatalogHtml(seasonUrl: String): String? {
-        sessionPages[seasonUrl]?.let { (html, at) ->
-            if (System.currentTimeMillis() - at < SESSION_PAGE_TTL_MS) return html
-        }
-        return sessionPageMutex.withLock {
-            val now = System.currentTimeMillis()
-            val cached = sessionPages[seasonUrl]
-            if (cached != null && now - cached.second < SESSION_PAGE_TTL_MS) {
-                cached.first
-            } else {
-                val fresh = httpClient.getCatalog(seasonUrl)
-                if (fresh != null) sessionPages[seasonUrl] = fresh to System.currentTimeMillis()
-                fresh
-            }
-        }
-    }
+    private suspend fun sessionCatalogHtml(seasonUrl: String): String? =
+        httpClient.cachedCatalog(seasonUrl, SESSION_PAGE_TTL_MS)
+            ?: sessionPageMutex.withLock { httpClient.getCatalogCached(seasonUrl, SESSION_PAGE_TTL_MS) }
 
     override suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
         val html = httpClient.getCatalogCached(seasonUrl) ?: return emptyList()
-        sessionPages[seasonUrl] = html to System.currentTimeMillis()
         return parseReaders(html, seasonUrl, episodeNumber)
     }
 

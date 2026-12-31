@@ -29,6 +29,8 @@ data class PlaybackRequest(
      * downloaded episode of the same title, straight from the downloads table, without any network call.
      */
     val offline: Boolean = false,
+    /** The stored copy this session was opened on: [offline] holds only while it is the [source]. */
+    val downloaded: StreamSource? = null,
 )
 
 /**

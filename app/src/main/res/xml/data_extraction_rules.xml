@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+. Only library and player preferences are included; provider settings and the cache DB stay on-device. -->
+<!-- Android 12+. Only library and player preferences are included; provider settings, the cache DB and the downloads (they hold stream keys) stay on-device. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="database" path="darkflix-library" />

@@ -485,6 +485,57 @@ class DownloadProbeTest {
     }
 
     @Test
+    fun `a size is estimated from the bitrate and the duration, and only from both`() {
+        val source = DownloadSource("a", "r", "r", "https://a.example/m.m3u8", StreamKind.HLS)
+        val candidate = DownloadCandidate(source, height = 1080, heights = listOf(1080, 720), bitrates = mapOf(1080 to 8_000_000L))
+        val probe = DownloadProbe("m", null, null, listOf(candidate), durationSeconds = 100)
+
+        assertEquals(100_000_000L, probe.estimatedBytes(DownloadQuality(1080)))
+        assertEquals(100_000_000L, probe.estimatedBytes(DownloadQuality.BEST))
+        assertNull(probe.estimatedBytes(DownloadQuality(720)))
+        assertNull(probe.estimatedBytes(DownloadQuality.UNKNOWN))
+        assertNull(probe.copy(durationSeconds = null).estimatedBytes(DownloadQuality.BEST))
+    }
+
+    @Test
+    fun `a VOSTFR estimate leaves out the French audio the download drops`() = runTest {
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                listOf(
+                    direct("a", "vost", quality = null, kind = StreamKind.DASH).copy(language = "VOSTFR"),
+                    direct("a", "vf", quality = null, kind = StreamKind.DASH).copy(language = "VF"),
+                )
+            }),
+        )
+        val probe = StreamProbe { _, _ ->
+            StreamProbeResult(heights = listOf(1080), bitrates = mapOf(1080 to 5_000_000L), frenchAudioBps = 128_000L)
+        }
+
+        val result = repository(probe).probe(film, null, null, manager)
+
+        assertEquals(4_872_000L, result.select(DownloadQuality.P1080, "VOSTFR")!!.bitrates[1080])
+        assertEquals(5_000_000L, result.select(DownloadQuality.P1080, "VF")!!.bitrates[1080])
+    }
+
+    @Test
+    fun `each HLS height keeps the bitrate of the variant a download would take`() {
+        val result = ManifestParsing.hls(
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=6000,AVERAGE-BANDWIDTH=5000,RESOLUTION=1920x1080
+            a.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=4000,RESOLUTION=1920x1080
+            b.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1280x720
+            c.m3u8
+            #EXT-X-STREAM-INF:RESOLUTION=640x360
+            d.m3u8
+            """.trimIndent(),
+        )
+        assertEquals(mapOf(1080 to 5000L, 720 to 2000L), result.bitrates)
+    }
+
+    @Test
     fun `dialog state waits for an explicit language and preselects only a saved preference`() = runTest {
         val a = FakeStreamProvider(
             "a",
@@ -671,12 +722,109 @@ class DownloadProbeTest {
         assertEquals(100, item.copy(bytesDownloaded = 9L).percent)
     }
 
+    private val show = Media(
+        id = "kitsu:frieren",
+        title = "Frieren",
+        type = MediaType.ANIME,
+        sources = listOf(ProviderRef("anime-sama", "Frieren")),
+    )
+
+    private fun reader(id: String, language: String, label: String) =
+        source("anime-sama", id, language = language, kind = StreamKind.WEB_EMBED, label = label)
+
+    @Test
+    fun `a language still being checked when the window closes is not reported as absent`() = runTest {
+        val provider = ReaderProvider(
+            "anime-sama",
+            listOf(reader("vostfr", "VOSTFR", "Vidmoly"), reader("vf", "VF", "Vidmoly")),
+            resolveDelays = mapOf("vostfr" to 5_000L),
+        )
+        val repo = DownloadRepository(dao, clock = { 1_000L }, animeProbeDeadlineMillis = 1_000L)
+            .also { it.attachEngine(engine) }
+        val manager = managerOf(provider)
+
+        val fetched = repo.probe(show, null, null, manager)
+
+        assertEquals(listOf("VOSTFR", "VF"), fetched.languages)
+        // Asking for it checks it again, to its end.
+        val result = repo.enqueue(show, null, null, DownloadQuality.BEST, manager, fetched, "VOSTFR")
+        assertEquals(EnqueueResult.Queued(show.id), result)
+        assertEquals("https://anime-sama.example/vostfr-hls.m3u8", engine.enqueued.single().url)
+    }
+
+    @Test
+    fun `a language not checked yet when the window closes is not reported as absent`() = runTest {
+        val provider = ReaderProvider(
+            "anime-sama",
+            listOf(reader("vostfr", "VOSTFR", "SendVid"), reader("vf", "VF", "Vidmoly")),
+            resolveDelays = mapOf("vf" to 5_000L),
+        )
+        val repo = DownloadRepository(dao, clock = { 1_000L }, animeProbeDeadlineMillis = 1_000L)
+
+        val fetched = repo.probe(show, null, null, managerOf(provider))
+
+        assertEquals(listOf("VOSTFR", "VF"), fetched.languages)
+    }
+
+    @Test
+    fun `enqueue without a probe keeps the chosen quality`() = runTest {
+        val a = FakeStreamProvider("a", streamsFor = { listOf(direct("a", "master", quality = null)) })
+        val repo = repository(StreamProbe { _, _ -> StreamProbeResult(height = 1080, heights = listOf(1080, 720, 480)) })
+
+        repo.enqueue(film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null, DownloadQuality.P720, managerOf(a))
+
+        assertEquals(720, engine.enqueued.single().height)
+        assertEquals("720p", dao.rows.single().qualityLabel)
+    }
+
+    @Test
+    fun `an unreadable manifest is still narrowed to the chosen quality`() = runTest {
+        val a = FakeStreamProvider("a", streamsFor = { listOf(direct("a", "master", quality = null)) })
+
+        repository().enqueue(film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null, DownloadQuality.P720, managerOf(a))
+
+        assertEquals(720, engine.enqueued.single().height)
+    }
+
+    @Test
+    fun `enqueue without a probe captures an anime reader that resolves to an embed page`() = runTest {
+        val provider = ReaderProvider("anime-sama", listOf(reader("vidmoly", "VOSTFR", "Vidmoly")), pageIds = setOf("vidmoly"))
+        val bridge = EmbedCaptureBridge {
+            listOf(direct("anime-sama", "captured", quality = "720p"))
+        }
+        val repo = DownloadRepository(dao, clock = { 1_000L }, embedCaptureBridge = bridge).also { it.attachEngine(engine) }
+
+        val result = repo.enqueue(
+            show, null, null, DownloadQuality.BEST, managerOf(provider), language = "VOSTFR",
+        )
+
+        assertEquals(EnqueueResult.Queued(show.id), result)
+        assertEquals("https://anime-sama.example/captured.m3u8", engine.enqueued.single().url)
+    }
+
+    @Test
+    fun `untagged embeds of providers that answer at once are still captured`() = runTest {
+        val a = FakeStreamProvider(
+            "a",
+            streamsFor = { listOf(source("a", "embed", kind = StreamKind.WEB_EMBED).copy(resolverKey = null)) },
+        )
+        val bridge = EmbedCaptureBridge { listOf(direct("a", "captured", quality = "720p")) }
+        val repo = DownloadRepository(dao, clock = { 1_000L }, embedCaptureBridge = bridge)
+
+        val fetched = repo.probe(film.copy(sources = listOf(ProviderRef("a", "Heat"))), null, null, managerOf(a))
+
+        assertEquals(listOf("https://a.example/captured.m3u8"), fetched.candidates.map { it.source.url })
+    }
+
     /** Provider returning WEB_EMBED readers and resolving them to HLS streams, unless in [failIds]. */
     private class ReaderProvider(
         id: String,
         private val readers: List<StreamSource>,
         private val failIds: Set<String> = emptySet(),
         private val streamDelay: Long = 0,
+        private val resolveDelays: Map<String, Long> = emptyMap(),
+        /** Readers whose resolver only finds the web page of another player. */
+        private val pageIds: Set<String> = emptySet(),
     ) : MediaProvider, ResolvableStreams {
         val resolvedIds = mutableListOf<String>()
 
@@ -698,7 +846,9 @@ class DownloadProbeTest {
 
         override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
             resolvedIds += source.id
+            resolveDelays[source.id]?.let { kotlinx.coroutines.delay(it) }
             if (source.id in failIds) return ProviderResult.Failure(ProviderError.Network("Lien expiré"))
+            if (source.id in pageIds) return ProviderResult.Success(source.copy(resolverKey = null))
             return ProviderResult.Success(
                 source.copy(
                     url = source.url.replace(".m3u8", "-hls.m3u8"),

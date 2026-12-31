@@ -93,6 +93,29 @@ class StreamProbeTest {
     }
 
     @Test
+    fun `dash bitrate counts one audio representation per audio set, as the download keeps`() {
+        val mpd = """
+            <MPD>
+              <Period>
+                <AdaptationSet contentType="video">
+                  <Representation id="v" bandwidth="5000000" width="1920" height="1080"/>
+                </AdaptationSet>
+                <AdaptationSet contentType="audio" lang="fr">
+                  <Representation id="f1" bandwidth="64000"/>
+                  <Representation id="f2" bandwidth="128000"/>
+                </AdaptationSet>
+                <AdaptationSet lang="ja">
+                  <Representation id="j" mimeType="audio/mp4" bandwidth="96000"/>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+        val result = ManifestParsing.dash(mpd)
+        assertEquals(mapOf(1080 to 5_224_000L), result.bitrates)
+        assertEquals(128_000L, result.frenchAudioBps)
+    }
+
+    @Test
     fun `dash height on an adaptation set is used when representations omit it`() {
         val mpd = """
             <MPD>

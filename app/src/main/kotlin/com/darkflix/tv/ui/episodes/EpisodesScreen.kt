@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,6 +55,7 @@ import com.darkflix.tv.download.DownloadStatus
 import com.darkflix.tv.ui.components.DarkFlixBadge
 import com.darkflix.tv.ui.components.DarkFlixButton
 import com.darkflix.tv.ui.components.DarkFlixButtonStyle
+import com.darkflix.tv.ui.components.DownloadIcon
 import com.darkflix.tv.ui.components.DarkFlixCard
 import com.darkflix.tv.ui.components.DownloadPercentBadge
 import com.darkflix.tv.ui.components.DownloadQualityDialog
@@ -296,7 +296,7 @@ private fun EpisodeDownloadBar(
                         DarkFlixButton(
                             text = stringResource(R.string.download_selected, state.selectedCount),
                             onClick = onDownloadSelected,
-                            icon = Icons.Filled.Add,
+                            icon = DownloadIcon,
                             style = if (state.selectedCount > 0) DarkFlixButtonStyle.Primary else DarkFlixButtonStyle.Secondary,
                             enabled = state.selectedCount > 0,
                         )
@@ -316,7 +316,7 @@ private fun EpisodeDownloadBar(
                     DarkFlixButton(
                         text = stringResource(R.string.download_season),
                         onClick = onDownloadSeason,
-                        icon = Icons.Filled.Add,
+                        icon = DownloadIcon,
                     )
                     DarkFlixButton(
                         text = stringResource(R.string.download_select),

@@ -203,6 +203,14 @@ class DownloadsViewModel(
         viewModelScope.launch { attempt { downloads.remove(item.id) } }
     }
 
+    /** "Cancel" or "Delete all" on a title. */
+    fun removeTitle(title: DownloadTitle) {
+        val unfinished = title.items.any { !it.isCompleted }
+        viewModelScope.launch {
+            attempt { downloads.removeTitle(title.mediaId, title.items.map { it.id }, unfinishedToo = unfinished) }
+        }
+    }
+
     /** Pauses every queued or downloading item of [title] from the active section card. */
     fun pauseTitle(title: DownloadTitle) {
         title.items

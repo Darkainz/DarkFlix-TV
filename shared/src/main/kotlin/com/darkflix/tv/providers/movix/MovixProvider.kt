@@ -561,8 +561,8 @@ class MovixApi internal constructor(
             return false
         }
         val first = firstPlaylistEntry(master) ?: return true
-        var segment = resolveHttps(url, first) ?: run {
-            com.darkflix.tv.core.AppLog.warn("DarkFlixVidzy", "variant/segment URL unresolved ref=${first.take(80)}")
+        var segment = resolveHttps(url, first)?.let { VidzyToken.carry(it, from = url) } ?: run {
+            com.darkflix.tv.core.AppLog.warn("DarkFlixVidzy", "variant/segment URL unresolved")
             return false
         }
         if (master.contains("#EXT-X-STREAM-INF")) {
@@ -572,8 +572,8 @@ class MovixApi internal constructor(
                 return false
             }
             val entry = firstPlaylistEntry(variant) ?: return true
-            segment = resolveHttps(segment, entry) ?: run {
-                com.darkflix.tv.core.AppLog.warn("DarkFlixVidzy", "segment URL unresolved ref=${entry.take(80)}")
+            segment = resolveHttps(segment, entry)?.let { VidzyToken.carry(it, from = url) } ?: run {
+                com.darkflix.tv.core.AppLog.warn("DarkFlixVidzy", "segment URL unresolved")
                 return false
             }
         }
@@ -610,16 +610,10 @@ class MovixApi internal constructor(
         playlist.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
 
     private fun resolveHttps(base: String, reference: String): String? {
-        val cleanRef = reference.trim()
-        base.toHttpUrlOrNull()?.resolve(cleanRef)?.let { httpUrl ->
-            return httpUrl.toString()
-                .takeIf { httpUrl.scheme == "https" && httpUrl.host.isNotBlank() }
-                ?.let { com.darkflix.tv.download.VidzyHls.signUrl(it, base) }
+        val resolved = runCatching { URI(base).resolve(reference.trim()) }.getOrNull() ?: return null
+        return resolved.toString().takeIf {
+            resolved.scheme.equals("https", ignoreCase = true) && !resolved.host.isNullOrBlank()
         }
-        val resolved = runCatching { URI(base).resolve(cleanRef) }.getOrNull() ?: return null
-        return resolved.toString()
-            .takeIf { it.startsWith("https://", ignoreCase = true) && !resolved.host.isNullOrBlank() }
-            ?.let { com.darkflix.tv.download.VidzyHls.signUrl(it, base) }
     }
 
     private suspend fun fstream(
@@ -1139,7 +1133,8 @@ class MovixApi internal constructor(
         ) cleanUrl else null
         return StreamSource(
             providerId = MovixProvider.PROVIDER_ID,
-            id = "movix:${source}:${server ?: ""}:${cleanUrl}",
+            // The language is part of the id: the same player listed in VF and VOSTFR stays two distinct rows.
+            id = "movix:${source}:${server ?: ""}:${normalizeLanguage(language).orEmpty()}:${cleanUrl}",
             label = label,
             url = cleanUrl,
             kind = kind,
@@ -1225,10 +1220,9 @@ class MovixApi internal constructor(
         const val SEGMENT_TIMEOUT_MS = 5_000L
         const val MAX_RESPONSE_BYTES = 8L * 1024 * 1024
         const val KISSKH_ATTEMPTS = 4
-        const val KISSKH_RETRY_MS = 800L
+        const val KISSKH_RETRY_MS = 2_000L
         const val KISSKH_CALL_TIMEOUT_MS = 5_000L
-        /** Bounded so a title still being retrieved on KissKH never holds the whole Movix batch. */
-        const val KISSKH_BUDGET_MS = 3_000L
+        const val KISSKH_BUDGET_MS = 8_000L
         const val MAX_VODIX_SOURCES = 4
         val VODIX_CODE = Regex("[A-Za-z0-9_-]{4,64}")
         val NAMED_QUALITIES = setOf("4K", "2K", "UHD", "FHD", "HD", "SD")

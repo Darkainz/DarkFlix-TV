@@ -19,6 +19,7 @@ import com.darkflix.tv.ui.media
 import com.darkflix.tv.ui.season
 import com.darkflix.tv.ui.testLibrary
 import com.darkflix.tv.ui.testManager
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -309,6 +310,42 @@ class EpisodesViewModelTest {
     }
 
     @Test
+    fun `a season shows its estimated total only when every episode size is known`() = runTest {
+        for (knownDurations in listOf(true, false)) {
+            val library = testLibrary()
+            library.remember(show)
+            val fake = provider().apply {
+                episodesResult = { season ->
+                    ProviderResult.Success(
+                        (1..3).map { number ->
+                            episode(number, season.number).copy(durationMinutes = 10.takeIf { knownDurations || number < 3 })
+                        },
+                    )
+                }
+                streamsResult = { ProviderResult.Success(listOf(com.darkflix.tv.playback.source("a", "one", quality = "HD"))) }
+                resolveResult = { ProviderResult.Success(it.copy(resolverKey = null)) }
+            }
+            val manifestProbe = com.darkflix.tv.download.StreamProbe { _, _ ->
+                com.darkflix.tv.download.StreamProbeResult(height = 1080, bitrates = mapOf(1080 to 8_000_000L))
+            }
+            val engine = FakeDownloadEngine().apply { freeBytes = 5_000_000_000L }
+            val downloads = DownloadRepository(FakeDownloadDao(), clock = { 1_000L }, streamProbe = manifestProbe)
+                .also { it.attachEngine(engine) }
+            val vm = EpisodesViewModel(show.id, null, testManager(fake), library, downloads)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.requestSeasonDownload()
+            advanceUntilIdle()
+
+            val dialog = vm.uiState.value.downloadDialog!!
+            // Three episodes of ten minutes at 8 Mbit/s.
+            assertEquals(if (knownDurations) 1_800_000_000L else null, dialog.estimates[DownloadQuality(1080)])
+            assertEquals(5_000_000_000L, dialog.freeBytes)
+        }
+    }
+
+    @Test
     fun `probing a season waits for an explicit language and remembers it for the next download`() = runTest {
         val library = testLibrary()
         library.remember(show)
@@ -542,6 +579,167 @@ class EpisodesViewModelTest {
         advanceUntilIdle()
         assertEquals(AppStrings.get(Texts.download_no_source), vm.uiState.value.downloadMessage)
         assertTrue(notices.current.value == null)
+    }
+
+    @Test
+    fun `an episode whose language is still being checked is not asked for another one`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = provider().apply {
+            streamsResult = { request ->
+                val number = request.episode?.number
+                ProviderResult.Success(
+                    listOf(
+                        com.darkflix.tv.playback.source("a", "vostfr$number", language = "VOSTFR"),
+                        com.darkflix.tv.playback.source("a", "vf$number", language = "VF"),
+                    ),
+                )
+            }
+            resolveResult = { ProviderResult.Success(it.copy(resolverKey = null)) }
+        }
+        val manifestProbe = com.darkflix.tv.download.StreamProbe { src, _ ->
+            if (src.url.contains("vostfr2")) kotlinx.coroutines.delay(5_000)
+            com.darkflix.tv.download.StreamProbeResult(height = 720)
+        }
+        val downloads = DownloadRepository(FakeDownloadDao(), streamProbe = manifestProbe, probeGraceMillis = 1_000)
+            .also { it.attachEngine(FakeDownloadEngine()) }
+        val vm = EpisodesViewModel(show.id, null, testManager(fake), library, downloads)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.setSelectionMode(true)
+        vm.toggleSelection("s1e1")
+        vm.toggleSelection("s1e2")
+        vm.requestSelectedDownload()
+        advanceUntilIdle()
+        vm.selectDownloadLanguage("VOSTFR")
+
+        val dialog = vm.uiState.value.downloadDialog!!
+        assertEquals(emptyList<Int>(), dialog.missingLanguageEpisodes)
+        vm.confirmDownload(DownloadQuality.BEST)
+        advanceUntilIdle()
+        assertEquals(listOf("VOSTFR", "VOSTFR"), vm.uiState.value.downloads.map { it.language })
+    }
+
+    @Test
+    fun `a language still pending at the season budget stays offered`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = provider().apply {
+            streamsResult = {
+                ProviderResult.Success(
+                    listOf(
+                        com.darkflix.tv.playback.source("a", "vostfr", language = "VOSTFR"),
+                        com.darkflix.tv.playback.source("a", "vf", language = "VF"),
+                    ),
+                )
+            }
+            resolveResult = { ProviderResult.Success(it.copy(resolverKey = null)) }
+        }
+        val manifestProbe = com.darkflix.tv.download.StreamProbe { src, _ ->
+            if (src.url.contains("vostfr")) kotlinx.coroutines.delay(60_000)
+            com.darkflix.tv.download.StreamProbeResult(height = 720)
+        }
+        val downloads = DownloadRepository(FakeDownloadDao(), streamProbe = manifestProbe, probeGraceMillis = 90_000)
+            .also { it.attachEngine(FakeDownloadEngine()) }
+        val vm = EpisodesViewModel(show.id, null, testManager(fake), library, downloads)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.setSelectionMode(true)
+        vm.toggleSelection("s1e1")
+        vm.requestSelectedDownload()
+        advanceUntilIdle()
+
+        assertEquals(listOf("VOSTFR", "VF"), vm.uiState.value.downloadDialog!!.languages)
+    }
+
+    @Test
+    fun `removing a title stops the season still being queued`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = com.darkflix.tv.playback.FakeStreamProvider(
+            "a",
+            streamDelay = 1_000,
+            episodes = (1..3).map { episode(it, 1) },
+            streamsFor = { listOf(com.darkflix.tv.playback.source("a", "720", quality = "720p")) },
+        )
+        val dao = FakeDownloadDao()
+        val downloads = DownloadRepository(dao).also { it.attachEngine(FakeDownloadEngine()) }
+        val vm = EpisodesViewModel(show.id, null, com.darkflix.tv.playback.managerOf(fake), library, downloads)
+        val tab = com.darkflix.tv.ui.downloads.DownloadsViewModel(downloads, library)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.downloadSeason(DownloadQuality.BEST)
+        testScheduler.advanceTimeBy(1_500)
+        testScheduler.runCurrent()
+        assertEquals(1, dao.rows.size)
+        val title = com.darkflix.tv.ui.downloads.DownloadsViewModel.groupDownloads(downloads.downloads.first()).single()
+        tab.removeTitle(title)
+        advanceUntilIdle()
+
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `deleting the downloaded episodes leaves the rest of the season being queued`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = com.darkflix.tv.playback.FakeStreamProvider(
+            "a",
+            streamDelay = 1_000,
+            episodes = (1..3).map { episode(it, 1) },
+            streamsFor = { listOf(com.darkflix.tv.playback.source("a", "720", quality = "720p")) },
+        )
+        val dao = FakeDownloadDao()
+        val downloads = DownloadRepository(dao).also { it.attachEngine(FakeDownloadEngine()) }
+        val vm = EpisodesViewModel(show.id, null, com.darkflix.tv.playback.managerOf(fake), library, downloads)
+        val tab = com.darkflix.tv.ui.downloads.DownloadsViewModel(downloads, library)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.downloadSeason(DownloadQuality.BEST)
+        testScheduler.advanceTimeBy(1_500)
+        testScheduler.runCurrent()
+        downloads.updateFromEngine(dao.rows.single().id, com.darkflix.tv.download.DownloadStatus.COMPLETED, 1L, 1L, null)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertEquals(2, dao.rows.size)
+        // "Supprimer" on the card of the downloaded section, which lists the completed episode only.
+        val kept = downloads.downloads.first().filter { it.isCompleted }
+        tab.removeTitle(com.darkflix.tv.ui.downloads.DownloadsViewModel.groupDownloads(kept).single())
+        advanceUntilIdle()
+
+        assertEquals(listOf(2, 3), downloads.downloads.first().map { it.episodeNumber }.sortedBy { it })
+    }
+
+    @Test
+    fun `a partly failed season says how many failed and why`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = provider().apply {
+            streamsResult = { request ->
+                ProviderResult.Success(
+                    if (request.episode?.number == 2) emptyList()
+                    else listOf(com.darkflix.tv.playback.source("a", "720", quality = "720p")),
+                )
+            }
+            resolveResult = { ProviderResult.Success(it.copy(resolverKey = null)) }
+        }
+        val notices = com.darkflix.tv.core.NoticeCenter()
+        val downloads = DownloadRepository(FakeDownloadDao()).also { it.attachEngine(FakeDownloadEngine()) }
+        val vm = EpisodesViewModel(show.id, null, testManager(fake), library, downloads, notices = notices)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.downloadSeason(DownloadQuality.BEST)
+        advanceUntilIdle()
+
+        val reason = AppStrings.get(Texts.download_no_source)
+        val message = vm.uiState.value.downloadMessage.orEmpty()
+        assertTrue(message, reason in message && "1" in message && "2" in message)
+        assertEquals(message, notices.current.value?.message)
     }
 
     @Test

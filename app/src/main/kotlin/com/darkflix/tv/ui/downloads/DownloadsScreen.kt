@@ -2,13 +2,16 @@ package com.darkflix.tv.ui.downloads
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +37,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -41,6 +47,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -175,12 +182,17 @@ fun DownloadsScreen(
     }
     pendingTitleRemoval?.let { title ->
         ConfirmDialog(
-            title = stringResource(R.string.downloads_delete_all_title),
-            message = stringResource(R.string.downloads_delete_all_message, title.items.size, title.title),
+            title = pluralStringResource(R.plurals.downloads_delete_all_title, title.items.size),
+            message = pluralStringResource(
+                R.plurals.downloads_delete_all_message,
+                title.items.size,
+                title.items.size,
+                title.title,
+            ),
             confirmLabel = stringResource(R.string.confirm_remove),
             onConfirm = {
                 pendingTitleRemoval = null
-                title.items.forEach(viewModel::removeDownload)
+                viewModel.removeTitle(title)
             },
             onDismiss = { pendingTitleRemoval = null },
         )
@@ -342,9 +354,60 @@ private fun DownloadSectionEmptyHint(text: String) {
     )
 }
 
+/**
+ * A download card. The artwork and text open it; the action buttons sit below as siblings, since a remote
+ * cannot reach a focusable nested inside another one.
+ */
+@Composable
+private fun DownloadCardFrame(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = Umbra,
+    summary: @Composable ColumnScope.() -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val firstAction = remember { FocusRequester() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(containerColor, DarkFlixShapes.Card),
+    ) {
+        DarkFlixCard(
+            onClick = onClick,
+            modifier = modifier
+                .fillMaxWidth()
+                // By geometry, Down could skip Pause / Resume and land on the destructive button.
+                .focusProperties { down = firstAction },
+            // Not scaled: it would grow over its own buttons.
+            focusedScale = 1f,
+            containerColor = containerColor,
+            baseRingWidth = 0.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = summary,
+            )
+        }
+        Row(
+            modifier = Modifier
+                // Above the focused card, whose glow spills over its edges.
+                .zIndex(2f)
+                .padding(start = 10.dp, top = 8.dp, end = 10.dp, bottom = 10.dp)
+                .focusRequester(firstAction)
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = actions,
+        )
+    }
+}
+
 /** Active title card: clear ember accent, live progress and direct pause / resume / retry / cancel. */
 @Composable
-private fun ActiveTitleCard(
+internal fun ActiveTitleCard(
     title: DownloadTitle,
     speedBytesPerSecond: Long,
     onOpen: () -> Unit,
@@ -354,18 +417,11 @@ private fun ActiveTitleCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    DarkFlixCard(
+    DownloadCardFrame(
         onClick = onOpen,
-        modifier = modifier.fillMaxWidth(),
-        focusedScale = DarkFlixFocus.CardScale,
+        modifier = modifier,
         containerColor = ACTIVE_CARD_COLOR,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        summary = {
             TitleBanner(
                 title = title,
                 active = true,
@@ -386,57 +442,47 @@ private fun ActiveTitleCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                when {
-                    title.canResume -> DarkFlixButton(
-                        text = stringResource(R.string.download_resume),
-                        onClick = onResume,
-                        icon = Icons.Filled.PlayArrow,
-                        style = DarkFlixButtonStyle.Primary,
-                    )
-                    title.canPause -> DarkFlixButton(
-                        text = stringResource(R.string.download_pause),
-                        onClick = onPause,
-                    )
-                    title.items.any { it.isFailed } -> DarkFlixButton(
-                        text = stringResource(R.string.retry),
-                        onClick = onRetry,
-                        icon = Icons.Filled.Refresh,
-                    )
-                }
-                DarkFlixButton(
-                    text = stringResource(R.string.cancel),
-                    onClick = onCancel,
-                    icon = Icons.Filled.Delete,
+        },
+        actions = {
+            when {
+                title.canResume -> DarkFlixButton(
+                    text = stringResource(R.string.download_resume),
+                    onClick = onResume,
+                    icon = Icons.Filled.PlayArrow,
+                    style = DarkFlixButtonStyle.Primary,
+                )
+                title.canPause -> DarkFlixButton(
+                    text = stringResource(R.string.download_pause),
+                    onClick = onPause,
+                )
+                title.items.any { it.isFailed } -> DarkFlixButton(
+                    text = stringResource(R.string.retry),
+                    onClick = onRetry,
+                    icon = Icons.Filled.Refresh,
                 )
             }
-        }
-    }
+            DarkFlixButton(
+                text = stringResource(R.string.cancel),
+                onClick = onCancel,
+                icon = Icons.Filled.Delete,
+            )
+        },
+    )
 }
 
 /** Completed title card: green status, badges and direct play / delete next to opening the detail. */
 @Composable
-private fun DownloadedTitleCard(
+internal fun DownloadedTitleCard(
     title: DownloadTitle,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    DarkFlixCard(
+    DownloadCardFrame(
         onClick = onOpen,
-        modifier = modifier.fillMaxWidth(),
-        focusedScale = DarkFlixFocus.CardScale,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        modifier = modifier,
+        summary = {
             TitleBanner(
                 title = title,
                 active = false,
@@ -457,24 +503,21 @@ private fun DownloadedTitleCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DarkFlixButton(
-                    text = stringResource(R.string.sources_play),
-                    onClick = onPlay,
-                    icon = Icons.Filled.PlayArrow,
-                    style = DarkFlixButtonStyle.Primary,
-                )
-                DarkFlixButton(
-                    text = stringResource(R.string.confirm_remove),
-                    onClick = onDelete,
-                    icon = Icons.Filled.Delete,
-                )
-            }
-        }
-    }
+        },
+        actions = {
+            DarkFlixButton(
+                text = stringResource(R.string.sources_play),
+                onClick = onPlay,
+                icon = Icons.Filled.PlayArrow,
+                style = DarkFlixButtonStyle.Primary,
+            )
+            DarkFlixButton(
+                text = stringResource(R.string.confirm_remove),
+                onClick = onDelete,
+                icon = Icons.Filled.Delete,
+            )
+        },
+    )
 }
 
 /** Banner artwork, kind, colored status and progress (active) or offline badge (completed). */
@@ -660,12 +703,12 @@ private fun DownloadTitleDetail(
                 )
             }
         }
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (title.canPause) {
                 DarkFlixButton(
@@ -729,7 +772,7 @@ private fun DownloadTitleDetail(
 
 /** One download of the opened title: artwork, episode, badges, progress, size, speed and actions. */
 @Composable
-private fun DownloadEpisodeCard(
+internal fun DownloadEpisodeCard(
     item: DownloadItem,
     title: DownloadTitle,
     speedBytesPerSecond: Long,
@@ -743,22 +786,15 @@ private fun DownloadEpisodeCard(
     val completed = item.isCompleted
     val failed = item.isFailed
     val downloading = item.status == DownloadStatus.DOWNLOADING
-    DarkFlixCard(
+    DownloadCardFrame(
         onClick = {
             when {
                 completed -> onPlay()
                 failed -> onRetry()
             }
         },
-        modifier = modifier.fillMaxWidth(),
-        focusedScale = 1.02f,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        modifier = modifier,
+        summary = {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -862,40 +898,37 @@ private fun DownloadEpisodeCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                when {
-                    completed -> DarkFlixButton(
-                        text = stringResource(R.string.sources_play),
-                        onClick = onPlay,
-                        icon = Icons.Filled.PlayArrow,
-                        style = DarkFlixButtonStyle.Primary,
-                    )
-                    failed -> DarkFlixButton(
-                        text = stringResource(R.string.retry),
-                        onClick = onRetry,
-                        icon = Icons.Filled.Refresh,
-                    )
-                    item.status == DownloadStatus.PAUSED -> DarkFlixButton(
-                        text = stringResource(R.string.download_resume),
-                        onClick = onResume,
-                        icon = Icons.Filled.PlayArrow,
-                    )
-                    item.status == DownloadStatus.DOWNLOADING -> DarkFlixButton(
-                        text = stringResource(R.string.download_pause),
-                        onClick = onPause,
-                    )
-                }
-                DarkFlixButton(
-                    text = stringResource(R.string.confirm_remove),
-                    onClick = onDelete,
-                    icon = Icons.Filled.Delete,
+        },
+        actions = {
+            when {
+                completed -> DarkFlixButton(
+                    text = stringResource(R.string.sources_play),
+                    onClick = onPlay,
+                    icon = Icons.Filled.PlayArrow,
+                    style = DarkFlixButtonStyle.Primary,
+                )
+                failed -> DarkFlixButton(
+                    text = stringResource(R.string.retry),
+                    onClick = onRetry,
+                    icon = Icons.Filled.Refresh,
+                )
+                item.status == DownloadStatus.PAUSED -> DarkFlixButton(
+                    text = stringResource(R.string.download_resume),
+                    onClick = onResume,
+                    icon = Icons.Filled.PlayArrow,
+                )
+                item.status == DownloadStatus.DOWNLOADING -> DarkFlixButton(
+                    text = stringResource(R.string.download_pause),
+                    onClick = onPause,
                 )
             }
-        }
-    }
+            DarkFlixButton(
+                text = stringResource(R.string.confirm_remove),
+                onClick = onDelete,
+                icon = Icons.Filled.Delete,
+            )
+        },
+    )
 }
 
 /** Small colored pill for a language track or a resolution. */

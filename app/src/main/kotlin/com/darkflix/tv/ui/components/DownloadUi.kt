@@ -29,9 +29,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -46,10 +49,13 @@ import com.darkflix.tv.core.NoticeCenter
 import com.darkflix.tv.download.DownloadQuality
 import com.darkflix.tv.download.DownloadQualityUiState
 import com.darkflix.tv.download.DownloadStatus
+import com.darkflix.tv.ui.downloads.DownloadFormatting
 import com.darkflix.tv.ui.theme.Bone
 import com.darkflix.tv.ui.theme.BoneSoft
 import com.darkflix.tv.ui.theme.DarkFlixFocus
 import com.darkflix.tv.ui.theme.DarkFlixShapes
+import com.darkflix.tv.ui.theme.FormFactor
+import com.darkflix.tv.ui.theme.LocalFormFactor
 import com.darkflix.tv.ui.theme.Ember
 import com.darkflix.tv.ui.theme.Glass08
 import com.darkflix.tv.ui.theme.Glass10
@@ -58,6 +64,8 @@ import com.darkflix.tv.ui.theme.Mist
 import com.darkflix.tv.ui.theme.OnEmber
 import com.darkflix.tv.ui.theme.Success
 import kotlinx.coroutines.delay
+
+private enum class DialogStep { LANGUAGE, QUALITY, MISSING_LANGUAGE }
 
 /** User-facing label of a download [status], shown on episode badges and download cards. */
 @Composable
@@ -95,7 +103,7 @@ fun DownloadQualityDialog(
     LaunchedEffect(state.options) {
         if (state.options.isEmpty()) {
             selectedQuality = null
-        } else if (selectedQuality == null || state.options.none { it.height == selectedQuality?.height }) {
+        } else if (selectedQuality == null || selectedQuality !in state.options) {
             selectedQuality = state.options.first()
         }
     }
@@ -104,7 +112,26 @@ fun DownloadQualityDialog(
         state.preparing -> false
         askingMissing -> selectedMissing != null
         state.needsLanguage -> false
-        else -> selectedQuality != null && state.options.any { it.height == selectedQuality?.height }
+        else -> selectedQuality in state.options
+    }
+
+    // With a remote the focus starts on the choice to make, not on "Annuler". It only moves when the
+    // dialog changes step, so probe results streaming in never steal it.
+    val phone = LocalFormFactor.current == FormFactor.PHONE
+    val choiceFocus = remember { FocusRequester() }
+    val step = when {
+        state.preparing -> null
+        askingMissing -> DialogStep.MISSING_LANGUAGE
+        state.languages.isNotEmpty() -> DialogStep.LANGUAGE
+        state.options.isNotEmpty() -> DialogStep.QUALITY
+        else -> null
+    }
+    LaunchedEffect(step) {
+        if (phone || step == null) return@LaunchedEffect
+        repeat(FocusMemory.RETRY_FRAMES) {
+            if (choiceFocus.requestFocusSafely()) return@LaunchedEffect
+            withFrameNanos { }
+        }
     }
 
     DarkFlixDialog(
@@ -120,11 +147,6 @@ fun DownloadQualityDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.download_dialog_eyebrow).uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = Ember,
-            )
             when {
                 state.preparing -> DownloadDialogLoadingPanel(
                     title = stringResource(R.string.download_quality_probing),
@@ -134,6 +156,7 @@ fun DownloadQualityDialog(
                     state = state,
                     selected = selectedMissing,
                     onSelect = { selectedMissing = it },
+                    choiceFocus = choiceFocus,
                 )
                 else -> {
                     if (state.languages.isNotEmpty()) {
@@ -145,9 +168,13 @@ fun DownloadQualityDialog(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                state.languages.forEach { language ->
+                                val focused = state.languages
+                                    .indexOfFirst { it.equals(state.selectedLanguage, ignoreCase = true) }
+                                    .coerceAtLeast(0)
+                                state.languages.forEachIndexed { index, language ->
                                     val selected = state.selectedLanguage?.equals(language, ignoreCase = true) == true
                                     DarkFlixChip(
+                                        modifier = if (index == focused) Modifier.focusRequester(choiceFocus) else Modifier,
                                         text = language,
                                         selected = selected,
                                         onClick = { if (!selected) onLanguage(language) },
@@ -168,11 +195,21 @@ fun DownloadQualityDialog(
                             state.options.forEachIndexed { index, quality ->
                                 DownloadQualityOption(
                                     quality = quality,
-                                    selected = selectedQuality?.height == quality.height,
+                                    selected = selectedQuality == quality,
                                     recommended = index == 0,
+                                    estimatedBytes = state.estimates[quality],
                                     onClick = { selectedQuality = quality },
+                                    // Only when there is no language to choose first.
+                                    modifier = if (index == 0 && state.languages.isEmpty()) {
+                                        Modifier.focusRequester(choiceFocus)
+                                    } else {
+                                        Modifier
+                                    },
                                 )
                             }
+                            val total = selectedQuality?.let { state.estimates[it] }
+                            val free = state.freeBytes
+                            if (total != null && free != null) DownloadTotalLine(total, free)
                             if (state.probingQuality) {
                                 DialogLoadingLine(stringResource(R.string.download_quality_resolutions))
                             }
@@ -234,6 +271,7 @@ private fun MissingLanguageSection(
     state: DownloadQualityUiState,
     selected: String?,
     onSelect: (String) -> Unit,
+    choiceFocus: FocusRequester,
 ) {
     val episodeLabels = state.missingLanguageEpisodes.map { number ->
         stringResource(R.string.episode_short, number)
@@ -260,8 +298,9 @@ private fun MissingLanguageSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            state.missingLanguageOptions.forEach { language ->
+            state.missingLanguageOptions.forEachIndexed { index, language ->
                 DarkFlixChip(
+                    modifier = if (index == 0) Modifier.focusRequester(choiceFocus) else Modifier,
                     text = language,
                     selected = selected == language,
                     onClick = { onSelect(language) },
@@ -276,11 +315,13 @@ private fun DownloadQualityOption(
     quality: DownloadQuality,
     selected: Boolean,
     recommended: Boolean,
+    estimatedBytes: Long?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     DarkFlixCard(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = DarkFlixShapes.Card,
         focusedScale = DarkFlixFocus.CardScale,
         containerColor = if (selected) Ember.copy(alpha = 0.16f) else Glass08,
@@ -319,9 +360,22 @@ private fun DownloadQualityOption(
                     style = MaterialTheme.typography.labelLarge,
                     color = Bone,
                 )
+                estimatedBytes?.let(DownloadFormatting::formatBytes)?.let { size ->
+                    Text(
+                        text = stringResource(R.string.download_size_estimate, size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Mist,
+                    )
+                }
                 if (quality.height == null) {
                     Text(
-                        text = stringResource(R.string.download_quality_best_hint),
+                        text = stringResource(
+                            if (quality.unknown) {
+                                R.string.download_quality_unknown_hint
+                            } else {
+                                R.string.download_quality_best_hint
+                            },
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Mist,
                     )
@@ -336,6 +390,23 @@ private fun DownloadQualityOption(
             }
         }
     }
+}
+
+/** Estimated size of every picked episode against the room left, flagged when it does not fit. */
+@Composable
+private fun DownloadTotalLine(totalBytes: Long, freeBytes: Long) {
+    val total = DownloadFormatting.formatBytes(totalBytes) ?: return
+    val free = DownloadFormatting.formatBytes(freeBytes) ?: return
+    val fits = totalBytes <= freeBytes
+    Text(
+        text = stringResource(
+            if (fits) R.string.download_size_total else R.string.download_size_total_too_big,
+            total,
+            free,
+        ),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (fits) Mist else Ember,
+    )
 }
 
 @Composable

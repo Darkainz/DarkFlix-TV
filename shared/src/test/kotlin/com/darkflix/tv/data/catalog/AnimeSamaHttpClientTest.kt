@@ -215,6 +215,48 @@ class AnimeSamaHttpClientTest {
     }
 
     @Test
+    fun aReusedSeasonPageNeverGetsYoungerThanItsFetch() = runTest {
+        var now = 0L
+        val recorder = Recorder("""var epsJeton = "t";""")
+        val client = AnimeSamaHttpClient(
+            client = OkHttpClient.Builder().addInterceptor(recorder).build(),
+            limiter = AnimeSamaRateLimiter(minIntervalMillis = 0L),
+            clock = { now },
+        )
+        val provider = AnimeSamaPlaybackProvider(client)
+        val season = "https://anime-sama.tv/catalogue/x/saison1/vostfr/"
+        fun seasonFetches() = recorder.requests.count { it.url.encodedPath.startsWith("/catalogue/") }
+
+        provider.listReaders(season, 1)
+        now = 30_000L
+        provider.resolvePlaybackDetailed(season, 1, "1")
+        assertEquals(1, seasonFetches())
+
+        // Still in the page cache, but too old for its token: listing again must not renew it.
+        now = 240_000L
+        provider.listReaders(season, 1)
+        provider.resolvePlaybackDetailed(season, 1, "1")
+        assertEquals(2, seasonFetches())
+    }
+
+    @Test
+    fun aReaderPageOnAnOfficialHostKeepsTheSiteSpacing() = runTest {
+        val limiter = AnimeSamaRateLimiter(minIntervalMillis = 3_000L, clock = { 100_000L + testScheduler.currentTime })
+        val client = AnimeSamaHttpClient(
+            client = OkHttpClient.Builder().addInterceptor(Recorder()).build(),
+            limiter = limiter,
+        )
+
+        client.getReaderPage("https://player.example/embed/1")
+        client.getReaderPage("https://player.example/embed/2")
+        assertEquals(0L, testScheduler.currentTime)
+
+        client.getReaderPage("https://anime-sama.tv/embed/1")
+        client.getReaderPage("https://www.anime-sama.org/embed/2")
+        assertEquals(3_000L, testScheduler.currentTime)
+    }
+
+    @Test
     fun retriesGoThroughTheSharedRateLimiter() = runTest {
         val limiter = AnimeSamaRateLimiter(minIntervalMillis = 3_000L, clock = { 100_000L + testScheduler.currentTime })
         val (client, scripted) = scriptedClient(answer(503, "down"), answer(200, "ok"), limiter = limiter)

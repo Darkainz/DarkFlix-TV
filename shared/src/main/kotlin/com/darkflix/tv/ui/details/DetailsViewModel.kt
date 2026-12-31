@@ -25,6 +25,7 @@ import com.darkflix.tv.ui.components.attempt
 import com.darkflix.tv.ui.components.dataOrNull
 import com.darkflix.tv.ui.components.isPlayableDirectly
 import com.darkflix.tv.ui.components.resolvePlayAction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -80,6 +81,8 @@ class DetailsViewModel(
     private val notices: NoticeCenter? = null,
     /** Last language explicitly chosen by the user, preselected in the download dialog. */
     private val downloadLanguage: DownloadLanguagePreference = DownloadLanguagePreference(),
+    /** Outlives the screen: queuing may ask the providers again, which takes a while. */
+    private val workScope: CoroutineScope? = null,
 ) : ViewModel() {
 
     private val load = MutableStateFlow(LoadState())
@@ -185,6 +188,7 @@ class DetailsViewModel(
         downloadDialog.value = dialog.copy(
             selectedLanguage = actual,
             options = probe.optionsFor(actual),
+            estimates = probe.estimates(probe.optionsFor(actual), actual),
             probingQuality = probe.hasPending(actual),
         )
     }
@@ -226,7 +230,7 @@ class DetailsViewModel(
 
     private fun enqueueFilm(media: Media, quality: DownloadQuality, probe: DownloadProbe?, language: String?) {
         downloadMessage.value = null
-        viewModelScope.launch {
+        (workScope ?: viewModelScope).launch {
             val result = attempt {
                 downloads.enqueue(media, null, null, quality, providerManager, probe, language)
             }.getOrNull()
@@ -235,6 +239,7 @@ class DetailsViewModel(
                 is EnqueueResult.Queued -> AppStrings.get(Texts.download_queued)
                 is EnqueueResult.AlreadyPresent -> AppStrings.get(Texts.download_already_present)
                 is EnqueueResult.Failed -> result.message
+                EnqueueResult.Cancelled -> null
                 null -> GENERIC_ERROR_MESSAGE
             }
         }

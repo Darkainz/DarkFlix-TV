@@ -21,6 +21,7 @@ import com.darkflix.tv.provider.StreamRequest
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.provider.SubtitleTrack
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -92,6 +93,7 @@ class DownloadRepositoryTest {
         assertEquals("https://a.example/1080.m3u8?resolved", task.url)
         assertEquals(StreamKind.DASH, task.kind)
         assertEquals(mapOf("Referer" to "https://a.example"), task.headers)
+        assertEquals(listOf("https://a.example/fr.vtt"), task.subtitles)
 
         // The row is all the player needs: resolved URL, headers and subtitles, no provider call.
         repo.updateFromEngine(film.id, DownloadStatus.COMPLETED, 100L, 100L, null)
@@ -131,8 +133,10 @@ class DownloadRepositoryTest {
         repo.updateFromEngine(id, DownloadStatus.COMPLETED, 10L, 10L, null)
         val request = repo.playbackRequest(id, 12_000L)!!
         assertEquals(show.id, request.media.id)
-        assertEquals(listOf(s1.id), request.media.seasons.map { it.id })
-        assertEquals(listOf("s1e1", "s1e2"), request.media.seasons.single().episodes.map { it.id })
+        // One row per episode: none of them carries the season's list, which every progress update decodes.
+        assertTrue(request.media.seasons.isEmpty())
+        assertTrue(request.season!!.episodes.isEmpty())
+        assertTrue(dao.rows.none { "s1e2" in it.payload })
         assertEquals(s1.id, request.season?.id)
         assertEquals("s1e1", request.episode?.id)
         assertEquals(12_000L, request.startPositionMs)
@@ -140,7 +144,7 @@ class DownloadRepositoryTest {
     }
 
     @Test
-    fun `episode missing from its season is added to the snapshot`() = runTest {
+    fun `episode missing from its season is still stored`() = runTest {
         val orphan = Episode(id = "s2e9", number = 9, title = "Bonus", seasonNumber = 2)
         val fake = provider(listOf(source("a", "hls", quality = "480p")))
         val repo = repository()
@@ -149,8 +153,7 @@ class DownloadRepositoryTest {
         repo.updateFromEngine(queued.id, DownloadStatus.COMPLETED, 1L, 1L, null)
 
         val request = repo.playbackRequest(queued.id, 0L)!!
-        assertEquals(listOf(s2.id), request.media.seasons.map { it.id })
-        assertEquals(listOf(orphan.id), request.media.seasons.single().episodes.map { it.id })
+        assertEquals(s2.id, request.season?.id)
         assertEquals(orphan.id, request.episode?.id)
         assertEquals(2, request.season?.number)
     }
@@ -394,6 +397,7 @@ class DownloadRepositoryTest {
         assertEquals(DownloadStatus.QUEUED, item.status)
         assertEquals("VF", item.language)
         val task = engine.enqueued.last()
+        assertEquals("VF", task.language)
         assertEquals("https://a.example/r2.m3u8?resolved", task.url)
         assertEquals(480, task.height)
 
@@ -498,6 +502,150 @@ class DownloadRepositoryTest {
         val third = engine.enqueued.last().url
         assertTrue(third.contains("reader-vidmoly"))
         assertTrue(third != first)
+    }
+
+    @Test
+    fun `retry does not go back to any reader or host that already failed while another is left`() = runTest {
+        fun reader(id: String, host: String) =
+            source("a", id, language = "VF", quality = "720p").copy(url = "https://$host/$id.m3u8", resolverKey = null)
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                listOf(reader("r1", "one.example"), reader("r2", "two.example"), reader("r3", "one.example"), reader("r4", "four.example"))
+            }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        suspend fun failAndRetry(): String {
+            repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "HTTP 500")
+            repo.retry(queued.id)
+            return engine.enqueued.last().url
+        }
+
+        assertEquals("https://one.example/r1.m3u8", engine.enqueued.single().url)
+        assertEquals("https://two.example/r2.m3u8", failAndRetry())
+        // r1 failed already, and r3 is on its host.
+        assertEquals("https://four.example/r4.m3u8", failAndRetry())
+        // Only r3 has not failed.
+        assertEquals("https://one.example/r3.m3u8", failAndRetry())
+        // Nothing else is left: a failed one is taken again rather than giving up.
+        assertTrue(failAndRetry() != "https://one.example/r3.m3u8")
+
+        // Failures are forgotten after a while.
+        now += 60 * 60 * 1000L
+        assertEquals("https://two.example/r2.m3u8", failAndRetry())
+        assertEquals("https://four.example/r4.m3u8", failAndRetry())
+    }
+
+    @Test
+    fun `retry keeps the requested height while a failed reader still offers it, for every episode`() = runTest {
+        fun reader(id: String, host: String, quality: String) =
+            source("a", id, language = "VF", quality = quality).copy(url = "https://$host/$id.m3u8", resolverKey = null)
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                listOf(reader("hd", "one.example", "1080p"), reader("sd", "two.example", "480p"))
+            }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val ids = s1.episodes.map {
+            (repo.enqueue(show, s1, it, DownloadQuality.P1080, manager) as EnqueueResult.Queued).id
+        }
+
+        ids.forEach { id ->
+            repo.updateFromEngine(id, DownloadStatus.FAILED, 0L, -1L, "HTTP 500")
+            repo.retry(id)
+            assertEquals("https://one.example/hd.m3u8", engine.enqueued.last().url)
+            assertEquals(1080, engine.enqueued.last().height)
+        }
+    }
+
+    @Test
+    fun `a new link drops the bytes of the old one, the same link keeps them`() = runTest {
+        var url = "https://a.example/first.m3u8"
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = { listOf(source("a", "r", quality = "720p").copy(url = url, resolverKey = null)) }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, AppStrings.get(Texts.download_failed_network))
+
+        repo.retry(queued.id)
+        assertTrue(engine.discarded.isEmpty())
+
+        url = "https://a.example/second.m3u8"
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, "x")
+        repo.retry(queued.id)
+        assertEquals(listOf(queued.id), engine.discarded)
+
+        // Asking for the failed title again is the same replacement.
+        url = "https://a.example/third.m3u8"
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, "x")
+        repo.enqueue(film, null, null, DownloadQuality.P720, manager)
+        assertEquals(listOf(queued.id, queued.id), engine.discarded)
+    }
+
+    @Test
+    fun `retrying an unchanged playlist link fetches it again unless only the network or the disk failed`() = runTest {
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = { listOf(source("a", "r", quality = "720p").copy(resolverKey = null)) }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        suspend fun failThenRetry(message: String) {
+            repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, message)
+            repo.retry(queued.id)
+        }
+
+        failThenRetry(AppStrings.get(Texts.download_failed_network))
+        failThenRetry(AppStrings.get(Texts.download_no_space))
+        assertTrue(engine.discarded.isEmpty())
+
+        // The cached playlist names signed segment addresses that no longer answer.
+        failThenRetry(AppStrings.get(Texts.download_failed_expired))
+        assertEquals(listOf(queued.id), engine.discarded)
+    }
+
+    @Test
+    fun `retry does not bring back a download removed while it was looking for a link`() = runTest {
+        var removeDuringProbe: (suspend () -> Unit)? = null
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = {
+                removeDuringProbe?.let { runBlocking { it() } }
+                listOf(source("a", "720", quality = "720p"))
+            }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 0L, -1L, "x")
+
+        removeDuringProbe = { repo.remove(queued.id) }
+        repo.retry(queued.id)
+
+        assertNull(repo.item(queued.id))
+        assertEquals(1, engine.enqueued.size)
+    }
+
+    @Test
+    fun `nothing is queued without free space`() = runTest {
+        val fake = provider(listOf(source("a", "720", quality = "720p")))
+        val manager = managerOf(fake)
+        val repo = repository()
+        engine.freeBytes = 10L * 1024 * 1024
+
+        val result = repo.enqueue(film, null, null, DownloadQuality.P720, manager)
+
+        assertEquals(EnqueueResult.Failed(AppStrings.get(Texts.download_no_space)), result)
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(engine.enqueued.isEmpty())
+
+        engine.freeBytes = Long.MAX_VALUE
+        repo.enqueue(film, null, null, DownloadQuality.P720, manager)
+        repo.updateFromEngine(film.id, DownloadStatus.FAILED, 3L, 10L, "x")
+        engine.freeBytes = 0L
+        repo.retry(film.id)
+
+        assertEquals(DownloadStatus.FAILED, repo.item(film.id)!!.status)
+        assertEquals(AppStrings.get(Texts.download_no_space), repo.item(film.id)!!.errorMessage)
+        assertEquals(1, engine.enqueued.size)
     }
 
     /** Provider whose embeds resolve to a different stream; records stream requests. */

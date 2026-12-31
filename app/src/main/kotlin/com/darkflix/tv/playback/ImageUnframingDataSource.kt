@@ -19,19 +19,41 @@ import androidx.media3.datasource.TransferListener
 internal class ImageUnframingDataSource(private val upstream: DataSource) : DataSource {
     private var remover: ImageFramingRemover? = null
 
+    /** Bytes still to hand out when a resume asked for a set length. */
+    private var remaining = C.LENGTH_UNSET.toLong()
+
     override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
 
     override fun open(dataSpec: DataSpec): Long {
         val uri = dataSpec.uri.toString()
         // Media3 resumes a segment cut short from where it got to, counted in the bytes handed out: that
         // place is moved back into the framed response, at the start of its block.
+        remaining = C.LENGTH_UNSET.toLong()
         resumeOf(uri, dataSpec.position)?.let { range -> return openResumed(dataSpec, range) }
+        // A segment partly in the cache after a restart was never opened here: its start tells.
+        if (dataSpec.position > 0) framedFromStart(dataSpec)?.let { range -> return openResumed(dataSpec, range) }
         val length = upstream.open(dataSpec)
         val opened = ImageFramingRemover(upstream::read)
         remover = opened
         if (!opened.isFramed()) return length
         remember(FramedRange(uri, dataSpec.position, length))
         return if (length == C.LENGTH_UNSET.toLong()) length else ImageFramingRemover.unframedLength(length)
+    }
+
+    /** The framed file behind [dataSpec], read from its first block; null when it has no image layout. */
+    private fun framedFromStart(dataSpec: DataSpec): FramedRange? {
+        val uri = dataSpec.uri.toString()
+        if (synchronized(ranges) { uri in plain }) return null
+        val whole = dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
+        val length = upstream.open(whole)
+        val framed = try {
+            ImageFramingRemover(upstream::read).isFramed()
+        } finally {
+            upstream.close()
+        }
+        if (framed) return FramedRange(uri, 0, length).also(::remember)
+        rememberPlain(uri)
+        return null
     }
 
     private fun openResumed(dataSpec: DataSpec, range: FramedRange): Long {
@@ -49,12 +71,19 @@ internal class ImageUnframingDataSource(private val upstream: DataSource) : Data
             if (read == ImageFramingRemover.END) break
             skip -= read
         }
-        return if (range.rawLength == unset) unset else ImageFramingRemover.unframedLength(range.rawLength) - done
+        val left = if (range.rawLength == unset) unset else ImageFramingRemover.unframedLength(range.rawLength) - done
+        if (dataSpec.length == unset) return left
+        remaining = if (left == unset) dataSpec.length else minOf(dataSpec.length, left)
+        return remaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val read = checkNotNull(remover) { "Not opened" }.read(buffer, offset, length)
-        return if (read == ImageFramingRemover.END) C.RESULT_END_OF_INPUT else read
+        if (remaining == 0L && length > 0) return C.RESULT_END_OF_INPUT
+        val asked = if (remaining == C.LENGTH_UNSET.toLong()) length else minOf(length.toLong(), remaining).toInt()
+        val read = checkNotNull(remover) { "Not opened" }.read(buffer, offset, asked)
+        if (read == ImageFramingRemover.END) return C.RESULT_END_OF_INPUT
+        if (remaining != C.LENGTH_UNSET.toLong()) remaining -= read
+        return read
     }
 
     override fun getUri(): Uri? = upstream.uri
@@ -73,6 +102,14 @@ internal class ImageUnframingDataSource(private val upstream: DataSource) : Data
         /** The last framed responses opened; a resume always follows its own segment closely. */
         private val ranges = ArrayDeque<FramedRange>()
         private const val KEPT_RANGES = 64
+
+        /** Files found to have no image layout, so a byte-range playlist is checked once per file. */
+        private val plain = LinkedHashSet<String>()
+
+        fun rememberPlain(uri: String) = synchronized(ranges) {
+            plain.add(uri)
+            while (plain.size > KEPT_RANGES) plain.remove(plain.first())
+        }
 
         fun remember(range: FramedRange) = synchronized(ranges) {
             ranges.remove(range)

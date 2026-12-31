@@ -2,6 +2,7 @@ package com.darkflix.tv.download
 
 import com.darkflix.tv.playback.PlaybackFormatting
 import com.darkflix.tv.playback.SourceRanking
+import com.darkflix.tv.playback.StreamCookies
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +10,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.w3c.dom.Element
+import org.w3c.dom.Node
 import org.xml.sax.InputSource
 import java.io.StringReader
 import java.util.Locale
@@ -29,6 +31,10 @@ data class StreamProbeResult(
     val subtitleLanguages: List<String> = emptyList(),
     /** True when a master playlist has variants whose height is not advertised. */
     val hasUnknownHeightVariants: Boolean = false,
+    /** Bits per second of the stream a download of each height takes; only the advertised ones. */
+    val bitrates: Map<Int, Long> = emptyMap(),
+    /** Part of each of [bitrates] a VOSTFR download leaves out: French audio beside another one. */
+    val frenchAudioBps: Long = 0L,
 )
 
 /**
@@ -72,7 +78,7 @@ class HttpStreamProbe(
                     .url(url)
                     .apply { headers.forEach { (name, value) -> header(name, value) } }
                     .build()
-                client.newCall(request).execute().use { response ->
+                StreamCookies.client(client, url, headers).newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val body = response.body ?: return@use null
                     val source = body.source()
@@ -128,6 +134,8 @@ object ManifestParsing {
         val subtitleLanguages = linkedSetOf<String>()
         var bestHeight = 0
         var bestBitrate = 0L
+        // Per height: peak and average bitrate of the variant with the highest peak, the one downloaded.
+        val variantBitrates = mutableMapOf<Int, Pair<Long, Long>>()
         var anyVariant = false
         var hasUnknownHeightVariant = false
 
@@ -141,6 +149,10 @@ object ManifestParsing {
                     if (height > 0) heights += height else hasUnknownHeightVariant = true
                     val bandwidth = BANDWIDTH.find(line)?.groupValues?.get(1)?.toLongOrNull()
                         ?: AVERAGE_BANDWIDTH.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    if (height > 0 && bandwidth > (variantBitrates[height]?.first ?: 0L)) {
+                        val average = AVERAGE_BANDWIDTH.find(line)?.groupValues?.get(1)?.toLongOrNull()
+                        variantBitrates[height] = bandwidth to (average?.takeIf { it > 0 } ?: bandwidth)
+                    }
                     if (height > bestHeight) {
                         bestHeight = height
                         bestBitrate = bandwidth
@@ -167,6 +179,7 @@ object ManifestParsing {
                 audioLanguages = audioLanguages.toList(),
                 subtitleLanguages = subtitleLanguages.toList(),
                 hasUnknownHeightVariants = hasUnknownHeightVariant,
+                bitrates = variantBitrates.mapValues { it.value.second },
             )
         }
         // A media playlist may itself carry EXT-X-MEDIA? Rare, but keep whatever was found.
@@ -194,19 +207,26 @@ object ManifestParsing {
         val subtitleLanguages = linkedSetOf<String>()
         val bitratesByHeight = mutableMapOf<Int, Long>()
         var hasUnknownHeightVariant = false
+        // Per period: the best bitrate of each audio set, and whether that set is French.
+        val audioSets = mutableMapOf<Node, MutableList<Pair<Long, Boolean>>>()
 
         fun visit(element: Element) {
             if (element.localNameOrTag() == "AdaptationSet") {
                 val mime = element.getAttribute("mimeType").lowercase(Locale.ROOT)
                 val content = element.getAttribute("contentType").lowercase(Locale.ROOT)
-                val isAudio = mime.startsWith("audio/") || content == "audio"
+                val children = directChildren(element).filter { it.localNameOrTag() == "Representation" }
+                val isAudio = mime.startsWith("audio/") || content == "audio" || mime.isEmpty() && content.isEmpty() &&
+                    children.any { it.getAttribute("mimeType").startsWith("audio/", ignoreCase = true) }
                 val isText = content in setOf("text", "subtitle", "subtitles") ||
                     mime.contains("ttml") || mime.contains("vtt") || mime.contains("srt")
                 val lang = languageOf(element)
                 if (isAudio && lang != null) audioLanguages += lang
                 if (isText && lang != null) subtitleLanguages += lang
 
-                val children = directChildren(element).filter { it.localNameOrTag() == "Representation" }
+                if (isAudio) {
+                    val best = children.maxOfOrNull { attrLong(it, "bandwidth") ?: 0L } ?: 0L
+                    audioSets.getOrPut(element.parentNode) { mutableListOf() } += best to (lang == "fr")
+                }
                 children.forEach { rep ->
                     val setHeight = attrInt(element, "height") ?: 0
                     val repHeight = attrInt(rep, "height") ?: setHeight
@@ -226,6 +246,10 @@ object ManifestParsing {
         }
         visit(root)
 
+        val audio = audioSets.values.maxByOrNull { sets -> sets.sumOf { it.first } }.orEmpty()
+        val audioBitrate = audio.sumOf { it.first }
+        val frenchAudio = if (audio.any { !it.second }) audio.filter { it.second }.sumOf { it.first } else 0L
+
         val sorted = heights.sortedDescending()
         val bestHeight = sorted.firstOrNull() ?: 0
         return StreamProbeResult(
@@ -235,6 +259,9 @@ object ManifestParsing {
             audioLanguages = audioLanguages.toList(),
             subtitleLanguages = subtitleLanguages.toList(),
             hasUnknownHeightVariants = hasUnknownHeightVariant,
+            // Audio is a separate representation in DASH, one kept per audio set.
+            bitrates = bitratesByHeight.filterValues { it > 0 }.mapValues { it.value + audioBitrate },
+            frenchAudioBps = frenchAudio,
         )
     }
 
@@ -284,10 +311,10 @@ object ManifestParsing {
         return result
     }
 
-    private fun secureFactory(): DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply {
+    internal fun secureFactory(): DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = false
-        isXIncludeAware = false
-        setExpandEntityReferences(false)
+        runCatching { isXIncludeAware = false }
+        runCatching { setExpandEntityReferences(false) }
         runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
         runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
         runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }

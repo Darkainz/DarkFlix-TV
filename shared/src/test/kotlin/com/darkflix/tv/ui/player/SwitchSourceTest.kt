@@ -5,6 +5,8 @@ import com.darkflix.tv.core.SettingsFile
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.library.WatchProgress
+import com.darkflix.tv.download.DownloadPayload
+import com.darkflix.tv.download.DownloadSource
 import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.playback.EmbedPlayback
@@ -283,6 +285,24 @@ class SwitchSourceTest {
         assertEquals("one", controller.playing())
         assertEquals(42_000L, controller.loaded.last().second)
         assertNull(controller.state.value.error)
+    }
+
+    @Test
+    fun `a streaming source picked during offline playback is streamed, and the download stays offline`() {
+        val kept = DownloadPayload(
+            media = movie,
+            source = DownloadSource("a", "kept", "kept", "https://a.example/kept.m3u8", StreamKind.HLS),
+        ).toPlaybackRequest()
+        play(kept.copy(alternatives = listOf(second)), FakeStreamProvider("a")) { controller ->
+            controller.switchSource(second)
+            runCurrent()
+            assertEquals(false, controller.state.value.request?.offline)
+
+            controller.switchBack()
+            runCurrent()
+            assertEquals("kept", controller.playing())
+            assertEquals(true, controller.state.value.request?.offline)
+        }
     }
 
     // ------------------------------------------------------------ switching provider automatically

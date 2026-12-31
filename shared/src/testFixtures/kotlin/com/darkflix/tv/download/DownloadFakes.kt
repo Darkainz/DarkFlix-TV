@@ -69,6 +69,14 @@ class FakeDownloadEngine : DownloadEngine {
     val removed = mutableListOf<String>()
     val paused = mutableListOf<String>()
     val resumed = mutableListOf<String>()
+    val discarded = mutableListOf<String>()
+    var freeBytes = Long.MAX_VALUE
+
+    override fun availableBytes(): Long = freeBytes
+
+    override fun discardContent(id: String) {
+        discarded += id
+    }
 
     override fun enqueue(task: DownloadTask) {
         enqueued += task

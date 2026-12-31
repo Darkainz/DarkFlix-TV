@@ -1,5 +1,6 @@
 package com.darkflix.tv.ui.components
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.R
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
@@ -76,19 +76,29 @@ import com.darkflix.tv.ui.theme.Void
 import kotlinx.coroutines.launch
 
 /** Destinations of the top-level navigation, in display order. */
-enum class TopLevelDestination(private val labelKey: TextKey, val icon: ImageVector) {
+enum class TopLevelDestination(
+    private val labelKey: TextKey,
+    val icon: ImageVector,
+    private val shortLabelKey: TextKey = labelKey,
+) {
     HOME(Texts.nav_home, Icons.Filled.Home),
     ANIME(Texts.nav_anime, Icons.Filled.Face),
     MOVIES(Texts.nav_movies, Icons.Filled.Star),
     SERIES(Texts.nav_series, Icons.Filled.DateRange),
     LIBRARY(Texts.nav_library, Icons.Filled.Favorite),
-    DOWNLOADS(Texts.nav_downloads, Icons.Filled.CheckCircle),
+    DOWNLOADS(Texts.nav_downloads, DownloadIcon, Texts.nav_downloads_short),
     SEARCH(Texts.nav_search, Icons.Filled.Search),
     SETTINGS(Texts.nav_settings, Icons.Filled.Settings),
     ;
 
     val label: String get() = AppStrings.get(labelKey)
+
+    /** For the phone bottom bar, where each destination only has a sixth of the width. */
+    val shortLabel: String get() = AppStrings.get(shortLabelKey)
 }
+
+/** Narrower than a TV screen (960 dp), the tabs use their short names. */
+private const val FULL_TAB_LABELS_MIN_WIDTH_DP = 900
 
 private val topBarTabs = listOf(
     TopLevelDestination.HOME,
@@ -239,7 +249,7 @@ private fun PhoneBottomBar(
                     modifier = Modifier.size(22.dp),
                 )
                 Text(
-                    text = destination.label,
+                    text = destination.shortLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (active) Ember else Mist,
                     maxLines = 1,
@@ -279,7 +289,12 @@ private fun TopBarTab(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = destination.label,
+                // A tablet held upright has no room for the long names next to the actions.
+                text = if (LocalConfiguration.current.screenWidthDp < FULL_TAB_LABELS_MIN_WIDTH_DP) {
+                    destination.shortLabel
+                } else {
+                    destination.label
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
                     focused -> Void

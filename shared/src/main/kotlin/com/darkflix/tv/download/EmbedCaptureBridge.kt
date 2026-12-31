@@ -92,7 +92,7 @@ class EmbedRequestCollector(
     fun onRequest(url: String, requestHeaders: Map<String, String>): EmbedManifestCandidate? {
         val clean = url.trim()
         if (AdBlocker.shouldBlock(clean)) return null
-        if (isSubtitleUrl(clean) && subtitles.size < maxSubtitles) {
+        if (isSubtitleUrl(clean) && subtitles.size < maxSubtitles && isPublicStreamUrl(clean)) {
             val track = subtitleTrack(clean)
             if (track != null && track.url !in subtitles) subtitles[track.url] = track
         }
@@ -142,6 +142,16 @@ class EmbedRequestCollector(
                 else -> null
             }
         }
+
+        private val EMBEDDED_M3U8 = Regex("""https?:\\?/\\?/[^\s"'<>]+\.m3u8(?:\?[^\s"'<>]*)?""")
+
+        /**
+         * The playlist address a response body of [url] names, when it may be requested: https, another
+         * address than [url] and, as the page chose it, a public host.
+         */
+        fun nestedPlaylistUrl(text: String, url: String): String? = EMBEDDED_M3U8.find(text)?.value
+            ?.replace("\\/", "/")
+            ?.takeIf { it.startsWith("https://") && it != url && isPublicStreamUrl(it) }
 
         /** Blocks literal LAN/loopback targets so an embed page cannot steer probes at the home network. */
         fun isPublicStreamUrl(url: String): Boolean {
