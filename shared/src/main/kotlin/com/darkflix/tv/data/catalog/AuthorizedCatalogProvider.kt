@@ -27,6 +27,8 @@ data class AnimeSamaSearchEntry(
     val title: String,
     val detailUrl: String,
     val posterUrl: String?,
+    /** The other names a search result lists under its heading (romaji, English, later seasons). */
+    val alternativeTitles: List<String> = emptyList(),
 )
 
 @Serializable
@@ -324,12 +326,19 @@ internal fun parseAnimeSamaSearchResults(
             val posterUrl = link.selectFirst("img[src]")
                 ?.absUrl("src")
                 ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            val alternativeTitles = link.selectFirst(".asn-search-result-subtitle")
+                ?.text()
+                .orEmpty()
+                .split(',')
+                .map(String::trim)
+                .filter(String::isNotEmpty)
 
             AnimeSamaSearchEntry(
                 slug = slug,
                 title = title,
                 detailUrl = detailUrl,
                 posterUrl = posterUrl,
+                alternativeTitles = alternativeTitles,
             )
         }
         .distinctBy { it.slug }
