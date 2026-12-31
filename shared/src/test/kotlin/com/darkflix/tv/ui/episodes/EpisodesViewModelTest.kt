@@ -683,6 +683,38 @@ class EpisodesViewModelTest {
     }
 
     @Test
+    fun `deleting the downloaded episodes leaves the rest of the season being queued`() = runTest {
+        val library = testLibrary()
+        library.remember(show)
+        val fake = com.darkflix.tv.playback.FakeStreamProvider(
+            "a",
+            streamDelay = 1_000,
+            episodes = (1..3).map { episode(it, 1) },
+            streamsFor = { listOf(com.darkflix.tv.playback.source("a", "720", quality = "720p")) },
+        )
+        val dao = FakeDownloadDao()
+        val downloads = DownloadRepository(dao).also { it.attachEngine(FakeDownloadEngine()) }
+        val vm = EpisodesViewModel(show.id, null, com.darkflix.tv.playback.managerOf(fake), library, downloads)
+        val tab = com.darkflix.tv.ui.downloads.DownloadsViewModel(downloads, library)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.downloadSeason(DownloadQuality.BEST)
+        testScheduler.advanceTimeBy(1_500)
+        testScheduler.runCurrent()
+        downloads.updateFromEngine(dao.rows.single().id, com.darkflix.tv.download.DownloadStatus.COMPLETED, 1L, 1L, null)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertEquals(2, dao.rows.size)
+        // "Supprimer" on the card of the downloaded section, which lists the completed episode only.
+        val kept = downloads.downloads.first().filter { it.isCompleted }
+        tab.removeTitle(com.darkflix.tv.ui.downloads.DownloadsViewModel.groupDownloads(kept).single())
+        advanceUntilIdle()
+
+        assertEquals(listOf(2, 3), downloads.downloads.first().map { it.episodeNumber }.sortedBy { it })
+    }
+
+    @Test
     fun `a partly failed season says how many failed and why`() = runTest {
         val library = testLibrary()
         library.remember(show)

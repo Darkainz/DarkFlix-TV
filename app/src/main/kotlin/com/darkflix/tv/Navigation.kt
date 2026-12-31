@@ -330,6 +330,7 @@ private fun DetailsEntry(route: DetailsRoute, container: AppContainer, navigator
                     downloads = container.downloads,
                     notices = container.notices,
                     downloadLanguage = container.downloadLanguage,
+                    workScope = container.applicationScope,
                 )
             }
         },

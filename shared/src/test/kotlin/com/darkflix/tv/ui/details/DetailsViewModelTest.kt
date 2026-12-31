@@ -1,5 +1,7 @@
 package com.darkflix.tv.ui.details
 
+import kotlinx.coroutines.cancel
+import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.core.Texts
 import com.darkflix.tv.domain.model.CastMember
@@ -194,6 +196,31 @@ class DetailsViewModelTest {
         assertNull(vm.uiState.value.downloadMessage)
         assertTrue(engine.enqueued.isEmpty())
         assertTrue(provider.streamRequests.isEmpty())
+    }
+
+    @Test
+    fun `a film confirmed for download is still queued after leaving its page`() = runTest {
+        val library = testLibrary()
+        val heat = media("a", "Heat")
+        library.remember(heat)
+        val provider = com.darkflix.tv.playback.FakeStreamProvider(
+            "a",
+            streamDelay = 5_000,
+            streamsFor = { listOf(com.darkflix.tv.playback.source("a", "720", quality = "720p")) },
+        )
+        val engine = FakeDownloadEngine()
+        val downloads = DownloadRepository(FakeDownloadDao()).also { it.attachEngine(engine) }
+        val vm = DetailsViewModel(heat.id, com.darkflix.tv.playback.managerOf(provider), library, downloads, workScope = backgroundScope)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.download(DownloadQuality.BEST)
+        testScheduler.advanceTimeBy(1_000)
+        vm.viewModelScope.cancel()
+        testScheduler.advanceTimeBy(10_000)
+        testScheduler.runCurrent()
+
+        assertEquals(1, engine.enqueued.size)
     }
 
     @Test

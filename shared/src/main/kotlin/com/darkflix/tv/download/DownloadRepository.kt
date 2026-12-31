@@ -879,18 +879,16 @@ class DownloadRepository(
 
     /**
      * "Cancel" or "Delete all" on a title: deletes [ids] and stops whatever is still being queued for
-     * it. With [unfinishedToo], pieces queued since [ids] were listed go too.
+     * it. With [unfinishedToo], pieces queued since [ids] were listed go too. Deleting only finished
+     * pieces of a title that keeps unfinished ones leaves its queuing running.
      */
     suspend fun removeTitle(mediaId: String, ids: Collection<String>, unfinishedToo: Boolean) {
-        titleRemovals.merge(mediaId, 1, Int::plus)
         rowWrites.withLock {
-            val late = if (unfinishedToo) {
-                dao.downloadsForMedia(mediaId).first()
-                    .filter { it.status != DownloadStatus.COMPLETED.name }
-                    .map { it.id }
-            } else {
-                emptyList()
-            }
+            val unfinished = dao.downloadsForMedia(mediaId).first()
+                .filter { it.status != DownloadStatus.COMPLETED.name }
+                .map { it.id }
+            if (unfinishedToo || ids.containsAll(unfinished)) titleRemovals.merge(mediaId, 1, Int::plus)
+            val late = if (unfinishedToo) unfinished else emptyList()
             (ids + late).toSet().forEach { id ->
                 engine.remove(id)
                 dao.delete(id)
