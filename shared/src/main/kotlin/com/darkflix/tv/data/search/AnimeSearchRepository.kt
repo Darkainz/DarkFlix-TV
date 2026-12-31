@@ -206,6 +206,23 @@ class AnimeSearchRepository(
                 emit(directMatchOnlyState(directSlugMatch))
                 return@flow
             }
+            // Kitsu has no French titles, the site does.
+            when (val exact = captureSearchAttempt { findByExactHeading(userQuery, lookup) }) {
+                is SearchAttempt.Success -> exact.value?.let {
+                    emit(directMatchOnlyState(it))
+                    return@flow
+                }
+                is SearchAttempt.Failure -> {
+                    emit(
+                        AnimeSearchState(
+                            phase = AnimeSearchPhase.ERROR,
+                            message = AppStrings.get(Texts.animesearch_page_unverified),
+                            failure = exact.error.toAnimeSamaFailure(),
+                        ),
+                    )
+                    return@flow
+                }
+            }
             emit(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.COMPLETE,
@@ -232,9 +249,7 @@ class AnimeSearchRepository(
         // The page found from its slug is confirmed by the site itself: it is tied to the Kitsu title that
         // resembles it most, and that title is verified again instead of being read from an older mapping.
         val directKitsuId = directSlugMatch?.let { directMatch ->
-            matches.maxByOrNull { match -> bestTitleScore(directMatch.entry.title, match.metadata) }
-                ?.takeIf { match -> bestTitleScore(directMatch.entry.title, match.metadata) >= MIN_CATALOG_MATCH_SCORE }
-                ?.metadata?.kitsuId
+            rankCatalogEntries(listOf(directMatch.entry), matches).firstOrNull()?.kitsuMatch?.metadata?.kitsuId
         }
         if (directSlugMatch != null && directKitsuId == null) {
             emit(directMatchOnlyState(directSlugMatch))
@@ -242,11 +257,15 @@ class AnimeSearchRepository(
         }
 
         val pendingMatches = mutableListOf<com.darkflix.tv.data.metadata.KitsuTitleMatch>()
+        // The pages a title already holds, by slug.
+        val confirmedPages = LinkedHashMap<String, ConfirmedPage>()
+        // The page the title found by slug already held: it is verified again, so it may keep it.
+        var heldByDirectTitle: String? = null
         for (match in matches) {
-            val mapping = if (match.metadata.kitsuId == directKitsuId) {
-                null
-            } else {
-                readMapping(match.metadata.kitsuId)
+            var mapping = readMapping(match.metadata.kitsuId)
+            if (match.metadata.kitsuId == directKitsuId) {
+                heldByDirectTitle = mapping?.takeIf { it.availability == AnimeCatalogAvailability.AVAILABLE }?.entry?.slug
+                mapping = null
             }
             if (mapping == null) {
                 pendingMatches += match
@@ -255,6 +274,9 @@ class AnimeSearchRepository(
                     availability = mapping.availability,
                     entry = mapping.entry,
                 )
+                mapping.entry
+                    ?.takeIf { mapping.availability == AnimeCatalogAvailability.AVAILABLE }
+                    ?.let { confirmedPages[it.slug] = ConfirmedPage(it, it.title, mapping.seasonNumbers) }
             }
         }
 
@@ -278,11 +300,26 @@ class AnimeSearchRepository(
 
         var catalogEntries = (lookup.attempt as? SearchAttempt.Success)?.value.orEmpty()
         var catalogError = (lookup.attempt as? SearchAttempt.Failure)?.error
-        var rankedEntries = rankCatalogEntries(catalogEntries, pendingMatches)
-        if (rankedEntries.isEmpty()) {
-            // The site did not know the user's wording: ask again with the title Kitsu resembles most.
+        // Every page is ranked against every title, confirmed ones included: ranked against the pending ones only,
+        // a repeated search would hand the page of the series to whatever title is left over.
+        var rankedEntries = rankCatalogEntries(catalogEntries, matches)
+        val pendingIds = pendingMatches.mapTo(HashSet()) { it.metadata.kitsuId }
+        // A page of an already settled series among the results says nothing about a pending title of another one.
+        val settledTitles = matches.filter { it.metadata.kitsuId !in pendingIds }
+            .flatMap { it.metadata.titles() }
+            .map(::withoutAnimeSeasonMarker)
+        val otherSeries = pendingMatches.firstOrNull { pending ->
+            settledTitles.isNotEmpty() &&
+                rankedEntries.none { it.kitsuMatch.metadata.kitsuId == pending.metadata.kitsuId } &&
+                pending.metadata.titles().map(::withoutAnimeSeasonMarker).none { title ->
+                    settledTitles.any { scoreAnimeTitle(title, it) >= SEQUEL_PAGE_MIN_SCORE }
+                }
+        }
+        // Else, when the site did not know the user's wording, ask again with the title Kitsu resembles most.
+        val fallbackMatch = otherSeries ?: matches.first().takeIf { rankedEntries.isEmpty() }
+        if (fallbackMatch != null) {
             val fallbackQuery = animeSamaSearchQuery(
-                preferredCatalogQuery(userQuery, canonicalQuery, pendingMatches.first().metadata),
+                preferredCatalogQuery(userQuery, canonicalQuery, fallbackMatch.metadata),
             )
             if (fallbackQuery.length >= MIN_QUERY_LENGTH &&
                 catalogSearchKey(fallbackQuery) != catalogSearchKey(userQuery) &&
@@ -290,9 +327,13 @@ class AnimeSearchRepository(
             ) {
                 when (val fallback = captureSearchAttempt { loadCatalogResults(fallbackQuery) }) {
                     is SearchAttempt.Success -> {
-                        catalogEntries = fallback.value
+                        catalogEntries = if (rankedEntries.isEmpty()) {
+                            fallback.value
+                        } else {
+                            (catalogEntries + fallback.value).distinctBy { it.slug }
+                        }
                         catalogError = null
-                        rankedEntries = rankCatalogEntries(catalogEntries, pendingMatches)
+                        rankedEntries = rankCatalogEntries(catalogEntries, matches)
                     }
                     is SearchAttempt.Failure -> catalogError = fallback.error
                 }
@@ -342,8 +383,16 @@ class AnimeSearchRepository(
             return@flow
         }
 
-        val entriesToVerify = rankedEntries.take(MAX_CATALOG_VERIFICATIONS)
-        val verifiedDetails = LinkedHashMap<String, AnimeSamaDetails>()
+        // A page is only verified for the title it belongs to, when that title is still pending. A confirmed
+        // series page is not handed to a film, an OVA or ONA, a special or the second part of a season that
+        // did not hold it already.
+        val entriesToVerify = rankedEntries.filter { ranked ->
+            val metadata = ranked.kitsuMatch.metadata
+            val slug = ranked.entry.slug
+            metadata.kitsuId in pendingIds &&
+                (slug !in confirmedPages || metadata.isTvSeason() ||
+                    (metadata.kitsuId == directKitsuId && slug == heldByDirectTitle))
+        }.take(MAX_CATALOG_VERIFICATIONS)
         for (rankedEntry in entriesToVerify) {
             val details = try {
                 directSlugMatch
@@ -390,7 +439,6 @@ class AnimeSearchRepository(
                 return@flow
             }
             val match = rankedEntry.kitsuMatch
-            if (details != null) verifiedDetails[rankedEntry.entry.slug] = details
             val availability = when {
                 details == null -> AnimeCatalogAvailability.NOT_FOUND
                 // A later season of Kitsu ("2nd Season") is only offered by a page that holds that season.
@@ -406,7 +454,11 @@ class AnimeSearchRepository(
                 continue
             }
             candidateStates[match.metadata.kitsuId] = match.toCandidate(availability, confirmedEntry)
-            writeMapping(match.metadata, availability, confirmedEntry)
+            val seasonNumbers = details?.seriesSeasonNumbers().orEmpty()
+            if (details != null && availability == AnimeCatalogAvailability.AVAILABLE) {
+                confirmedPages[rankedEntry.entry.slug] = ConfirmedPage(rankedEntry.entry, details.title, seasonNumbers)
+            }
+            writeMapping(match.metadata, availability, confirmedEntry, seasonNumbers)
             emit(
                 AnimeSearchState(
                     phase = AnimeSearchPhase.VERIFYING_ANIME_SAMA,
@@ -421,26 +473,25 @@ class AnimeSearchRepository(
         pendingMatches.filter { match ->
             candidateStates[match.metadata.kitsuId]?.availability == AnimeCatalogAvailability.VERIFYING
         }.forEach { match ->
-            if (!match.metadata.mayBeLaterSeason()) return@forEach
+            if (!match.metadata.isTvSeason()) return@forEach
             val season = firstAnimeSeasonNumber(match.metadata.titles()) ?: return@forEach
             if (season < 2) return@forEach
             val baseTitles = match.metadata.titles().map(::withoutAnimeSeasonMarker).filter(String::isNotBlank)
-            val entry = verifiedDetails.entries
-                .filter { (slug, details) ->
-                    details.hasCatalogEpisodes &&
-                        details.holdsSeason(season) &&
-                        candidateStates.values.any { it.availability == AnimeCatalogAvailability.AVAILABLE && it.catalogEntry?.slug == slug }
-                }
-                .mapNotNull { (slug, details) ->
-                    val score = baseTitles.maxOfOrNull { scoreAnimeTitle(details.title, it) } ?: 0
-                    if (score >= SEQUEL_PAGE_MIN_SCORE) slug to score else null
+            val page = confirmedPages.values
+                .filter { season in it.seasonNumbers }
+                .mapNotNull { page ->
+                    val score = if (page.entry.isAlsoKnownAs(baseTitles)) {
+                        100
+                    } else {
+                        baseTitles.maxOfOrNull { scoreAnimeTitle(page.title, it) } ?: 0
+                    }
+                    if (score >= SEQUEL_PAGE_MIN_SCORE) page to score else null
                 }
                 .maxByOrNull { it.second }
                 ?.first
-                ?.let { slug -> candidateStates.values.firstNotNullOfOrNull { it.catalogEntry?.takeIf { entry -> entry.slug == slug } } }
                 ?: return@forEach
-            candidateStates[match.metadata.kitsuId] = match.toCandidate(AnimeCatalogAvailability.AVAILABLE, entry)
-            writeMapping(match.metadata, AnimeCatalogAvailability.AVAILABLE, entry)
+            candidateStates[match.metadata.kitsuId] = match.toCandidate(AnimeCatalogAvailability.AVAILABLE, page.entry)
+            writeMapping(match.metadata, AnimeCatalogAvailability.AVAILABLE, page.entry, page.seasonNumbers)
         }
 
         val unmatchedCandidates = pendingMatches.filter { match ->
@@ -482,11 +533,60 @@ class AnimeSearchRepository(
             // The typed words are also a franchise page ("naruto"): its seasons, spin-offs and sequels
             // ("naruto-shippuden") are other pages, so the site search still completes the list. A failed
             // search leaves the page that was found.
-            val others = (searched as? SearchAttempt.Success)?.value.orEmpty()
-                .filter { it.slug != direct.entry.slug }
-            return CatalogLookup(direct, SearchAttempt.Success(listOf(direct.entry) + others))
+            val found = (searched as? SearchAttempt.Success)?.value.orEmpty()
+            // The page read from its address lists no other names: its search result does.
+            val entry = found.firstOrNull { it.slug == direct.entry.slug }
+                ?.let { direct.entry.copy(alternativeTitles = it.alternativeTitles) }
+                ?: direct.entry
+            val others = found.filter { it.slug != entry.slug }
+            return CatalogLookup(
+                AnimeSamaSlugMatch(entry, direct.details),
+                SearchAttempt.Success(listOf(entry) + others),
+            )
         }
         return CatalogLookup(null, searched)
+    }
+
+    /**
+     * The result of the site search whose heading is exactly what was typed, when its page has episodes. Nothing
+     * looser is accepted without Kitsu: the site answers with pages that merely resemble the query.
+     */
+    private suspend fun findByExactHeading(query: String, lookup: CatalogLookup): AnimeSamaSlugMatch? {
+        val typed = normalizeAnimeTitle(query)
+        val entry = (lookup.attempt as? SearchAttempt.Success)?.value
+            ?.firstOrNull { normalizeAnimeTitle(it.title) == typed }
+            ?: return null
+        return loadExactPage(entry)?.let { AnimeSamaSlugMatch(entry, it) }
+    }
+
+    /**
+     * The details of a page confirmed by its heading, null when it has no episodes. With no Kitsu title to be
+     * mapped to, it is cached under its slug: a repeated search must not read it from the site each time.
+     */
+    private suspend fun loadExactPage(entry: AnimeSamaSearchEntry): AnimeSamaDetails? {
+        val key = "anime-sama:exact:v1:${entry.slug}"
+        val cached = cache.get(key, nowMillis())
+        if (cached != null) {
+            try {
+                return json.decodeFromString<CachedExactPage>(cached).details
+            } catch (_: SerializationException) {
+                cache.remove(key)
+            }
+        }
+
+        val details = try {
+            catalogProvider.getDetails(entry)
+        } catch (notFound: AnimeSamaHttpException) {
+            if (notFound.statusCode != 404) throw notFound
+            null
+        }?.takeIf { it.hasCatalogEpisodes }
+        val ttl = if (details == null) NEGATIVE_CATALOG_CACHE_TTL_MS else CATALOG_SEARCH_CACHE_TTL_MS
+        cache.put(
+            key = key,
+            payload = json.encodeToString(CachedExactPage(details)),
+            expiresAt = nowMillis() + ttl,
+        )
+        return details
     }
 
     private fun directMatchOnlyState(match: AnimeSamaSlugMatch) = AnimeSearchState(
@@ -511,7 +611,7 @@ class AnimeSearchRepository(
 
     /** Site search, cached: a hit lasts [CATALOG_SEARCH_CACHE_TTL_MS], an empty answer only [NEGATIVE_CATALOG_CACHE_TTL_MS]. */
     private suspend fun loadCatalogResults(query: String): List<AnimeSamaSearchEntry> {
-        val key = "anime-sama:search:v2:${catalogSearchKey(query)}"
+        val key = "anime-sama:search:v3:${catalogSearchKey(query)}"
         val cached = cache.get(key, nowMillis())
         if (cached != null) {
             try {
@@ -555,6 +655,7 @@ class AnimeSearchRepository(
         metadata: KitsuMetadata,
         availability: AnimeCatalogAvailability,
         entry: AnimeSamaSearchEntry?,
+        seasonNumbers: List<Int> = emptyList(),
     ) {
         val ttl = if (availability == AnimeCatalogAvailability.AVAILABLE) {
             AVAILABLE_MAPPING_TTL_MS
@@ -568,6 +669,7 @@ class AnimeSearchRepository(
             entry = entry,
             availability = availability,
             verifiedAt = nowMillis(),
+            seasonNumbers = seasonNumbers,
         )
         cache.put(
             key = mappingKey(metadata.kitsuId),
@@ -603,19 +705,19 @@ class AnimeSearchRepository(
     private fun KitsuMetadata.titles(): List<String> = listOf(title) + alternativeTitles
 
     /**
-     * A TV title is taken for a later season of its page; a special, a film, or the second part of a season
+     * A TV title is taken for a season of its page; a special, a film, or the second part of a season
      * (whose episodes Kitsu numbers again from 1) is not, as it would be played from the wrong episodes.
      */
-    private fun KitsuMetadata.mayBeLaterSeason(): Boolean =
+    private fun KitsuMetadata.isTvSeason(): Boolean =
         subtype.equals("TV", ignoreCase = true) && titles().none { PART_MARKER.containsMatchIn(it) }
 
-    private fun AnimeSamaDetails.holdsSeason(number: Int): Boolean =
-        seasons.any { it.contentType == "Série" && it.seasonNumber == number }
+    private fun AnimeSamaDetails.seriesSeasonNumbers(): List<Int> =
+        seasons.filter { it.contentType == "Série" }.mapNotNull { it.seasonNumber }.distinct()
 
     /** True for a first season, and for a later season ("2nd Season") only when this page holds it. */
     private fun AnimeSamaDetails.holdsSeasonAnnouncedBy(metadata: KitsuMetadata): Boolean {
         val announced = firstAnimeSeasonNumber(metadata.titles())?.takeIf { it >= 2 } ?: return true
-        return holdsSeason(announced)
+        return announced in seriesSeasonNumbers()
     }
 
     private fun bestTitleScore(title: String, metadata: KitsuMetadata): Int =
@@ -623,30 +725,75 @@ class AnimeSearchRepository(
             .maxOfOrNull { scoreAnimeTitle(title, it) }
             ?: 0
 
+    /** "Overlord II", "The Final Season": a sequel whose season number cannot be read from its titles. */
+    private fun KitsuMetadata.isUnnumberedSequel(): Boolean =
+        firstAnimeSeasonNumber(titles()) == null && titles().any { UNNUMBERED_SEQUEL.containsMatchIn(it) }
+
+    private fun KitsuMetadata.isLaterSeason(): Boolean =
+        (firstAnimeSeasonNumber(titles()) ?: 1) >= 2 || isUnnumberedSequel()
+
+    /**
+     * How well a page fits a Kitsu title: its heading by resemblance, its other names only when one is exactly a
+     * name of the title (a mere prefix already scores 86). A result also lists the later seasons of a series, so
+     * only a first TV season gets a high score from those names, still below an exact heading: "2nd Season" never
+     * lets season 2 beat season 1, it only lets another title be found when nothing fits the page better. An
+     * unnumbered TV sequel gets nothing from them: the page would play it as its first season.
+     */
+    private fun pageScore(entry: AnimeSamaSearchEntry, metadata: KitsuMetadata): Int {
+        val heading = bestTitleScore(entry.title, metadata)
+        if (!entry.isAlsoKnownAs(metadata.titles())) return heading
+        if (metadata.isTvSeason() && metadata.isUnnumberedSequel()) return heading
+        val isFirstSeason = metadata.isTvSeason() && !metadata.isLaterSeason()
+        return maxOf(heading, if (isFirstSeason) OTHER_NAME_SCORE else MIN_CATALOG_MATCH_SCORE)
+    }
+
+    private fun AnimeSamaSearchEntry.isAlsoKnownAs(titles: List<String>): Boolean {
+        val names = titles.map(::normalizeAnimeTitle).filterTo(HashSet()) { it.isNotEmpty() }
+        // The site separates the names with commas, which some names hold: neighbours are also read together.
+        return alternativeTitles.indices.any { from ->
+            (from + 1..minOf(from + MAX_NAME_FRAGMENTS, alternativeTitles.size)).any { to ->
+                normalizeAnimeTitle(alternativeTitles.subList(from, to).joinToString(" ")) in names
+            }
+        }
+    }
+
+    /** True when the heading or another name of the page is exactly a name of the title. */
+    private fun AnimeSamaSearchEntry.names(metadata: KitsuMetadata): Boolean =
+        bestTitleScore(title, metadata) == 100 || isAlsoKnownAs(metadata.titles())
+
     private fun rankCatalogEntries(
         entries: List<AnimeSamaSearchEntry>,
         matches: List<com.darkflix.tv.data.metadata.KitsuTitleMatch>,
-    ): List<RankedCatalogEntry> =
-        entries.mapNotNull { entry ->
+    ): List<RankedCatalogEntry> {
+        val ranked = entries.mapNotNull { entry ->
             val bestMatch = matches.maxWithOrNull(
-                compareBy<com.darkflix.tv.data.metadata.KitsuTitleMatch> {
-                    bestTitleScore(entry.title, it.metadata)
-                }
+                compareBy<com.darkflix.tv.data.metadata.KitsuTitleMatch> { pageScore(entry, it.metadata) }
                     // The page of a series belongs to its first season, not to a later one ("2nd Season").
-                    .thenBy { if (firstAnimeSeasonNumber(it.metadata.titles()).let { n -> n == null || n < 2 }) 1 else 0 }
+                    .thenBy { if (it.metadata.isLaterSeason()) 0 else 1 }
+                    // Named only by the other names of the page: the original work owns it, which also keeps out
+                    // a sequel nothing marks as one.
+                    .thenByDescending {
+                        if (pageScore(entry, it.metadata) == OTHER_NAME_SCORE) it.metadata.releaseYear ?: Int.MAX_VALUE else 0
+                    }
                     .thenBy { it.score }
                     // An Anime-Sama entry is a franchise page: on a tie, the TV series and then the
                     // original (oldest) work own it, not a film or special of the same franchise.
                     .thenBy { franchiseRank(it.metadata.subtype) }
                     .thenByDescending { it.metadata.releaseYear ?: Int.MAX_VALUE },
             ) ?: return@mapNotNull null
-            val score = bestTitleScore(entry.title, bestMatch.metadata)
+            val score = pageScore(entry, bestMatch.metadata)
             if (score < MIN_CATALOG_MATCH_SCORE) null else RankedCatalogEntry(entry, bestMatch, score)
         }.distinctBy { it.entry.slug }
-            .sortedWith(
-                compareByDescending<RankedCatalogEntry> { it.score }
-                    .thenByDescending { it.kitsuMatch.score },
-            )
+
+        // Of the pages of one title, one naming it comes before those only resembling it ("X Gakuen" for "X").
+        val namingSlugs = ranked.filter { it.entry.names(it.kitsuMatch.metadata) }.mapTo(HashSet()) { it.entry.slug }
+        val namedIds = ranked.filter { it.entry.slug in namingSlugs }.mapTo(HashSet()) { it.kitsuMatch.metadata.kitsuId }
+        return ranked.sortedWith(
+            compareByDescending<RankedCatalogEntry> {
+                if (it.kitsuMatch.metadata.kitsuId in namedIds && it.entry.slug !in namingSlugs) 0 else it.score
+            }.thenByDescending { it.kitsuMatch.score },
+        )
+    }
 
     /** A page the site confirmed by its slug when Kitsu does not know the title. */
     private fun AnimeSamaSlugMatch.toCandidate(): AnimeSearchCandidate {
@@ -700,11 +847,21 @@ class AnimeSearchRepository(
         )
     }
 
+    /** A page a title already holds, with the series seasons found on it. */
+    private class ConfirmedPage(
+        val entry: AnimeSamaSearchEntry,
+        val title: String,
+        val seasonNumbers: List<Int>,
+    )
+
     private data class RankedCatalogEntry(
         val entry: AnimeSamaSearchEntry,
         val kitsuMatch: com.darkflix.tv.data.metadata.KitsuTitleMatch,
         val score: Int,
     )
+
+    @Serializable
+    private data class CachedExactPage(val details: AnimeSamaDetails?)
 
     @Serializable
     private data class CachedAnimeSamaMapping(
@@ -714,9 +871,10 @@ class AnimeSearchRepository(
         val entry: AnimeSamaSearchEntry?,
         val availability: AnimeCatalogAvailability,
         val verifiedAt: Long,
+        val seasonNumbers: List<Int> = emptyList(),
     )
 
-    private fun mappingKey(kitsuId: String) = "anime-sama:mapping:v2:$kitsuId"
+    private fun mappingKey(kitsuId: String) = "anime-sama:mapping:v3:$kitsuId"
 
     private fun franchiseRank(subtype: String?): Int = when (subtype?.uppercase()) {
         "TV" -> 2
@@ -729,6 +887,13 @@ class AnimeSearchRepository(
         const val MAX_CATALOG_VERIFICATIONS = 3
         /** How close a page title must be to a series title (season marker removed) to hold its later seasons. */
         const val SEQUEL_PAGE_MIN_SCORE = 86
+        /** A first season named under the heading of a page: just below an exact heading. */
+        const val OTHER_NAME_SCORE = 99
+        /** The most comma separated pieces read back as one name. */
+        const val MAX_NAME_FRAGMENTS = 3
+
+        /** A roman numeral from II to IX, or "Final Season". */
+        val UNNUMBERED_SEQUEL = Regex("""(?<![\p{L}\d])(?:I{2,3}|IV|VI{0,3}|IX)(?![\p{L}\d'])|(?i:\bfinal\s+season\b)""")
 
         /** "Part 2", "2nd Part", "Cour 2": a split season. */
         val PART_MARKER = Regex("""\b(?:part|cour|partie)\s*\d|\b\d(?:st|nd|rd|th)\s+(?:part|cour)\b""", RegexOption.IGNORE_CASE)
@@ -745,9 +910,14 @@ class AnimeSearchRepository(
     }
 }
 
-/** `Beast Tamer` becomes `beast-tamer`, the form of a catalogue slug and of a hyphenated site search. */
+/**
+ * `Beast Tamer` becomes `beast-tamer`, the form of a catalogue slug and of a hyphenated site search. The site drops
+ * apostrophes instead of hyphenating them (`l'Apothicaire` becomes `lapothicaire`).
+ */
 internal fun animeSamaSearchQuery(title: String): String =
-    normalizeAnimeTitle(title).replace(' ', '-').trim('-')
+    normalizeAnimeTitle(title.replace(APOSTROPHES, "")).replace(' ', '-').trim('-')
+
+private val APOSTROPHES = Regex("['’‘ʼ]")
 
 /**
  * True when no usable answer came back because the connection itself failed (DNS, connect, TLS, timeout): asking

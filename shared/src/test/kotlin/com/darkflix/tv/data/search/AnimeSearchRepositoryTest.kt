@@ -7,6 +7,7 @@ import com.darkflix.tv.data.catalog.AnimeSamaSearchEntry
 import com.darkflix.tv.data.catalog.AnimeSamaSeason
 import com.darkflix.tv.data.catalog.AnimeSamaSlugMatch
 import com.darkflix.tv.data.catalog.EmptyResponseException
+import com.darkflix.tv.data.catalog.parseAnimeSamaSearchResults
 import com.darkflix.tv.data.metadata.KitsuEpisodeMetadata
 import com.darkflix.tv.data.metadata.KitsuMetadata
 import com.darkflix.tv.data.metadata.MetadataProvider
@@ -372,6 +373,465 @@ class AnimeSearchRepositoryTest {
         val candidate = result.candidates.single()
         assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
         assertEquals("frieren", candidate.catalogEntry?.slug)
+    }
+
+    private val frierenMini = anime("5", "Sousou no Frieren: Marumaru no Mahou", "ONA", listOf("Sousou no Frieren End Mini Anime"))
+    private val frierenFilm = anime("6", "Sousou no Frieren Movie", "movie", emptyList())
+    private val frierenThird = anime("7", "Sousou no Frieren 3rd Season", "TV", listOf("Frieren: Beyond Journey's End Season 3"))
+    private val frierenPart = anime("4", "Sousou no Frieren 2nd Season Part 2", "TV", listOf("Frieren Season 2 Part 2"))
+
+    private fun AnimeSearchState.outcome() =
+        candidates.associate { it.anime.externalIds.kitsuId to (it.availability to it.catalogEntry?.slug) }
+
+    @Test
+    fun theSameSearchRepeatedGivesTheSameAnswerAndTheSeriesPageStaysWithTheSeries() = runTest {
+        val cache = MemorySearchCache()
+        val all = listOf(frierenFirst, frierenSecond, frierenThird, frierenPart, frierenMini, frierenFilm)
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to all))
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1, 2)))
+
+        val answers = (1..4).map { repository(kitsu, catalog, cache).search("frieren").toList().last() }
+
+        assertEquals(
+            setOf("1", "2"),
+            answers.first().candidates.filter { it.availability == AnimeCatalogAvailability.AVAILABLE }
+                .map { it.anime.externalIds.kitsuId }.toSet(),
+        )
+        answers.drop(1).forEach { assertEquals(answers.first().outcome(), it.outcome()) }
+        assertEquals(answers.first().message, answers.last().message)
+        assertEquals(1, catalog.queries.size)
+        assertEquals(1, catalog.detailRequests.get())
+    }
+
+    @Test
+    fun aRepeatedSearchAsksTheSiteWithTheSameWording() = runTest {
+        val cache = MemorySearchCache()
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(frierenFirst, frierenThird)))
+        val catalog = FakeCatalogSource(
+            responses = mapOf("sousou-no-frieren" to listOf(frierenEntry)),
+            details = mapOf("frieren" to frierenDetails(1)),
+        )
+
+        val first = repository(kitsu, catalog, cache).search("frieren").toList().last()
+        val second = repository(kitsu, catalog, cache).search("frieren").toList().last()
+
+        assertEquals(first.outcome(), second.outcome())
+        assertEquals(listOf("frieren", "sousou-no-frieren"), catalog.queries)
+    }
+
+    @Test
+    fun aLaterSeasonFirstSeenByAnotherSearchJoinsTheAlreadyConfirmedPage() = runTest {
+        val cache = MemorySearchCache()
+        val kitsu = FakeMetadataProvider(
+            mapOf("sousou no frieren" to listOf(frierenFirst), "frieren" to listOf(frierenFirst, frierenSecond)),
+        )
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1, 2)))
+
+        repository(kitsu, catalog, cache).search("Sousou no Frieren").toList()
+        val result = repository(kitsu, catalog, cache).search("frieren").toList().last()
+
+        val expected = AnimeCatalogAvailability.AVAILABLE to "frieren"
+        assertEquals(mapOf("1" to expected, "2" to expected), result.outcome())
+    }
+
+    @Test
+    fun aConfirmedSeriesPageIsNeverGivenToAFilm() = runTest {
+        val cache = MemorySearchCache()
+        // A film whose title is exactly the page heading resembles the page more than the series does.
+        val film = anime("8", "Frieren", "movie", emptyList())
+        val kitsu = FakeMetadataProvider(
+            mapOf("sousou no frieren" to listOf(frierenFirst), "frieren" to listOf(frierenFirst, film)),
+        )
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1)))
+
+        repository(kitsu, catalog, cache).search("Sousou no Frieren").toList()
+        val result = repository(kitsu, catalog, cache).search("frieren").toList().last()
+
+        assertNull(result.candidates.single { it.anime.externalIds.kitsuId == "8" }.catalogEntry)
+    }
+
+    @Test
+    fun aMappingSavedByThePreviousVersionIsNotReused() = runTest {
+        val cache = MemorySearchCache()
+        // What a repeated search used to save: the series page attached to the mini anime, for seven days.
+        cache.put(
+            "anime-sama:mapping:v2:5",
+            """{"kitsuId":"5","canonicalTitle":"Mini","alternativeTitles":[],"entry":{"slug":"frieren",""" +
+                """"title":"Frieren","detailUrl":"https://anime-sama.tv/catalogue/frieren/","posterUrl":null},""" +
+                """"availability":"AVAILABLE","verifiedAt":1}""",
+            cache.now + 1_000_000,
+        )
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(frierenFirst, frierenMini)))
+        val catalog = FakeCatalogSource(entries = listOf(frierenEntry), details = mapOf("frieren" to frierenDetails(1)))
+
+        val result = repository(kitsu, catalog, cache).search("frieren").toList().last()
+
+        assertNull(result.candidates.single { it.anime.externalIds.kitsuId == "5" }.catalogEntry)
+    }
+
+    /** A real search result, trimmed: the heading is French, the names Kitsu knows are under it. */
+    private val apothecarySearchHtml = """
+        <a href="https://anime-sama.tv/catalogue/les-carnets-de-lapothicaire" class="asn-search-result">
+          <div class="asn-search-result-content">
+            <h3 class="asn-search-result-title">Les Carnets de l&#039;Apothicaire </h3>
+            <p class="asn-search-result-subtitle">The Apothecary Diaries, Kusuriya no Hitorigoto, Kusuriya no Hitorigoto 2nd Season, Apothecary&#039;s Soliloquy</p>
+          </div>
+        </a>
+    """.trimIndent()
+
+    private val apothecaryEntry = parseAnimeSamaSearchResults(apothecarySearchHtml, "https://anime-sama.tv").single()
+
+    private val apothecaryTitles = listOf(
+        anime("47083", "Kusuriya no Hitorigoto", "TV", listOf("The Apothecary Diaries")),
+        anime("48649", "Kusuriya no Hitorigoto 2nd Season", "TV", listOf("The Apothecary Diaries Season 2")),
+        anime("50021", "Kusuriya no Hitorigoto 3rd Season", "TV", listOf("The Apothecary Diaries Season 3")),
+        anime("50896", "Kusuriya no Hitorigoto 3rd Season Part 2", "TV", listOf("The Apothecary Diaries Season 3 Part 2")),
+        anime("48183", "Maomao no Hitorigoto", "ONA", listOf("Kusuriya no Hitorigoto Mini Anime")),
+        anime("50842", "Kusuriya no Hitorigoto: Bouhi no Hihou", "movie", listOf("The Apothecary Diaries Movie")),
+    )
+
+    private fun apothecaryDetails(vararg numbers: Int) = frierenDetails(*numbers)
+        .copy(slug = apothecaryEntry.slug, title = apothecaryEntry.title)
+
+    @Test
+    fun aFrenchPageIsFoundByTheRomajiAndEnglishNamesUnderItsHeading() = runTest {
+        listOf("Kusuriya no Hitorigoto", "The Apothecary Diaries").forEach { query ->
+            val cache = MemorySearchCache()
+            val kitsu = FakeMetadataProvider(mapOf(normalizeAnimeTitle(query) to apothecaryTitles))
+            val catalog = FakeCatalogSource(
+                entries = listOf(apothecaryEntry),
+                details = mapOf(apothecaryEntry.slug to apothecaryDetails(1, 2, 3)),
+            )
+
+            val first = repository(kitsu, catalog, cache).search(query).toList().last()
+            val second = repository(kitsu, catalog, cache).search(query).toList().last()
+
+            assertEquals(
+                query,
+                setOf("47083", "48649", "50021"),
+                first.candidates.filter { it.availability == AnimeCatalogAvailability.AVAILABLE }
+                    .map { it.anime.externalIds.kitsuId }.toSet(),
+            )
+            assertEquals(query, first.outcome(), second.outcome())
+        }
+    }
+
+    @Test
+    fun anOtherNameThatOnlyStartsLikeATitleDoesNotMatchIt() = runTest {
+        val entry = apothecaryEntry.copy(alternativeTitles = listOf("Kusuriya no Hitorigoto Gaiden"))
+        val kitsu = FakeMetadataProvider(mapOf("kusuriya no hitorigoto" to apothecaryTitles.take(1)))
+        val catalog = FakeCatalogSource(entries = listOf(entry))
+
+        val result = repository(kitsu, catalog).search("Kusuriya no Hitorigoto").toList().last()
+
+        assertEquals(AnimeCatalogAvailability.NOT_VERIFIED, result.candidates.single().availability)
+        assertEquals(0, catalog.detailRequests.get())
+    }
+
+    @Test
+    fun aSecondSeasonNameDoesNotTakeThePageFromTheFirstSeason() = runTest {
+        // The heading only resembles the first season (88); the other name is exactly the second one.
+        val entry = frierenEntry.copy(alternativeTitles = listOf("Sousou no Frieren 2nd Season"))
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(frierenFirst, frierenSecond)))
+        val catalog = FakeCatalogSource(entries = listOf(entry), details = mapOf("frieren" to frierenDetails(1)))
+
+        val result = repository(kitsu, catalog).search("frieren").toList().last()
+
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, result.outcome().getValue("1").first)
+        assertNull(result.outcome().getValue("2").second)
+    }
+
+    @Test
+    fun aSecondSeasonAloneIsStillFoundByItsNameUnderAFrenchHeading() = runTest {
+        val query = "Kusuriya no Hitorigoto 2nd Season"
+        val kitsu = FakeMetadataProvider(mapOf(normalizeAnimeTitle(query) to listOf(apothecaryTitles[1])))
+        val catalog = FakeCatalogSource(
+            entries = listOf(apothecaryEntry),
+            details = mapOf(apothecaryEntry.slug to apothecaryDetails(1, 2)),
+        )
+
+        val result = repository(kitsu, catalog).search(query).toList().last()
+
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, result.candidates.single().availability)
+    }
+
+    @Test
+    fun aPageFoundBySlugKeepsTheOtherNamesOfTheSearchResult() = runTest {
+        val directEntry = apothecaryEntry.copy(alternativeTitles = emptyList())
+        val kitsu = FakeMetadataProvider(mapOf("kusuriya no hitorigoto" to apothecaryTitles.take(1)))
+        val catalog = FakeCatalogSource(
+            entries = listOf(apothecaryEntry),
+            directMatches = mapOf("kusuriya-no-hitorigoto" to AnimeSamaSlugMatch(directEntry, apothecaryDetails(1))),
+        )
+
+        val result = repository(kitsu, catalog).search("Kusuriya no Hitorigoto").toList().last()
+
+        assertEquals("47083", result.candidates.single().anime.externalIds.kitsuId)
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, result.candidates.single().availability)
+    }
+
+    @Test
+    fun aSiteSearchSavedWithoutTheOtherNamesIsNotReused() = runTest {
+        val cache = MemorySearchCache()
+        cache.put("anime-sama:search:v2:kusuriya no hitorigoto", "[]", cache.now + 1_000_000)
+        val kitsu = FakeMetadataProvider(mapOf("kusuriya no hitorigoto" to apothecaryTitles.take(1)))
+        val catalog = FakeCatalogSource(entries = listOf(apothecaryEntry))
+
+        repository(kitsu, catalog, cache).search("Kusuriya no Hitorigoto").toList()
+
+        assertEquals(listOf("Kusuriya no Hitorigoto"), catalog.queries)
+    }
+
+    @Test
+    fun aFrenchTitleKitsuDoesNotKnowFindsThePageWithThatExactHeading() = runTest {
+        val kitsu = FakeMetadataProvider(emptyMap())
+        val catalog = FakeCatalogSource(entries = listOf(apothecaryEntry))
+
+        val result = repository(kitsu, catalog).search("les carnets de l’apothicaire").toList().last()
+
+        assertEquals(AnimeSearchPhase.COMPLETE, result.phase)
+        val candidate = result.candidates.single()
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, candidate.availability)
+        assertEquals("les-carnets-de-lapothicaire", candidate.catalogEntry?.slug)
+    }
+
+    @Test
+    fun withoutAKitsuMatchOnlyAnExactHeadingIsAccepted() = runTest {
+        // The site answers both of these with the page; neither is its title.
+        listOf("carnets apothicaire", "Les Carnets").forEach { query ->
+            val catalog = FakeCatalogSource(entries = listOf(apothecaryEntry))
+
+            val result = repository(FakeMetadataProvider(emptyMap()), catalog).search(query).toList().last()
+
+            assertTrue(query, result.candidates.isEmpty())
+            assertEquals(query, "Aucun titre correspondant trouvé sur Kitsu.", result.message)
+            assertEquals(query, 0, catalog.detailRequests.get())
+        }
+    }
+
+    @Test
+    fun anExactHeadingWithoutEpisodesIsNotAResult() = runTest {
+        val catalog = FakeCatalogSource(
+            entries = listOf(apothecaryEntry),
+            details = mapOf(apothecaryEntry.slug to apothecaryDetails().copy(hasCatalogEpisodes = false)),
+        )
+
+        val result = repository(FakeMetadataProvider(emptyMap()), catalog)
+            .search("Les Carnets de l'apothicaire").toList().last()
+
+        assertTrue(result.candidates.isEmpty())
+        assertNull(result.failure)
+    }
+
+    @Test
+    fun anExactHeadingWhosePageCannotBeReadIsReportedAsAFailure() = runTest {
+        val catalog = FakeCatalogSource(entries = listOf(apothecaryEntry), detailFailure = AnimeSamaHttpException(503))
+
+        val result = repository(FakeMetadataProvider(emptyMap()), catalog)
+            .search("Les Carnets de l'apothicaire").toList().last()
+
+        assertEquals(AnimeSearchPhase.ERROR, result.phase)
+        assertEquals(503, result.failure?.httpStatus)
+    }
+
+    @Test
+    fun aPageConfirmedByItsExactHeadingIsNotReadAgainForARepeatedSearch() = runTest {
+        val cache = MemorySearchCache()
+        val catalog = FakeCatalogSource(entries = listOf(apothecaryEntry))
+        suspend fun search() = repository(FakeMetadataProvider(emptyMap()), catalog, cache)
+            .search("Les Carnets de l'apothicaire").toList().last()
+
+        val answers = (1..5).map { search() }
+
+        answers.forEach { assertEquals("les-carnets-de-lapothicaire", it.candidates.single().catalogEntry?.slug) }
+        assertEquals(1, catalog.detailRequests.get())
+
+        cache.now += 31L * 60L * 1000L
+        search()
+
+        assertEquals(2, catalog.detailRequests.get())
+    }
+
+    @Test
+    fun anExactHeadingWithoutEpisodesIsOnlyCheckedAgainAfterTenMinutes() = runTest {
+        val cache = MemorySearchCache()
+        val catalog = FakeCatalogSource(
+            entries = listOf(apothecaryEntry),
+            details = mapOf(apothecaryEntry.slug to apothecaryDetails().copy(hasCatalogEpisodes = false)),
+        )
+        suspend fun search() = repository(FakeMetadataProvider(emptyMap()), catalog, cache)
+            .search("Les Carnets de l'apothicaire").toList().last()
+
+        search()
+        assertTrue(search().candidates.isEmpty())
+        assertEquals(1, catalog.detailRequests.get())
+
+        cache.now += 11L * 60L * 1000L
+        search()
+
+        assertEquals(2, catalog.detailRequests.get())
+    }
+
+    private fun pageEntry(slug: String, title: String, vararg otherNames: String) = AnimeSamaSearchEntry(
+        slug, title, "https://anime-sama.tv/catalogue/$slug/", null, otherNames.toList(),
+    )
+
+    private fun pageDetails(entry: AnimeSamaSearchEntry, vararg numbers: Int) =
+        frierenDetails(*numbers).copy(slug = entry.slug, title = entry.title)
+
+    private suspend fun searchOnePage(
+        query: String,
+        entry: AnimeSamaSearchEntry,
+        vararg titles: KitsuMetadata,
+    ): AnimeSearchState {
+        val kitsu = FakeMetadataProvider(mapOf(normalizeAnimeTitle(query) to titles.toList()))
+        val catalog = FakeCatalogSource(entries = listOf(entry), details = mapOf(entry.slug to pageDetails(entry, 1)))
+        return repository(kitsu, catalog).search(query).toList().last()
+    }
+
+    @Test
+    fun anUnnumberedSequelNameDoesNotTakeThePageFromTheFirstSeason() = runTest {
+        // Query, page heading, first season, sequel: the page lists the sequel under its heading.
+        listOf(
+            listOf("Overlord II", "Overlord", "Overlord", "Overlord II"),
+            listOf("Mob Psycho 100 II", "Mob Psycho", "Mob Psycho 100", "Mob Psycho 100 II"),
+            listOf("Overlord The Final Season", "Overlord", "Overlord", "Overlord: The Final Season"),
+        ).forEach { (query, heading, first, sequel) ->
+            val result = searchOnePage(
+                query,
+                pageEntry("page", heading, first, sequel),
+                anime("1", first, "TV", emptyList()),
+                anime("2", sequel, "TV", emptyList()),
+            )
+
+            assertEquals(query, AnimeCatalogAvailability.AVAILABLE to "page", result.outcome().getValue("1"))
+            assertNull(query, result.outcome().getValue("2").second)
+        }
+    }
+
+    @Test
+    fun anUnnumberedSequelIsNotFoundThroughTheOtherNamesAlone() = runTest {
+        // Its season cannot be read: it would be played with the episodes of the first one.
+        val result = searchOnePage(
+            "Overlord II",
+            pageEntry("page", "Le Suzerain", "Overlord II"),
+            anime("2", "Overlord II", "TV", emptyList()),
+        )
+
+        assertEquals(AnimeCatalogAvailability.NOT_VERIFIED, result.candidates.single().availability)
+    }
+
+    @Test
+    fun aPageNamedOnlyByItsOtherNamesGoesToTheOldestSeries() = runTest {
+        val first = anime("1", "Kaguya-sama: Love is War", "TV", emptyList()).copy(releaseYear = 2019)
+        val later = anime("2", "Kaguya-sama: Love is War - Ultra Romantic", "TV", emptyList()).copy(releaseYear = 2022)
+
+        val result = searchOnePage(later.title, pageEntry("page", "La Guerre Amoureuse", first.title, later.title), first, later)
+
+        assertEquals(AnimeCatalogAvailability.AVAILABLE to "page", result.outcome().getValue("1"))
+        assertNull(result.outcome().getValue("2").second)
+    }
+
+    @Test
+    fun anOtherNameHoldingACommaIsStillRecognised() = runTest {
+        val title = "Love, Chunibyo & Other Delusions"
+        val entry = pageEntry("page", "Le Syndrome", "Chuunibyou demo Koi ga Shitai!", "Love", "Chunibyo & Other Delusions")
+
+        val result = searchOnePage(title, entry, anime("1", title, "TV", emptyList()))
+
+        assertEquals(AnimeCatalogAvailability.AVAILABLE, result.candidates.single().availability)
+    }
+
+    @Test
+    fun thePageNamingATitleIsVerifiedBeforeAPageThatOnlyResemblesIt() = runTest {
+        val own = pageEntry("own", "Les Petits Sorts", "Marumaru")
+        val spinOff = pageEntry("spin-off", "Marumaru Gakuen")
+        val kitsu = FakeMetadataProvider(mapOf("marumaru" to listOf(anime("1", "Marumaru", "ONA", emptyList()))))
+        val catalog = FakeCatalogSource(
+            entries = listOf(spinOff, own),
+            details = mapOf("own" to pageDetails(own, 1), "spin-off" to pageDetails(spinOff, 1)),
+        )
+
+        val result = repository(kitsu, catalog).search("marumaru").toList().last()
+
+        assertEquals("own", result.candidates.single().catalogEntry?.slug)
+    }
+
+    @Test
+    fun aFirstSeasonThatIsNotATvSeriesKeepsItsPageWhenItsSlugIsSearchedAgain() = runTest {
+        val cache = MemorySearchCache()
+        val first = anime("1", "Frieren", "ONA", emptyList())
+        val kitsu = FakeMetadataProvider(mapOf("frieren" to listOf(first, anime("2", "Frieren 2nd Season", "TV", emptyList()))))
+        val catalog = FakeCatalogSource(
+            entries = listOf(frierenEntry),
+            directMatches = mapOf("frieren" to AnimeSamaSlugMatch(frierenEntry, frierenDetails(1, 2))),
+        )
+
+        val before = repository(kitsu, catalog, cache).search("Frieren").toList().last()
+        val after = repository(kitsu, catalog, cache).search("Frieren").toList().last()
+
+        val expected = AnimeCatalogAvailability.AVAILABLE to "frieren"
+        assertEquals(mapOf("1" to expected, "2" to expected), before.outcome())
+        assertEquals(before.outcome(), after.outcome())
+    }
+
+    @Test
+    fun aFilmFoundBySlugDoesNotTakeTheConfirmedSeriesPage() = runTest {
+        val cache = MemorySearchCache()
+        val film = anime("8", "Frieren", "movie", emptyList())
+        val kitsu = FakeMetadataProvider(
+            mapOf("sousou no frieren" to listOf(frierenFirst), "frieren" to listOf(frierenFirst, film)),
+        )
+        val catalog = FakeCatalogSource(
+            entries = listOf(frierenEntry),
+            details = mapOf("frieren" to frierenDetails(1)),
+            directMatches = mapOf("frieren" to AnimeSamaSlugMatch(frierenEntry, frierenDetails(1))),
+        )
+
+        repository(kitsu, catalog, cache).search("Sousou no Frieren").toList()
+        val result = repository(kitsu, catalog, cache).search("frieren").toList().last()
+
+        assertNull(result.candidates.single { it.anime.externalIds.kitsuId == "8" }.catalogEntry)
+    }
+
+    @Test
+    fun aPageOfASettledTitleDoesNotStopTheSiteBeingAskedForAnotherSeries() = runTest {
+        val narutoEntry = pageEntry("naruto", "Naruto")
+        val borutoEntry = pageEntry("boruto", "Boruto")
+        val naruto = anime("1", "Naruto", "TV", listOf("Naruto Shinobi"))
+        val boruto = anime("2", "Boruto: Naruto Next Generations", "TV", listOf("Boruto Shinobi"))
+        // The typed words find the settled page only, or nothing at all.
+        listOf(listOf(narutoEntry), emptyList()).forEach { answer ->
+            val cache = MemorySearchCache()
+            val kitsu = FakeMetadataProvider(mapOf("naruto" to listOf(naruto), "shinobi" to listOf(naruto, boruto)))
+            val catalog = FakeCatalogSource(
+                responses = mapOf(
+                    "naruto" to listOf(narutoEntry),
+                    "shinobi" to answer,
+                    "boruto-shinobi" to listOf(borutoEntry),
+                ),
+                details = mapOf("naruto" to pageDetails(narutoEntry, 1), "boruto" to pageDetails(borutoEntry, 1)),
+            )
+
+            repository(kitsu, catalog, cache).search("Naruto").toList()
+            val result = repository(kitsu, catalog, cache).search("shinobi").toList().last()
+
+            assertEquals(
+                mapOf(
+                    "1" to (AnimeCatalogAvailability.AVAILABLE to "naruto"),
+                    "2" to (AnimeCatalogAvailability.AVAILABLE to "boruto"),
+                ),
+                result.outcome(),
+            )
+            assertEquals(listOf("Naruto", "shinobi", "boruto-shinobi"), catalog.queries)
+        }
+    }
+
+    @Test
+    fun theSlugGuessDropsApostrophesAsTheSiteDoes() {
+        assertEquals("les-carnets-de-lapothicaire", animeSamaSearchQuery("Les Carnets de l'Apothicaire"))
+        assertEquals("les-carnets-de-lapothicaire", animeSamaSearchQuery("Les Carnets de l’Apothicaire"))
+        assertEquals("jojos-bizarre-adventure", animeSamaSearchQuery("JoJo's Bizarre Adventure"))
     }
 
     @Test

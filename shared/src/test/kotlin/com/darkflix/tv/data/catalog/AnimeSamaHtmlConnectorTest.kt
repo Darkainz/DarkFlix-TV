@@ -198,6 +198,28 @@ class AnimeSamaHtmlConnectorTest {
     }
 
     @Test
+    fun keepsTheOtherNamesListedUnderAFrenchHeading() {
+        val html = """
+            <a href="https://anime-sama.tv/catalogue/les-carnets-de-lapothicaire" class="asn-search-result">
+              <div class="asn-search-result-content">
+                <h3 class="asn-search-result-title">Les Carnets de l&#039;Apothicaire </h3>
+                <p class="asn-search-meta">Anime · Scans · 2023</p>
+                <p class="asn-search-result-subtitle">The Apothecary Diaries, Kusuriya no Hitorigoto, Apothecary&#039;s Soliloquy</p>
+              </div>
+            </a>
+            <a class="asn-search-tout" href="https://anime-sama.tv/catalogue/?search=kusuriya">Voir tous les résultats</a>
+        """.trimIndent()
+
+        val entry = parseAnimeSamaSearchResults(html, BASE_URL).single()
+
+        assertEquals("Les Carnets de l'Apothicaire", entry.title)
+        assertEquals(
+            listOf("The Apothecary Diaries", "Kusuriya no Hitorigoto", "Apothecary's Soliloquy"),
+            entry.alternativeTitles,
+        )
+    }
+
+    @Test
     fun canonicalizesAnimeSamaSearchUrlsWithoutTrailingSlash() {
         val entries = parseAnimeSamaSearchResults(
             html = """
