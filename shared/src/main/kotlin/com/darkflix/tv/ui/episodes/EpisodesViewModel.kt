@@ -388,10 +388,7 @@ class EpisodesViewModel(
             }
             val current = pendingDownload ?: return@launch
             // Any snapshot left from an interrupted probe must not keep pending candidates alive.
-            val settledProbes = current.probes.mapNotNull { (id, probe) ->
-                val ready = probe.candidates.filter { !it.pending }
-                if (ready.isEmpty()) null else id to probe.copy(candidates = ready)
-            }.toMap()
+            val settledProbes = current.probes.mapValues { it.value.settled() }.filterValues { !it.isEmpty }
             val settled = current.copy(probes = settledProbes, probing = false)
             val dialog = buildDownloadDialog(settled)
             if (settled.probes.isEmpty() || dialog == null) {
@@ -551,26 +548,42 @@ class EpisodesViewModel(
             )
         }
         val scope = workScope ?: viewModelScope
+        val mark = downloads.removalMark(media.id)
         scope.launch {
             var queued = 0
             var already = 0
+            var failed = 0
             var failure: String? = null
             for (episode in episodes) {
+                // "Cancel" or "Delete all" on the title ends the batch.
+                if (downloads.removalMark(media.id) != mark) return@launch
                 // Reuse the resolved probe of this episode when it was probed; otherwise resolve on enqueue.
                 val episodeProbe = probes[episode.id]?.takeIf { it.episodeId == episode.id && !it.isEmpty }
                 val episodeLanguage = if (languages.containsKey(episode.id)) languages[episode.id] else language
                 val result = attempt {
-                    downloads.enqueue(media, season, episode, quality, providerManager, episodeProbe, episodeLanguage)
+                    downloads.enqueue(media, season, episode, quality, providerManager, episodeProbe, episodeLanguage, mark)
                 }.getOrNull()
                 when (result) {
                     is EnqueueResult.Queued -> queued++
                     is EnqueueResult.AlreadyPresent -> already++
-                    is EnqueueResult.Failed -> if (failure == null) failure = result.message
-                    null -> if (failure == null) failure = GENERIC_ERROR_MESSAGE
+                    is EnqueueResult.Failed -> {
+                        failed++
+                        if (failure == null) failure = result.message
+                    }
+                    null -> {
+                        failed++
+                        if (failure == null) failure = GENERIC_ERROR_MESSAGE
+                    }
+                    EnqueueResult.Cancelled -> return@launch
                 }
             }
+            val partly = if (queued > 0 && failed > 0) {
+                AppStrings.get(Texts.download_partly_failed, queued, failed, failure.orEmpty())
+            } else {
+                null
+            }
             if (queued > 0) {
-                val notice = if (queued > 1) {
+                val notice = partly ?: if (queued > 1) {
                     AppStrings.get(Texts.download_started_many, queued)
                 } else {
                     AppStrings.get(Texts.download_started)
@@ -578,6 +591,7 @@ class EpisodesViewModel(
                 notices?.show(notice)
             }
             val message = when {
+                partly != null -> partly
                 queued > 0 -> AppStrings.get(Texts.download_queued)
                 failure != null -> failure
                 already > 0 -> AppStrings.get(Texts.download_already_present)

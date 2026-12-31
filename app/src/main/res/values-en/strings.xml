@@ -612,6 +612,7 @@
     <string name="download_language_unavailable">This language is no longer available for this title.</string>
     <string name="download_started">Download started</string>
     <string name="download_started_many">Downloads started: %1$d</string>
+    <string name="download_partly_failed">Added: %1$d · failed: %2$d (%3$s)</string>
     <string name="downloads_title">Downloads</string>
     <string name="download_pause">Pause</string>
     <string name="download_resume">Resume</string>

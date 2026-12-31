@@ -192,7 +192,7 @@ fun DownloadsScreen(
             confirmLabel = stringResource(R.string.confirm_remove),
             onConfirm = {
                 pendingTitleRemoval = null
-                title.items.forEach(viewModel::removeDownload)
+                viewModel.removeTitle(title)
             },
             onDismiss = { pendingTitleRemoval = null },
         )

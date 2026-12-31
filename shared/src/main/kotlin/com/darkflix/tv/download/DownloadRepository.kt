@@ -27,7 +27,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -71,8 +70,11 @@ class DownloadRepository(
     @Volatile
     private var engine: DownloadEngine = DownloadEngine.None
 
-    /** Keeps a removal from landing between the last check of a retry and the row it writes back. */
-    private val retryWrites = Mutex()
+    /** Keeps a removal from landing between the last check of an enqueue or a retry and the row it writes. */
+    private val rowWrites = Mutex()
+
+    /** How many times each title was removed as a whole. */
+    private val titleRemovals = ConcurrentHashMap<String, Int>()
 
     private val failures = FailureMemory(clock)
 
@@ -127,6 +129,7 @@ class DownloadRepository(
         episode: Episode?,
         providerManager: ProviderManager,
         includeAlternatives: Boolean,
+        deadlineMillis: Long = if (media.type == MediaType.ANIME) animeProbeDeadlineMillis else probeGraceMillis,
         onProgress: (DownloadProbe) -> Unit,
     ): DownloadProbe = coroutineScope {
         val events = Channel<ProbeEvent>(Channel.UNLIMITED)
@@ -153,8 +156,9 @@ class DownloadRepository(
         var animeChosen = false
         var animeEmbedFallbackTried = false
         var deadlineReached = false
+        var uncheckedLanguages = emptyList<String>()
         val graceJob: Job = launch {
-            delay(if (anime) animeProbeDeadlineMillis else probeGraceMillis)
+            delay(deadlineMillis)
             events.send(ProbeEvent.GraceElapsed)
         }
         val embedStarterJob: Job? = if (!anime && embedCaptureBridge !== EmbedCaptureBridge.None) {
@@ -192,6 +196,7 @@ class DownloadRepository(
                 episodeId = episode?.id,
                 candidates = sorted,
                 durationSeconds = durationSeconds,
+                uncheckedLanguages = uncheckedLanguages,
             )
         }
 
@@ -482,6 +487,14 @@ class DownloadRepository(
                     deadlineReached = true
                     streamsDone = true
                     streamJob.cancel()
+                    // Sources still being read, and those whose turn never came.
+                    val untried = rawOrder.filterKeys { it !in chosen && it !in failedKeys }.values.map { it.toDownloadSource() }
+                    uncheckedLanguages = DownloadProbe(
+                        media.id,
+                        season?.id,
+                        episode?.id,
+                        candidates.values.toList() + untried.map { DownloadCandidate(it, pending = true) },
+                    ).settled().uncheckedLanguages
                     candidates.filterValues { it.pending }.keys.toList().forEach { key ->
                         candidates.remove(key)
                         candidateOrder.remove(key)
@@ -550,6 +563,12 @@ class DownloadRepository(
                 when {
                     deadlineReached -> result = currentProbe()
                     fallbackLaunched -> Unit
+                    // Providers that all answered at once leave untagged embeds still waiting for their turn.
+                    !anime && !embedSettled && embedOrder.isNotEmpty() -> {
+                        embedSettled = true
+                        launchEmbeds()
+                        if (pendingWork == 0) result = currentProbe()
+                    }
                     // Normal anime path stays instant: only capture embeds when no native/resolved stream worked.
                     anime && candidates.isEmpty() && !animeEmbedFallbackTried && embedOrder.isNotEmpty() -> {
                         animeEmbedFallbackTried = true
@@ -570,9 +589,10 @@ class DownloadRepository(
 
     /**
      * Resolves a downloadable stream for [media], [season] and [episode] at the requested [quality]
-     * and queues it. A [probe] made for the same piece is reused as is; otherwise the providers are
-     * asked again. Re-enqueueing a title already queued, downloading or completed is a no-op; a failed
-     * one is queued again.
+     * and queues it. A [probe] made for the same piece is reused when it holds an answer to the choice;
+     * otherwise the providers are probed again. Re-enqueueing a title already queued, downloading or
+     * completed is a no-op; a failed one is queued again. Nothing is queued when the title was removed
+     * since [since] was read from [removalMark].
      */
     suspend fun enqueue(
         media: Media,
@@ -582,6 +602,7 @@ class DownloadRepository(
         providerManager: ProviderManager,
         probe: DownloadProbe? = null,
         language: String? = null,
+        since: Int = removalMark(media.id),
     ): EnqueueResult {
         val id = downloadId(media.id, season?.id, episode?.id)
         val existing = dao.download(id)
@@ -591,13 +612,8 @@ class DownloadRepository(
         }
         if (!hasFreeSpace()) return EnqueueResult.Failed(AppStrings.get(Texts.download_no_space))
 
-        val usableProbe = probe?.takeIf { it.key == id && !it.isEmpty }
-        val chosenProbe = usableProbe ?: DownloadProbe(
-            mediaId = media.id,
-            seasonId = season?.id,
-            episodeId = episode?.id,
-            candidates = resolvedCandidates(media, season, episode, providerManager).sortedWith(bestFirst(media.type)),
-        )
+        val chosenProbe = probe?.takeIf { it.key == id && it.select(quality, language) != null }
+            ?: probeToQueue(media, season, episode, quality, language, providerManager)
         val candidate = chosenProbe.select(quality, language)
             ?: return EnqueueResult.Failed(
                 AppStrings.get(if (language != null) Texts.download_language_unavailable else Texts.download_no_source),
@@ -606,6 +622,12 @@ class DownloadRepository(
         if (resolved.kind !in DownloadPlanner.nativeKinds || !StreamMedia.isAllowedUrl(resolved.url, resolved.kind)) {
             return EnqueueResult.Failed(AppStrings.get(Texts.download_no_source))
         }
+
+        // A manifest that could not be read is still narrowed to the height asked for by the engine.
+        val adaptive = resolved.kind == StreamKind.HLS || resolved.kind == StreamKind.DASH
+        val unread = quality.height?.takeIf { adaptive && candidate.availableHeights.isEmpty() }
+        val height = candidate.height.takeIf { it > 0 } ?: unread
+        val heightLabel = unread?.let { "${it}p" } ?: candidate.qualityLabel
 
         // No episode lists: each episode has its row, and every progress update decodes all of them.
         // Without seasons, the library also keeps the list it already knows when this title is played.
@@ -616,7 +638,7 @@ class DownloadRepository(
             season = seasonSnapshot,
             episode = episode,
             // Store the chosen real height so a retry asks the engine for the same variant.
-            source = resolved.copy(qualityLabel = candidate.qualityLabel ?: resolved.qualityLabel),
+            source = resolved.copy(qualityLabel = heightLabel ?: resolved.qualityLabel),
             skipTimes = fetchSkipTimes(media, episode),
         )
         val now = clock()
@@ -630,7 +652,11 @@ class DownloadRepository(
             title = media.title,
             episodeTitle = episode?.title?.takeIf { it.isNotBlank() },
             posterUrl = episode?.posterUrl ?: seasonSnapshot?.posterUrl ?: media.posterUrl ?: media.catalogPosterUrl,
-            qualityLabel = candidate.qualityLabel ?: DownloadPlanner.qualityLabel(resolved.toStreamSource(), quality),
+            // A height that nothing can apply is not announced.
+            qualityLabel = heightLabel ?: DownloadPlanner.qualityLabel(
+                resolved.toStreamSource(),
+                if (quality.height == null) quality else DownloadQuality.UNKNOWN,
+            ),
             status = DownloadStatus.QUEUED.name,
             bytesDownloaded = 0L,
             totalBytes = -1L,
@@ -640,10 +666,40 @@ class DownloadRepository(
             createdAt = existing?.createdAt ?: now,
             updatedAt = now,
         )
-        dao.upsert(entity)
-        discardReplaced(existing?.let { decodePayload(it.payload) }, payload, id)
-        engine.enqueue(payload.toDownloadTask(id).copy(height = candidate.height.takeIf { it > 0 }))
-        return EnqueueResult.Queued(id)
+        return rowWrites.withLock {
+            // Preparing the link takes seconds: the whole title may have been removed meanwhile.
+            if (removalMark(media.id) != since) return@withLock EnqueueResult.Cancelled
+            dao.upsert(entity)
+            discardReplaced(existing, payload, id)
+            engine.enqueue(payload.toDownloadTask(id).copy(height = height))
+            EnqueueResult.Queued(id)
+        }
+    }
+
+    /**
+     * The probe of a piece queued without a usable one, the same as the dialog's but with time to reach
+     * the asked language. An anime reader shortcut that leaves it out is followed by every reader.
+     */
+    private suspend fun probeToQueue(
+        media: Media,
+        season: Season?,
+        episode: Episode?,
+        quality: DownloadQuality,
+        language: String?,
+        providerManager: ProviderManager,
+    ): DownloadProbe {
+        suspend fun ask(everyReader: Boolean) = probeWithOptions(
+            media = media,
+            season = season,
+            episode = episode,
+            providerManager = providerManager,
+            includeAlternatives = everyReader,
+            deadlineMillis = QUEUE_PROBE_DEADLINE_MILLIS,
+            onProgress = {},
+        )
+        val shortcut = ask(everyReader = false)
+        if (media.type != MediaType.ANIME || shortcut.select(quality, language) != null) return shortcut
+        return ask(everyReader = true)
     }
 
     /**
@@ -692,25 +748,30 @@ class DownloadRepository(
             payload = encoded,
             updatedAt = now,
         )
-        retryWrites.withLock {
+        rowWrites.withLock {
             // Looking for a link takes seconds: the download may have been removed or replaced meanwhile.
             val current = dao.download(id) ?: return
             if (current.createdAt != row.createdAt || current.payload != row.payload) return
             if (current.status == DownloadStatus.COMPLETED.name) return
             dao.upsert(updated)
-            discardReplaced(payload, chosen, id)
+            discardReplaced(row, chosen, id)
             engine.enqueue(chosen.toDownloadTask(row.id))
         }
     }
 
-    private fun discardReplaced(previous: DownloadPayload?, next: DownloadPayload, id: String) {
-        if (previous == null) return
-        val old = previous.toDownloadTask(id)
+    private fun discardReplaced(row: DownloadEntity?, next: DownloadPayload, id: String) {
+        val old = row?.let { decodePayload(it.payload) }?.toDownloadTask(id) ?: return
         val new = next.toDownloadTask(id)
         // The stored playlist was narrowed to a height and a language: another choice cannot reuse it.
-        if (old.url != new.url || old.kind != new.kind || old.height != new.height || old.language != new.language) {
-            engine.discardContent(id)
-        }
+        val changed = old.url != new.url || old.kind != new.kind || old.height != new.height || old.language != new.language
+        // Stored playlists are read back rather than fetched: under an unchanged address, segment links
+        // that expired would be asked for ever. They and their segments are only kept after a failure
+        // that cannot be the link's doing.
+        val adaptive = new.kind == StreamKind.HLS || new.kind == StreamKind.DASH
+        val linkMayBeStale = adaptive && row.status == DownloadStatus.FAILED.name &&
+            row.errorMessage != AppStrings.get(Texts.download_failed_network) &&
+            row.errorMessage != AppStrings.get(Texts.download_no_space)
+        if (changed || linkMayBeStale) engine.discardContent(id)
     }
 
     private fun readerKey(source: DownloadSource): String = "${source.providerId}|${source.id}"
@@ -807,9 +868,33 @@ class DownloadRepository(
 
     /** Deletes the download and its cached media. */
     suspend fun remove(id: String) {
-        retryWrites.withLock {
+        rowWrites.withLock {
             engine.remove(id)
             dao.delete(id)
+        }
+    }
+
+    /** Read before queuing several pieces of a title: it changes once the title is removed. */
+    fun removalMark(mediaId: String): Int = titleRemovals[mediaId] ?: 0
+
+    /**
+     * "Cancel" or "Delete all" on a title: deletes [ids] and stops whatever is still being queued for
+     * it. With [unfinishedToo], pieces queued since [ids] were listed go too.
+     */
+    suspend fun removeTitle(mediaId: String, ids: Collection<String>, unfinishedToo: Boolean) {
+        titleRemovals.merge(mediaId, 1, Int::plus)
+        rowWrites.withLock {
+            val late = if (unfinishedToo) {
+                dao.downloadsForMedia(mediaId).first()
+                    .filter { it.status != DownloadStatus.COMPLETED.name }
+                    .map { it.id }
+            } else {
+                emptyList()
+            }
+            (ids + late).toSet().forEach { id ->
+                engine.remove(id)
+                dao.delete(id)
+            }
         }
     }
 
@@ -880,53 +965,6 @@ class DownloadRepository(
 
     // ------------------------------------------------------------ helpers
 
-    /** Streams of every enabled provider, with the resolvable ones resolved, best height first. */
-    private suspend fun resolvedCandidates(
-        media: Media,
-        season: Season?,
-        episode: Episode?,
-        providerManager: ProviderManager,
-    ): List<DownloadCandidate> {
-        val raw = try {
-            providerManager.streams(media, season, episode).last().sources
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            emptyList()
-        }
-        val playable = raw.filter { it.isPlayable && StreamMedia.isAllowedUrl(it.url, it.kind) }
-        val direct = playable.filter { it.kind in DownloadPlanner.nativeKinds && it.resolverKey.isNullOrBlank() }
-        // Web embeds and streams behind a resolver are resolved concurrently: their final URL may be
-        // HLS, DASH or progressive and cannot be downloaded otherwise.
-        val toResolve = playable.filter { !it.resolverKey.isNullOrBlank() }
-        val resolved = if (toResolve.isEmpty()) {
-            emptyList()
-        } else {
-            coroutineScope {
-                toResolve.map { source ->
-                    async { (attempt { providerManager.resolve(source) } as? ProviderResult.Success)?.value }
-                }.awaitAll()
-            }.filterNotNull().filter { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
-        }
-        val embedRoutes = playable.filter { it.kind == StreamKind.WEB_EMBED && it.resolverKey.isNullOrBlank() }
-        val captured = if (embedRoutes.isEmpty() || embedCaptureBridge === EmbedCaptureBridge.None) {
-            emptyList()
-        } else {
-            coroutineScope {
-                embedLaunchOrder(embedRoutes).take(MAX_EMBED_ROUTES_PER_PROBE).map { route ->
-                    async {
-                        withTimeoutOrNull(EMBED_BATCH_TIMEOUT_MILLIS) { attempt { embedCaptureBridge.capture(route) }.orEmpty() }.orEmpty()
-                    }
-                }.awaitAll().flatten()
-            }.filter { it.kind in DownloadPlanner.nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind) }
-        }
-        return (direct + resolved + captured)
-            .distinctBy { "${it.kind.name}|${it.url}|${it.language.orEmpty()}" }
-            .map { source ->
-                DownloadCandidate(source.toDownloadSource(), SourceMetadataParser.qualityInfo(source.qualityLabel).height ?: 0)
-            }
-    }
-
     /** AniSkip intervals of an anime episode, when its provider gave a MyAnimeList id. Never fails. */
     private suspend fun fetchSkipTimes(media: Media, episode: Episode?): List<SkipTime> {
         val malId = media.externalIds.malId
@@ -996,7 +1034,6 @@ class DownloadRepository(
         /** Hard collection window for films/series; partial languages and heights are shown from the start. */
         const val DEFAULT_PROBE_GRACE_MILLIS = 12_000L
 
-        private const val EMBED_BATCH_TIMEOUT_MILLIS = 8_000L
         private const val EMBED_INITIAL_SETTLE_MILLIS = 1_800L
         private const val MAX_EMBED_ROUTES_PER_PROBE = 8
         private const val MAX_EMBED_LAUNCHES_PER_GROUP = 3
@@ -1008,6 +1045,9 @@ class DownloadRepository(
         const val DEFAULT_ANIME_PROBE_DEADLINE_MILLIS = 14_000L
         private const val ANIME_RESOLVER_TIMEOUT_MILLIS = 12_000L
 
+        /** Queuing is background work: long enough to reach a slow reader, short of hanging a season. */
+        private const val QUEUE_PROBE_DEADLINE_MILLIS = 45_000L
+
         /** Floor below which nothing is queued: a stream's size is rarely known before it is fetched. */
         private const val MIN_FREE_BYTES = 500L * 1024 * 1024
 
@@ -1016,21 +1056,6 @@ class DownloadRepository(
             DownloadStatus.DOWNLOADING.name,
             DownloadStatus.PAUSED.name,
         )
-
-        /**
-         * Best candidate first: known heights descending, unknown heights last; for an anime, Vidmoly
-         * then the other Anime-Sama readers come first between equal heights. Provider order for ties.
-         */
-        private fun bestFirst(mediaType: MediaType?): Comparator<DownloadCandidate> =
-            compareBy<DownloadCandidate> { if (it.height > 0) 0 else 1 }
-                .thenByDescending { it.height }
-                .thenBy {
-                    if (mediaType == MediaType.ANIME) {
-                        SourceRanking.animeTier(it.source.providerId, it.source.label, it.source.url)
-                    } else {
-                        0
-                    }
-                }
 
         /**
          * The completed download next to [currentId] in [direction], from [rows] (every download of the

@@ -566,7 +566,7 @@ class DownloadRepositoryTest {
         )
         val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
         val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
-        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, "x")
+        repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, AppStrings.get(Texts.download_failed_network))
 
         repo.retry(queued.id)
         assertTrue(engine.discarded.isEmpty())
@@ -581,6 +581,27 @@ class DownloadRepositoryTest {
         repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, "x")
         repo.enqueue(film, null, null, DownloadQuality.P720, manager)
         assertEquals(listOf(queued.id, queued.id), engine.discarded)
+    }
+
+    @Test
+    fun `retrying an unchanged playlist link fetches it again unless only the network or the disk failed`() = runTest {
+        val manager = managerOf(
+            FakeStreamProvider("a", streamsFor = { listOf(source("a", "r", quality = "720p").copy(resolverKey = null)) }),
+        )
+        val repo = DownloadRepository(dao, clock = { now++ }, providerManager = manager).also { it.attachEngine(engine) }
+        val queued = repo.enqueue(film, null, null, DownloadQuality.P720, manager) as EnqueueResult.Queued
+        suspend fun failThenRetry(message: String) {
+            repo.updateFromEngine(queued.id, DownloadStatus.FAILED, 3L, 10L, message)
+            repo.retry(queued.id)
+        }
+
+        failThenRetry(AppStrings.get(Texts.download_failed_network))
+        failThenRetry(AppStrings.get(Texts.download_no_space))
+        assertTrue(engine.discarded.isEmpty())
+
+        // The cached playlist names signed segment addresses that no longer answer.
+        failThenRetry(AppStrings.get(Texts.download_failed_expired))
+        assertEquals(listOf(queued.id), engine.discarded)
     }
 
     @Test

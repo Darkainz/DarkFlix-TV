@@ -613,6 +613,7 @@
     <string name="download_language_unavailable">Cette langue n’est plus disponible pour ce titre.</string>
     <string name="download_started">Téléchargement lancé</string>
     <string name="download_started_many">Téléchargements lancés : %1$d</string>
+    <string name="download_partly_failed">Ajoutés : %1$d · échecs : %2$d (%3$s)</string>
     <string name="downloads_title">Téléchargements</string>
     <string name="download_pause">Pause</string>
     <string name="download_resume">Reprendre</string>

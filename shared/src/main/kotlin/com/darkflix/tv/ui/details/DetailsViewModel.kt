@@ -236,6 +236,7 @@ class DetailsViewModel(
                 is EnqueueResult.Queued -> AppStrings.get(Texts.download_queued)
                 is EnqueueResult.AlreadyPresent -> AppStrings.get(Texts.download_already_present)
                 is EnqueueResult.Failed -> result.message
+                EnqueueResult.Cancelled -> null
                 null -> GENERIC_ERROR_MESSAGE
             }
         }

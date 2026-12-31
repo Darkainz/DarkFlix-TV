@@ -116,10 +116,15 @@ data class DownloadProbe(
     val candidates: List<DownloadCandidate>,
     /** Length of the film or episode, null when the providers do not say. */
     val durationSeconds: Int? = null,
+    /**
+     * Languages with a source that was not read to its end when time ran out: they are offered, not
+     * reported absent, and queuing one asks the providers again.
+     */
+    val uncheckedLanguages: List<String> = emptyList(),
 ) {
     val key: String get() = DownloadRepository.downloadId(mediaId, seasonId, episodeId)
 
-    val isEmpty: Boolean get() = candidates.isEmpty()
+    val isEmpty: Boolean get() = candidates.isEmpty() && uncheckedLanguages.isEmpty()
 
     /**
      * Every language tag available among the candidates. When tags exist alongside untagged sources,
@@ -127,11 +132,20 @@ data class DownloadProbe(
      * list is empty so the dialog can go straight to resolutions.
      */
     val languages: List<String>
-        get() = if (candidates.any { it.language != null }) {
-            orderLanguages(candidates.map { it.language ?: unknownLanguageLabel() })
+        get() = if (uncheckedLanguages.isNotEmpty() || candidates.any { it.language != null }) {
+            orderLanguages(candidates.map { it.language ?: unknownLanguageLabel() } + uncheckedLanguages)
         } else {
             emptyList()
         }
+
+    /** The probe once nothing more will be read: a language only pending so far becomes unchecked. */
+    fun settled(): DownloadProbe {
+        val (pending, ready) = candidates.partition { it.pending }
+        val checked = ready.mapNotNull { it.language }.map(::languageKey).toSet()
+        val unchecked = (uncheckedLanguages + pending.mapNotNull { it.language })
+            .filterNot { languageKey(it) in checked }
+        return copy(candidates = ready, uncheckedLanguages = orderLanguages(unchecked))
+    }
 
     /** True while at least one source is still waiting for its resolution probe. */
     val hasPending: Boolean get() = hasPending(null)
@@ -157,7 +171,11 @@ data class DownloadProbe(
      */
     fun optionsFor(language: String?): List<DownloadQuality> {
         val pool = candidatesFor(language).filter { !it.pending }
-        if (pool.isEmpty()) return emptyList()
+        if (pool.isEmpty()) {
+            // Its resolutions are not known yet: the best one can still be asked for.
+            val unchecked = language != null && uncheckedLanguages.any { languageKey(it) == languageKey(language) }
+            return if (unchecked) listOf(DownloadQuality.BEST) else emptyList()
+        }
         val heights = pool.flatMap { it.availableHeights }.distinct().sortedDescending()
         val unknown = if (pool.any { it.hasUnknownResolution }) listOf(DownloadQuality.UNKNOWN) else emptyList()
         return if (heights.isEmpty()) listOf(DownloadQuality.UNKNOWN)
@@ -330,6 +348,7 @@ data class DownloadPayload(
         auto = false,
         skipTimes = skipTimes,
         offline = true,
+        downloaded = source.toStreamSource(),
     )
 }
 
@@ -424,6 +443,9 @@ sealed interface EnqueueResult {
     data class Queued(val id: String) : EnqueueResult
     data class AlreadyPresent(val status: DownloadStatus) : EnqueueResult
     data class Failed(val message: String) : EnqueueResult
+
+    /** The title was removed while this piece was being prepared: nothing was queued. */
+    data object Cancelled : EnqueueResult
 }
 
 /** Chooses which source to download for a requested quality. */
