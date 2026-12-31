@@ -3,6 +3,7 @@ package com.darkflix.tv.ui.downloads
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.darkflix.tv.data.library.LibraryRepository
+import com.darkflix.tv.data.library.WatchProgress
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.download.DownloadItem
 import com.darkflix.tv.download.DownloadRepository
@@ -12,6 +13,7 @@ import com.darkflix.tv.ui.components.GENERIC_ERROR_MESSAGE
 import com.darkflix.tv.ui.components.UiState
 import com.darkflix.tv.ui.components.attempt
 import com.darkflix.tv.ui.components.toUiState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -99,6 +104,12 @@ data class DownloadsUiState(
     val activeTitles: List<DownloadTitle> = emptyList(),
     /** Bottom section: titles with rows completely kept on the device. */
     val downloadedTitles: List<DownloadTitle> = emptyList(),
+    /** Saved watch progress of the downloaded titles, by media id. */
+    val progress: Map<String, List<WatchProgress>> = emptyMap(),
+    /** Bytes the downloads take on the device. */
+    val usedBytes: Long = 0L,
+    /** Room left for downloads, null when the platform cannot tell. */
+    val freeBytes: Long? = null,
 )
 
 /**
@@ -117,10 +128,32 @@ class DownloadsViewModel(
     private val latest = MutableStateFlow<List<DownloadItem>>(emptyList())
     private val samples = mutableMapOf<String, ByteSample>()
     private var ticker: Job? = null
+    private var knownIds: Set<String> = emptySet()
+    /** Bumped to read the free space again. */
+    private val freeSpaceChecks = MutableStateFlow(0)
+    private var freeSpaceJob: Job? = null
 
     private data class ByteSample(val bytes: Long, val at: Long)
 
-    val uiState: StateFlow<DownloadsUiState> = combine(rows, speeds) { state, currentSpeeds ->
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val progress = latest
+        .map { items -> items.map { it.mediaId }.toSet() }
+        .distinctUntilChanged()
+        .flatMapLatest { ids ->
+            if (ids.isEmpty()) {
+                flowOf(emptyMap<String, List<WatchProgress>>())
+            } else {
+                combine(
+                    ids.map { id ->
+                        library.progressForMedia(id).catch { emit(emptyList()) }.map { id to it }
+                    },
+                ) { it.toMap() }
+            }
+        }
+        // The rows never wait for the watch state.
+        .onStart { emit(emptyMap()) }
+
+    val uiState: StateFlow<DownloadsUiState> = combine(rows, speeds, progress, freeSpaceChecks) { state, currentSpeeds, watched, _ ->
         val items = (state as? UiState.Content)?.data.orEmpty()
         DownloadsUiState(
             downloads = state,
@@ -128,6 +161,9 @@ class DownloadsViewModel(
             titles = groupDownloads(items),
             activeTitles = groupDownloads(items.filter { !it.isCompleted }),
             downloadedTitles = groupDownloads(items.filter { it.isCompleted }),
+            progress = watched,
+            usedBytes = usedBytes(items),
+            freeBytes = downloads.availableBytes(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DownloadsUiState())
 
@@ -148,6 +184,9 @@ class DownloadsViewModel(
 
     /** Keeps the speed ticker running only while at least one download is really downloading. */
     private fun onRowsChanged(items: List<DownloadItem>) {
+        val ids = items.mapTo(mutableSetOf()) { it.id }
+        if (!ids.containsAll(knownIds)) recheckFreeSpace()
+        knownIds = ids
         val downloadingIds = items.filter { it.status == DownloadStatus.DOWNLOADING }.map { it.id }.toSet()
         samples.keys.retainAll(downloadingIds)
         speeds.value = speeds.value.filterKeys { it in downloadingIds }
@@ -160,6 +199,17 @@ class DownloadsViewModel(
                     delay(sampleIntervalMillis)
                     sampleSpeeds()
                 }
+            }
+        }
+    }
+
+    /** The engine deletes the bytes after the row is gone, and nothing else may refresh the state. */
+    private fun recheckFreeSpace() {
+        freeSpaceJob?.cancel()
+        freeSpaceJob = viewModelScope.launch {
+            for (wait in FREE_SPACE_RECHECK_MILLIS) {
+                delay(wait)
+                freeSpaceChecks.value++
             }
         }
     }
@@ -233,6 +283,7 @@ class DownloadsViewModel(
     companion object {
         private const val STOP_TIMEOUT_MILLIS = 5_000L
         private const val DEFAULT_SAMPLE_INTERVAL_MILLIS = 1_000L
+        private val FREE_SPACE_RECHECK_MILLIS = longArrayOf(1_000L, 4_000L)
 
         /** Orders the title banners: downloads still moving first, then paused, failed, and done ones. */
         private fun statusOrder(status: DownloadStatus): Int = when (status) {

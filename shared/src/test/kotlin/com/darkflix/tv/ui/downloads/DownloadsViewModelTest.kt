@@ -222,4 +222,49 @@ class DownloadsViewModelTest {
         assertEquals(listOf(heat.id), engine.removed)
         assertEquals(UiState.Empty, vm.uiState.value.downloads)
     }
+
+    @Test
+    fun `rows carry their watch progress and the storage figures`() = runTest {
+        val library = testLibrary()
+        library.remember(heat)
+        val engine = FakeDownloadEngine()
+        val repo = DownloadRepository(FakeDownloadDao(), clock = { 1_000L }).also { it.attachEngine(engine) }
+        val provider = FakeStreamProvider("a", streamsFor = { listOf(direct("hls", "720p")) })
+        repo.enqueue(heat, null, null, DownloadQuality.BEST, managerOf(provider))
+        repo.updateFromEngine(heat.id, DownloadStatus.COMPLETED, 1_000L, 1_000L, null)
+        engine.freeBytes = 5_000L
+
+        val vm = DownloadsViewModel(repo, library, sampleIntervalMillis = 1_000_000L)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+        assertEquals(1_000L, vm.uiState.value.usedBytes)
+        assertEquals(5_000L, vm.uiState.value.freeBytes)
+
+        library.saveProgress(heat, null, null, positionMs = 600_000, durationMs = 6_000_000)
+        runCurrent()
+        assertEquals(600_000L, vm.uiState.value.progress[heat.id]?.single()?.positionMs)
+    }
+
+    @Test
+    fun `free space is read again once a removed download has left the device`() = runTest {
+        val engine = FakeDownloadEngine()
+        val repo = DownloadRepository(FakeDownloadDao(), clock = { 1_000L }).also { it.attachEngine(engine) }
+        val provider = FakeStreamProvider("a", streamsFor = { listOf(direct("hls", "720p")) })
+        repo.enqueue(heat, null, null, DownloadQuality.BEST, managerOf(provider))
+        repo.updateFromEngine(heat.id, DownloadStatus.COMPLETED, 1_000L, 1_000L, null)
+        engine.freeBytes = 5_000L
+
+        val vm = DownloadsViewModel(repo, testLibrary(), sampleIntervalMillis = 1_000_000L)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+        runCurrent()
+        vm.removeTitle(vm.uiState.value.titles.single())
+        runCurrent()
+        assertEquals(5_000L, vm.uiState.value.freeBytes)
+
+        // The engine deletes the bytes after the row is gone.
+        engine.freeBytes = 6_000L
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertEquals(6_000L, vm.uiState.value.freeBytes)
+    }
 }

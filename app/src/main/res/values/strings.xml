@@ -618,10 +618,8 @@
     <string name="download_pause">Pause</string>
     <string name="download_resume">Reprendre</string>
     <string name="download_speed">%1$s/s</string>
-    <string name="downloads_section_active">En cours / File d\'attente</string>
+    <string name="downloads_section_active">En cours</string>
     <string name="downloads_section_downloaded">Déjà téléchargés</string>
-    <string name="downloads_section_active_empty">Aucun téléchargement en cours.</string>
-    <string name="downloads_section_downloaded_empty">Aucun titre téléchargé pour le moment.</string>
     <string name="offline_series">Séries</string>
     <string name="offline_films">Films</string>
     <string name="player_skip_intro">Passer l\'intro</string>
@@ -644,5 +642,25 @@
     <plurals name="download_selected_count">
         <item quantity="one">%1$d épisode sélectionné</item>
         <item quantity="other">%1$d épisodes sélectionnés</item>
+    </plurals>
+    <string name="downloads_manage">Gérer</string>
+    <string name="downloads_select_done">Terminer</string>
+    <string name="downloads_delete_count">Supprimer (%1$d)</string>
+    <string name="downloads_storage">%1$s utilisés · %2$s libres</string>
+    <string name="downloads_storage_used">%1$s utilisés</string>
+    <string name="downloads_filter_all">Tout (%1$d)</string>
+    <string name="downloads_filter_animes">Animes</string>
+    <string name="downloads_more">Plus d’options pour %1$s</string>
+    <string name="downloads_see_episodes">Voir les épisodes</string>
+    <string name="downloads_cancel_download">Annuler le téléchargement</string>
+    <string name="downloads_resume_minutes">Reprendre à %1$d min</string>
+    <string name="downloads_resume_hours">Reprendre à %1$d h %2$02d</string>
+    <plurals name="downloads_unwatched">
+        <item quantity="one">%1$d non vu</item>
+        <item quantity="other">%1$d non vus</item>
+    </plurals>
+    <plurals name="downloads_delete_selected_message">
+        <item quantity="one">%1$d téléchargement sélectionné sera supprimé de cet appareil.</item>
+        <item quantity="other">Les %1$d téléchargements sélectionnés seront supprimés de cet appareil.</item>
     </plurals>
 </resources>

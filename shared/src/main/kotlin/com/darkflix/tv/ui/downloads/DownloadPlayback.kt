@@ -16,7 +16,7 @@ suspend fun DownloadRepository.playbackRequestWithResume(
 ): PlaybackRequest? {
     val progress = runCatching { library.progressForMedia(item.mediaId).first() }.getOrNull().orEmpty()
     val startPositionMs = if (item.episodeId == null) {
-        val film = progress.firstOrNull { it.episodeNumber == null } ?: progress.maxByOrNull { it.updatedAt }
+        val film = filmProgress(progress)
         if (film != null && !film.completed && film.resumePositionMs > 0) film.resumePositionMs else 0L
     } else {
         progress.firstOrNull { it.episodeId == item.episodeId }?.resumePositionMs
