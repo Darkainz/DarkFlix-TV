@@ -39,7 +39,8 @@ class FocusMemory internal constructor(initialKey: String?) {
         internal set
 
     /** Key of the item that holds the focus right now, or null when none of this screen's items does. */
-    private var focusedKey: String? = null
+    var focusedKey: String? = null
+        private set
 
     internal fun onItemFocus(key: String, focused: Boolean) {
         if (focused) {
@@ -80,6 +81,23 @@ class FocusMemory internal constructor(initialKey: String?) {
                 withFrameNanos { }
             }
         }
+    }
+
+    /**
+     * Moves the focus to the item under [key] after an action on this screen (the one that had it is
+     * leaving, or a dialog closed). Asks only until it succeeds, so the user can move on at once.
+     */
+    suspend fun moveTo(key: String) {
+        targetKey = key
+        // Let the requester reach the new item, and a closing dialog hand the focus back, before asking.
+        repeat(2) { withFrameNanos { } }
+        lastKey = key
+        repeat(RETRY_FRAMES) {
+            if (requester.requestFocusSafely()) return
+            withFrameNanos { }
+        }
+        lastKey = null
+        restore()
     }
 
     /**

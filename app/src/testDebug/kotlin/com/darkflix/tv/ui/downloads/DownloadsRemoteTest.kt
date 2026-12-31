@@ -2,16 +2,20 @@ package com.darkflix.tv.ui.downloads
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import com.darkflix.tv.download.DownloadItem
 import com.darkflix.tv.download.DownloadStatus
+import com.darkflix.tv.ui.components.rememberFocusMemory
 import com.darkflix.tv.ui.theme.DarkFlixTheme
 import com.darkflix.tv.ui.theme.ProvideFormFactor
 import org.junit.Assert.assertEquals
@@ -77,51 +81,62 @@ class DownloadsRemoteTest {
         compose.waitForIdle()
     }
 
-    @Test
-    fun `an active title card lets the remote reach its buttons`() {
+    private fun list(status: DownloadStatus, onMore: () -> Unit = {}, onPause: () -> Unit = {}) {
+        val active = status != DownloadStatus.COMPLETED
+        val rows = listOf(DownloadRow(title(status), active))
         show {
-            ActiveTitleCard(
-                title = title(DownloadStatus.PAUSED),
-                speedBytesPerSecond = 0L,
-                onOpen = { opened++ },
-                onPause = {},
-                onResume = {},
-                onRetry = {},
-                onCancel = { removed++ },
+            val focus = rememberFocusMemory()
+            DownloadsOverview(
+                model = DownloadsOverviewModel(
+                    state = DownloadsUiState(),
+                    rows = rows,
+                    categories = listOf(DownloadCategory.FILMS),
+                    category = null,
+                    selecting = false,
+                    selected = emptySet(),
+                ),
+                actions = DownloadsOverviewActions(
+                    onFilter = {},
+                    onManage = {},
+                    onSelectAll = {},
+                    onDeleteSelected = {},
+                    onDone = {},
+                    onClick = { opened++ },
+                    onMore = { onMore() },
+                    onPause = { onPause() },
+                    onResume = {},
+                    onRetry = {},
+                ),
+                focus = focus,
+                gridState = rememberLazyGridState(),
             )
+            LaunchedEffect(Unit) { focus.restore() }
         }
-        removeWithTheRemote("Annuler")
     }
 
     @Test
-    fun `down from an active card lands on Pause, not on Annuler`() {
-        show {
-            ActiveTitleCard(
-                title = title(DownloadStatus.DOWNLOADING),
-                speedBytesPerSecond = 0L,
-                onOpen = {},
-                onPause = {},
-                onResume = {},
-                onRetry = {},
-                onCancel = {},
-            )
-        }
-        press(Key.DirectionDown)
-        press(Key.DirectionDown)
-        compose.onNodeWithText("Pause").assertIsFocused()
+    fun `the remote goes from a row to its pause and more buttons`() {
+        var paused = 0
+        list(DownloadStatus.DOWNLOADING, onMore = { removed++ }, onPause = { paused++ })
+        press(Key.DirectionRight)
+        compose.onNodeWithContentDescription("Pause Heat").assertIsFocused()
+        press(Key.DirectionCenter)
+        press(Key.DirectionRight)
+        compose.onNodeWithContentDescription("Plus d’options pour Heat").assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(1, paused)
+        assertEquals(1, removed)
+        assertEquals(0, opened)
     }
 
     @Test
-    fun `a downloaded title card lets the remote reach its buttons`() {
-        show {
-            DownloadedTitleCard(
-                title = title(DownloadStatus.COMPLETED),
-                onOpen = { opened++ },
-                onPlay = {},
-                onDelete = { removed++ },
-            )
-        }
-        removeWithTheRemote("Supprimer")
+    fun `a finished row lets the remote reach its more button`() {
+        list(DownloadStatus.COMPLETED, onMore = { removed++ })
+        press(Key.DirectionRight)
+        compose.onNodeWithContentDescription("Plus d’options pour Heat").assertIsFocused()
+        press(Key.DirectionCenter)
+        assertEquals(1, removed)
+        assertEquals(0, opened)
     }
 
     @Test
