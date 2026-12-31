@@ -18,10 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -87,10 +86,9 @@ import com.darkflix.tv.ui.theme.Umbra
 import com.darkflix.tv.ui.theme.Void
 
 /**
- * Top-level downloads tab with two clearly separated sections: "En cours / File d'attente" on top
- * (active and failed downloads with direct pause / resume / retry / cancel actions) and "Déjà
- * téléchargés" below (titles fully kept on the device, grouped by anime, series or film). Opening a
- * title shows its episodes in order with play, pause, resume, retry and delete.
+ * Top-level downloads tab: a compact list with one row per title, unfinished downloads first. A finished
+ * film plays from its row; a series, or anything still downloading, opens the title, which shows its
+ * episodes in order with play, pause, resume, retry and delete.
  */
 @Composable
 fun DownloadsScreen(
@@ -101,19 +99,90 @@ fun DownloadsScreen(
     var selectedTitleId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingRemoval by remember { mutableStateOf<DownloadItem?>(null) }
     var pendingTitleRemoval by remember { mutableStateOf<DownloadTitle?>(null) }
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var checked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var menuKey by remember { mutableStateOf<String?>(null) }
+    var pendingRowRemoval by remember { mutableStateOf<DownloadRow?>(null) }
+    var pendingSelectionRemoval by remember { mutableStateOf<List<DownloadRow>?>(null) }
+    var focusRequest by remember { mutableStateOf<FocusRequest?>(null) }
     val listFocus = rememberFocusMemory()
     val detailFocus = rememberFocusMemory()
+    // Kept here so that the list is where it was left after a title or a player.
+    val gridState = rememberLazyGridState()
     val titles = state.titles
     val selectedTitle = titles.firstOrNull { it.mediaId == selectedTitleId }
+    val ready = state.downloads is UiState.Content
 
-    // A title whose last download was removed goes back to the banners.
-    LaunchedEffect(selectedTitleId, titles) {
-        if (selectedTitleId != null && titles.none { it.mediaId == selectedTitleId }) selectedTitleId = null
+    val categories = DownloadCategory.entries.filter { category -> titles.any { it.category == category } }
+    val category = categories.firstOrNull { it.name == filter && categories.size > 1 }
+    val rows = downloadRows(state.activeTitles, state.downloadedTitles, category)
+    // Only what is shown can be checked and deleted: a filtered out row never is.
+    val checkedRows = rows.filter { it.key in checked }
+    val menuRow = rows.firstOrNull { it.key == menuKey }
+    val rowKeys = rows.map { it.key }
+    val allKeys = downloadRows(state.activeTitles, state.downloadedTitles, null).map { it.key }
+    // Read while composing: the rows that left are still on screen, one of them maybe focused.
+    val focusedBefore = remember(rowKeys) { listFocus.focusedKey }
+    val shownRows = remember { mutableListOf<DownloadRow>() }
+
+    fun focusOn(key: String) {
+        focusRequest = FocusRequest(key)
     }
-    LaunchedEffect(selectedTitleId) {
+
+    fun stopSelecting() {
+        selecting = false
+        checked = emptyList()
+        focusOn(DownloadsFocusKeys.MANAGE)
+    }
+
+    fun play(title: DownloadTitle) {
+        title.items.firstOrNull { it.isCompleted }?.let { viewModel.playDownload(it, onPlayDownload) }
+    }
+
+    val loaded = state.downloads != UiState.Loading
+
+    // A title whose last download was removed goes back to the list.
+    LaunchedEffect(selectedTitleId, titles, loaded) {
+        if (loaded && selectedTitleId != null && titles.none { it.mediaId == selectedTitleId }) selectedTitleId = null
+    }
+    // The selected category disappeared: back to everything, also once it comes back.
+    LaunchedEffect(ready, categories) {
+        if (ready && filter != null && category == null) filter = null
+    }
+    LaunchedEffect(state.downloads) {
+        if (state.downloads == UiState.Empty) {
+            selecting = false
+            checked = emptyList()
+        }
+    }
+    LaunchedEffect(selectedTitleId, ready) {
+        // Without content there is nothing to focus, and trying would forget the saved item.
+        if (!ready) return@LaunchedEffect
         if (selectedTitleId == null) listFocus.restore() else detailFocus.restore()
     }
+    // A row that leaves takes its check, its menu and maybe the focus with it.
+    LaunchedEffect(allKeys, loaded) {
+        if (loaded) checked = checked.filter { it in allKeys }
+    }
+    LaunchedEffect(rowKeys, ready) {
+        if (!ready) return@LaunchedEffect
+        val before = shownRows.toList()
+        shownRows.clear()
+        shownRows.addAll(rows)
+        val menu = menuKey?.takeIf { it !in rowKeys }
+        if (menu != null) menuKey = null
+        if (selectedTitle != null) return@LaunchedEffect
+        val lost = menu ?: DownloadsFocusKeys.rowKeyOf(focusedBefore)?.takeIf { it !in rowKeys }
+            ?: return@LaunchedEffect
+        val successor = successorRow(before, rows, lost)
+        focusOn(successor?.let { DownloadsFocusKeys.row(it.key) } ?: DownloadsFocusKeys.MANAGE)
+    }
+    LaunchedEffect(focusRequest) {
+        focusRequest?.let { listFocus.moveTo(it.key) }
+    }
     BackHandler(enabled = selectedTitle != null) { selectedTitleId = null }
+    BackHandler(enabled = selecting && selectedTitle == null) { stopSelecting() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when (val downloads = state.downloads) {
@@ -132,20 +201,37 @@ fun DownloadsScreen(
                     message = stringResource(R.string.library_empty_downloads),
                 )
                 selectedTitle == null -> DownloadsOverview(
-                    activeTitles = state.activeTitles,
-                    downloadedTitles = state.downloadedTitles,
-                    speeds = state.speeds,
+                    model = DownloadsOverviewModel(
+                        state = state,
+                        rows = rows,
+                        categories = categories,
+                        category = category,
+                        selecting = selecting,
+                        selected = checkedRows.map { it.key }.toSet(),
+                    ),
+                    actions = DownloadsOverviewActions(
+                        onFilter = { filter = it?.name },
+                        onManage = {
+                            selecting = true
+                            focusOn(DownloadsFocusKeys.SELECT_ALL)
+                        },
+                        onSelectAll = { checked = (checked + rows.map { it.key }).distinct() },
+                        onDeleteSelected = { pendingSelectionRemoval = checkedRows },
+                        onDone = { stopSelecting() },
+                        onClick = { row ->
+                            when {
+                                selecting -> checked = if (row.key in checked) checked - row.key else checked + row.key
+                                !row.active && !row.title.isSeries -> play(row.title)
+                                else -> selectedTitleId = row.title.mediaId
+                            }
+                        },
+                        onMore = { menuKey = it.key },
+                        onPause = viewModel::pauseTitle,
+                        onResume = viewModel::resumeTitle,
+                        onRetry = viewModel::retryTitle,
+                    ),
                     focus = listFocus,
-                    onOpen = { title -> selectedTitleId = title.mediaId },
-                    onPlayTitle = { title ->
-                        title.items.firstOrNull { it.isCompleted }?.let { item ->
-                            viewModel.playDownload(item, onPlayDownload)
-                        }
-                    },
-                    onPauseTitle = viewModel::pauseTitle,
-                    onResumeTitle = viewModel::resumeTitle,
-                    onRetryTitle = viewModel::retryTitle,
-                    onRemoveTitle = { title -> pendingTitleRemoval = title },
+                    gridState = gridState,
                 )
                 else -> DownloadTitleDetail(
                     title = selectedTitle,
@@ -165,6 +251,73 @@ fun DownloadsScreen(
         }
     }
 
+    menuRow?.takeIf { selectedTitle == null }?.let { row ->
+        DownloadRowMenu(
+            row = row,
+            onPlay = {
+                menuKey = null
+                play(row.title)
+            },
+            onOpen = {
+                menuKey = null
+                selectedTitleId = row.title.mediaId
+            },
+            onDelete = {
+                menuKey = null
+                pendingRowRemoval = row
+            },
+            onDismiss = {
+                menuKey = null
+                focusOn(DownloadsFocusKeys.more(row.key))
+            },
+        )
+    }
+    pendingRowRemoval?.let { row ->
+        TitleRemovalDialog(
+            title = row.title,
+            onConfirm = {
+                pendingRowRemoval = null
+                // The focus moves to a neighbour before the row is gone.
+                val index = rows.indexOfFirst { it.key == row.key }
+                val neighbour = rows.getOrNull(index + 1) ?: rows.getOrNull(index - 1)
+                focusOn(neighbour?.let { DownloadsFocusKeys.row(it.key) } ?: DownloadsFocusKeys.MANAGE)
+                stillRemovable(row, rows)?.let(viewModel::removeTitle)
+            },
+            onDismiss = {
+                // Also called after a confirmation, which has already chosen where the focus goes.
+                if (pendingRowRemoval != null) {
+                    // The row may have left while the dialog was open (its download finished).
+                    val other = successorRow(listOf(row), rows, row.key)
+                    focusOn(
+                        when {
+                            row.key in rowKeys -> DownloadsFocusKeys.more(row.key)
+                            other != null -> DownloadsFocusKeys.row(other.key)
+                            else -> DownloadsFocusKeys.MANAGE
+                        },
+                    )
+                }
+                pendingRowRemoval = null
+            },
+        )
+    }
+    pendingSelectionRemoval?.let { removed ->
+        val count = removed.sumOf { it.title.items.size }
+        ConfirmDialog(
+            title = pluralStringResource(R.plurals.downloads_delete_all_title, count),
+            message = pluralStringResource(R.plurals.downloads_delete_selected_message, count, count),
+            confirmLabel = stringResource(R.string.confirm_remove),
+            onConfirm = {
+                pendingSelectionRemoval = null
+                removed.mapNotNull { stillRemovable(it, rows) }.forEach(viewModel::removeTitle)
+                stopSelecting()
+            },
+            onDismiss = {
+                if (pendingSelectionRemoval != null) focusOn(DownloadsFocusKeys.DELETE_SELECTED)
+                pendingSelectionRemoval = null
+            },
+        )
+    }
+
     pendingRemoval?.let { item ->
         val episode = item.episodeTitle?.takeIf { it.isNotBlank() }
             ?: item.episodeNumber?.let { stringResource(R.string.episode_short, it) }
@@ -181,15 +334,8 @@ fun DownloadsScreen(
         )
     }
     pendingTitleRemoval?.let { title ->
-        ConfirmDialog(
-            title = pluralStringResource(R.plurals.downloads_delete_all_title, title.items.size),
-            message = pluralStringResource(
-                R.plurals.downloads_delete_all_message,
-                title.items.size,
-                title.items.size,
-                title.title,
-            ),
-            confirmLabel = stringResource(R.string.confirm_remove),
+        TitleRemovalDialog(
+            title = title,
             onConfirm = {
                 pendingTitleRemoval = null
                 viewModel.removeTitle(title)
@@ -199,158 +345,23 @@ fun DownloadsScreen(
     }
 }
 
-/**
- * The two sections of the Downloads tab, always both visible when anything is stored: active and
- * failed downloads on top, completed titles grouped by anime, series or film below.
- */
-@Composable
-private fun DownloadsOverview(
-    activeTitles: List<DownloadTitle>,
-    downloadedTitles: List<DownloadTitle>,
-    speeds: Map<String, Long>,
-    focus: FocusMemory,
-    onOpen: (DownloadTitle) -> Unit,
-    onPlayTitle: (DownloadTitle) -> Unit,
-    onPauseTitle: (DownloadTitle) -> Unit,
-    onResumeTitle: (DownloadTitle) -> Unit,
-    onRetryTitle: (DownloadTitle) -> Unit,
-    onRemoveTitle: (DownloadTitle) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = DarkFlixSpacing.ScreenVertical),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.downloads_title),
-            style = MaterialTheme.typography.headlineLarge,
-            color = Bone,
-            modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
-        )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(BANNER_MIN_WIDTH),
-            contentPadding = PaddingValues(
-                horizontal = DarkFlixSpacing.ScreenHorizontal,
-                vertical = DarkFlixFocus.GridInset,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
-            verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
-            modifier = Modifier
-                .fillMaxSize()
-                .focusRestorer(),
-        ) {
-            item(key = "header-active", span = { GridItemSpan(maxLineSpan) }) {
-                DownloadSectionHeader(
-                    title = stringResource(R.string.downloads_section_active),
-                    count = activeTitles.size,
-                    active = true,
-                )
-            }
-            if (activeTitles.isEmpty()) {
-                item(key = "empty-active", span = { GridItemSpan(maxLineSpan) }) {
-                    DownloadSectionEmptyHint(stringResource(R.string.downloads_section_active_empty))
-                }
-            }
-            itemsIndexed(
-                items = activeTitles,
-                key = { _, title -> "active:${title.mediaId}" },
-            ) { index, title ->
-                ActiveTitleCard(
-                    title = title,
-                    speedBytesPerSecond = title.items.sumOf { speeds[it.id] ?: 0L },
-                    onOpen = { onOpen(title) },
-                    onPause = { onPauseTitle(title) },
-                    onResume = { onResumeTitle(title) },
-                    onRetry = { onRetryTitle(title) },
-                    onCancel = { onRemoveTitle(title) },
-                    modifier = Modifier.focusMemory(
-                        memory = focus,
-                        key = "active-title:${title.mediaId}",
-                        isDefault = index == 0,
-                    ),
-                )
-            }
-            item(key = "header-downloaded", span = { GridItemSpan(maxLineSpan) }) {
-                DownloadSectionHeader(
-                    title = stringResource(R.string.downloads_section_downloaded),
-                    count = downloadedTitles.size,
-                    active = false,
-                    modifier = Modifier.padding(top = 18.dp),
-                )
-            }
-            if (downloadedTitles.isEmpty()) {
-                item(key = "empty-downloaded", span = { GridItemSpan(maxLineSpan) }) {
-                    DownloadSectionEmptyHint(stringResource(R.string.downloads_section_downloaded_empty))
-                }
-            }
-            itemsIndexed(
-                items = downloadedTitles,
-                key = { _, title -> "downloaded:${title.mediaId}" },
-            ) { index, title ->
-                DownloadedTitleCard(
-                    title = title,
-                    onOpen = { onOpen(title) },
-                    onPlay = { onPlayTitle(title) },
-                    onDelete = { onRemoveTitle(title) },
-                    modifier = Modifier.focusMemory(
-                        memory = focus,
-                        key = "downloaded-title:${title.mediaId}",
-                        isDefault = activeTitles.isEmpty() && index == 0,
-                    ),
-                )
-            }
-        }
-    }
-}
+/** A new instance asks again for the focus, even on the same key. */
+private class FocusRequest(val key: String)
 
+/** Confirms the removal of every download listed in [title]. */
 @Composable
-private fun DownloadSectionHeader(
-    title: String,
-    count: Int,
-    active: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val accent = if (active) Ember else Success
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(4.dp)
-                .height(24.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(accent),
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = Bone,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        DarkFlixBadge(
-            text = count.toString(),
-            containerColor = accent.copy(alpha = 0.18f),
-            contentColor = accent,
-        )
-    }
-}
-
-@Composable
-private fun DownloadSectionEmptyHint(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = Mist,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(DarkFlixShapes.Card)
-            .background(Color.White.copy(alpha = 0.04f))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+private fun TitleRemovalDialog(title: DownloadTitle, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    ConfirmDialog(
+        title = pluralStringResource(R.plurals.downloads_delete_all_title, title.items.size),
+        message = pluralStringResource(
+            R.plurals.downloads_delete_all_message,
+            title.items.size,
+            title.items.size,
+            title.title,
+        ),
+        confirmLabel = stringResource(R.string.confirm_remove),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 
@@ -362,7 +373,6 @@ private fun DownloadSectionEmptyHint(text: String) {
 private fun DownloadCardFrame(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = Umbra,
     summary: @Composable ColumnScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -370,7 +380,7 @@ private fun DownloadCardFrame(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(containerColor, DarkFlixShapes.Card),
+            .background(Umbra, DarkFlixShapes.Card),
     ) {
         DarkFlixCard(
             onClick = onClick,
@@ -380,7 +390,7 @@ private fun DownloadCardFrame(
                 .focusProperties { down = firstAction },
             // Not scaled: it would grow over its own buttons.
             focusedScale = 1f,
-            containerColor = containerColor,
+            containerColor = Umbra,
             baseRingWidth = 0.dp,
         ) {
             Column(
@@ -402,177 +412,6 @@ private fun DownloadCardFrame(
             verticalAlignment = Alignment.CenterVertically,
             content = actions,
         )
-    }
-}
-
-/** Active title card: clear ember accent, live progress and direct pause / resume / retry / cancel. */
-@Composable
-internal fun ActiveTitleCard(
-    title: DownloadTitle,
-    speedBytesPerSecond: Long,
-    onOpen: () -> Unit,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onRetry: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    DownloadCardFrame(
-        onClick = onOpen,
-        modifier = modifier,
-        containerColor = ACTIVE_CARD_COLOR,
-        summary = {
-            TitleBanner(
-                title = title,
-                active = true,
-                imageHeight = BANNER_IMAGE_HEIGHT,
-            )
-            Text(
-                text = title.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Bone,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            DownloadTitleBadges(title)
-            Text(
-                text = downloadActiveTitleSummary(title, speedBytesPerSecond),
-                style = MaterialTheme.typography.labelMedium,
-                color = BoneSoft,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        actions = {
-            when {
-                title.canResume -> DarkFlixButton(
-                    text = stringResource(R.string.download_resume),
-                    onClick = onResume,
-                    icon = Icons.Filled.PlayArrow,
-                    style = DarkFlixButtonStyle.Primary,
-                )
-                title.canPause -> DarkFlixButton(
-                    text = stringResource(R.string.download_pause),
-                    onClick = onPause,
-                )
-                title.items.any { it.isFailed } -> DarkFlixButton(
-                    text = stringResource(R.string.retry),
-                    onClick = onRetry,
-                    icon = Icons.Filled.Refresh,
-                )
-            }
-            DarkFlixButton(
-                text = stringResource(R.string.cancel),
-                onClick = onCancel,
-                icon = Icons.Filled.Delete,
-            )
-        },
-    )
-}
-
-/** Completed title card: green status, badges and direct play / delete next to opening the detail. */
-@Composable
-internal fun DownloadedTitleCard(
-    title: DownloadTitle,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    DownloadCardFrame(
-        onClick = onOpen,
-        modifier = modifier,
-        summary = {
-            TitleBanner(
-                title = title,
-                active = false,
-                imageHeight = BANNER_IMAGE_HEIGHT,
-            )
-            Text(
-                text = title.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Bone,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            DownloadTitleBadges(title)
-            Text(
-                text = downloadTitleSummary(title, speedBytesPerSecond = 0L),
-                style = MaterialTheme.typography.labelMedium,
-                color = Mist,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        actions = {
-            DarkFlixButton(
-                text = stringResource(R.string.sources_play),
-                onClick = onPlay,
-                icon = Icons.Filled.PlayArrow,
-                style = DarkFlixButtonStyle.Primary,
-            )
-            DarkFlixButton(
-                text = stringResource(R.string.confirm_remove),
-                onClick = onDelete,
-                icon = Icons.Filled.Delete,
-            )
-        },
-    )
-}
-
-/** Banner artwork, kind, colored status and progress (active) or offline badge (completed). */
-@Composable
-private fun TitleBanner(
-    title: DownloadTitle,
-    active: Boolean,
-    imageHeight: androidx.compose.ui.unit.Dp,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(imageHeight)
-            .clip(DarkFlixShapes.Card),
-    ) {
-        FallbackImage(
-            urls = title.bannerUrls,
-            contentDescription = title.title,
-            fallbackLabel = title.title,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.55f to Color.Transparent,
-                        1f to Void.copy(alpha = 0.9f),
-                    ),
-                ),
-        )
-        DarkFlixBadge(
-            text = downloadKindLabel(title),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(6.dp),
-        )
-        val statusColors = titleStatusColors(title.status, title.allCompleted)
-        DarkFlixBadge(
-            text = downloadTitleStatusLabel(title),
-            containerColor = statusColors.container,
-            contentColor = statusColors.content,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(6.dp),
-        )
-        if (active && !title.allCompleted) {
-            WatchProgressBar(
-                fraction = title.fraction,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(8.dp),
-            )
-        }
     }
 }
 
@@ -999,26 +838,6 @@ private fun downloadTitleSummary(title: DownloadTitle, speedBytesPerSecond: Long
     )
 }
 
-/** Summary of a title in the active section: only the rows still to finish are counted. */
-@Composable
-private fun downloadActiveTitleSummary(title: DownloadTitle, speedBytesPerSecond: Long): String {
-    val episodes = if (title.isSeries) {
-        if (title.items.size == 1) {
-            title.items.first().let { downloadItemShortLabel(it) }
-        } else {
-            pluralStringResource(R.plurals.episode_count, title.items.size, title.items.size)
-        }
-    } else {
-        null
-    }
-    return titleSummary(
-        title = title,
-        episodes = episodes,
-        includePercent = true,
-        speedBytesPerSecond = speedBytesPerSecond,
-    )
-}
-
 @Composable
 private fun titleSummary(
     title: DownloadTitle,
@@ -1039,7 +858,7 @@ private fun titleSummary(
 
 /** "Saison 1 · É3" for an episode, or "Film" for a film. */
 @Composable
-private fun downloadItemShortLabel(item: DownloadItem): String {
+internal fun downloadItemShortLabel(item: DownloadItem): String {
     val episodeNumber = item.episodeNumber ?: return stringResource(R.string.media_type_movie)
     val season = item.seasonNumber?.let { stringResource(R.string.season_short, it) }
     val episode = stringResource(R.string.episode_short, episodeNumber)
@@ -1081,15 +900,12 @@ private fun downloadDetailsLine(item: DownloadItem, speedBytesPerSecond: Long): 
     return parts.joinToString(" · ")
 }
 
-private val BANNER_MIN_WIDTH = 340.dp
-private val BANNER_IMAGE_HEIGHT = 160.dp
 private val DETAIL_BANNER_HEIGHT = 200.dp
 private val DETAIL_BANNER_PHONE_HEIGHT = 140.dp
 private val EPISODE_ART_WIDTH = 132.dp
 private val EPISODE_ART_HEIGHT = 74.dp
 private const val MAX_TITLE_BADGES = 2
 
-private val ACTIVE_CARD_COLOR = Color(0xFF1D1512)
 private val LANGUAGE_BADGE_COLOR = Color(0xFF1E3A5F)
 private val QUALITY_BADGE_COLOR = Color(0xFF4A3520)
 private val SLATE_BADGE_COLOR = Color(0xFF3B3746)
