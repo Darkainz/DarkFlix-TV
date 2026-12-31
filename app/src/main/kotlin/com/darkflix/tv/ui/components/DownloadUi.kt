@@ -103,7 +103,7 @@ fun DownloadQualityDialog(
     LaunchedEffect(state.options) {
         if (state.options.isEmpty()) {
             selectedQuality = null
-        } else if (selectedQuality == null || state.options.none { it.height == selectedQuality?.height }) {
+        } else if (selectedQuality == null || selectedQuality !in state.options) {
             selectedQuality = state.options.first()
         }
     }
@@ -112,7 +112,7 @@ fun DownloadQualityDialog(
         state.preparing -> false
         askingMissing -> selectedMissing != null
         state.needsLanguage -> false
-        else -> selectedQuality != null && state.options.any { it.height == selectedQuality?.height }
+        else -> selectedQuality in state.options
     }
 
     // With a remote the focus starts on the choice to make, not on "Annuler". It only moves when the
@@ -195,7 +195,7 @@ fun DownloadQualityDialog(
                             state.options.forEachIndexed { index, quality ->
                                 DownloadQualityOption(
                                     quality = quality,
-                                    selected = selectedQuality?.height == quality.height,
+                                    selected = selectedQuality == quality,
                                     recommended = index == 0,
                                     estimatedBytes = state.estimates[quality],
                                     onClick = { selectedQuality = quality },
