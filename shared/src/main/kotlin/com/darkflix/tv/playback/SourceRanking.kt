@@ -114,4 +114,26 @@ object SourceRanking {
         val ranked = rank(sources, preferredLanguage, memory, playedHeight)
         return ranked.groupBy { it.providerId }.toList()
     }
+
+    /** Provider id of Anime-Sama, whose readers the download probe tries first for animes. */
+    const val ANIME_SAMA_PROVIDER_ID: String = "anime-sama"
+
+    /** True when the source is the Vidmoly player (used by the download probe for animes). */
+    fun isVidmoly(source: StreamSource): Boolean = isVidmoly(source.providerId, source.label, source.url)
+
+    /** True when [providerId], [label] or [url] names Vidmoly. */
+    fun isVidmoly(providerId: String?, label: String?, url: String?): Boolean =
+        providerId?.contains("vidmoly", ignoreCase = true) == true ||
+            label?.contains("vidmoly", ignoreCase = true) == true ||
+            url?.contains("vidmoly", ignoreCase = true) == true
+
+    /**
+     * Priority of a source for an anime download: 0 for Vidmoly, 1 for another Anime-Sama reader,
+     * 2 for any other provider.
+     */
+    fun animeTier(providerId: String?, label: String?, url: String?): Int = when {
+        isVidmoly(providerId, label, url) -> 0
+        providerId == ANIME_SAMA_PROVIDER_ID -> 1
+        else -> 2
+    }
 }

@@ -75,6 +75,7 @@ import android.media.audiofx.LoudnessEnhancer
 import com.darkflix.tv.core.appContainer
 import com.darkflix.tv.playback.EpisodeDirection
 import com.darkflix.tv.playback.PlaybackFormatting
+import com.darkflix.tv.playback.activeAt
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.delay
 
@@ -666,6 +667,12 @@ private fun NativePlayerContent(
                     },
                     onOpenSources = { openSources(fromButton = true) },
                     onInteraction = { interaction++ },
+                    onSkipActive = {
+                        state.request?.skipTimes?.activeAt(state.positionMs)?.let { skip ->
+                            viewModel.seekTo(skip.endMs)
+                            reveal()
+                        }
+                    },
                 ),
                 playFocusRequester = playFocus,
                 timelineFocusRequester = timelineFocus,

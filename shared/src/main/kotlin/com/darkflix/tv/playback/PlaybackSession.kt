@@ -22,6 +22,13 @@ data class PlaybackRequest(
     val auto: Boolean = false,
     /** The source is from another provider than before: the player says so once, when it opens it. */
     val announceProvider: Boolean = false,
+    /** Intro/outro intervals (AniSkip) saved with an offline anime episode; empty otherwise. */
+    val skipTimes: List<SkipTime> = emptyList(),
+    /**
+     * Played from the app-private downloads: "previous/next episode" and autoplay pick the adjacent
+     * downloaded episode of the same title, straight from the downloads table, without any network call.
+     */
+    val offline: Boolean = false,
 )
 
 /**

@@ -6,7 +6,8 @@ import com.darkflix.tv.core.isPrivateOrLocalHost
 import com.darkflix.tv.domain.model.PlayerAvailability
 import com.darkflix.tv.domain.model.PlayerMode
 import com.darkflix.tv.domain.model.PlayerOption
-import org.jsoup.Jsoup
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -44,7 +45,7 @@ internal fun isHttpUrl(url: String): Boolean {
 
 private fun hasMediaExtension(url: String): Boolean {
     val path = runCatching { URI(url).path }.getOrNull().orEmpty().lowercase()
-    return path.endsWith(".mp4") || path.endsWith(".m3u8")
+    return path.endsWith(".mp4") || path.endsWith(".m3u8") || path.endsWith(".mpd")
 }
 
 /** Reader listing and URL resolution for an Anime-Sama season page. */
@@ -56,11 +57,41 @@ interface AnimeSamaPlayback {
 class AnimeSamaPlaybackProvider(
     private val httpClient: AnimeSamaHttpClient = AnimeSamaHttpClient(),
 ) : AnimeSamaPlayback {
-    override suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
-        // Not the page whose token is used to play: that one is fetched again in resolvePlaybackDetailed.
-        val html = httpClient.getCatalogCached(seasonUrl) ?: return emptyList()
-        val document = runCatching { Jsoup.parse(html, seasonUrl) }.getOrNull() ?: return emptyList()
+    private val sessionPageMutex = Mutex()
+    private val sessionPages = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
+    /**
+     * Returns the season page HTML carrying `epsJeton`. [listReaders] has usually just fetched it seconds
+     * ago: reusing that in-memory page (up to [SESSION_PAGE_TTL_MS]) avoids re-queueing every reader behind
+     * the site's 3-second rate limiter just to re-download the same token. Concurrent misses for one season
+     * still share a single fresh fetch.
+     */
+    private suspend fun sessionCatalogHtml(seasonUrl: String): String? {
+        sessionPages[seasonUrl]?.let { (html, at) ->
+            if (System.currentTimeMillis() - at < SESSION_PAGE_TTL_MS) return html
+        }
+        return sessionPageMutex.withLock {
+            val now = System.currentTimeMillis()
+            val cached = sessionPages[seasonUrl]
+            if (cached != null && now - cached.second < SESSION_PAGE_TTL_MS) {
+                cached.first
+            } else {
+                val fresh = httpClient.getCatalog(seasonUrl)
+                if (fresh != null) sessionPages[seasonUrl] = fresh to System.currentTimeMillis()
+                fresh
+            }
+        }
+    }
+
+    override suspend fun listReaders(seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
+        val html = httpClient.getCatalogCached(seasonUrl) ?: return emptyList()
+        sessionPages[seasonUrl] = html to System.currentTimeMillis()
+        return parseReaders(html, seasonUrl, episodeNumber)
+    }
+
+    /** Pure reader-table parser: discovers every declared epsN block (including eps9+), no E1 fallback. */
+    internal fun parseReaders(html: String, seasonUrl: String, episodeNumber: Int): List<PlayerOption> {
+        if (episodeNumber < 1) return emptyList()
         val epsMeta = Regex("""var\s+epsMeta\s*=\s*(\{.*?\});""", RegexOption.DOT_MATCHES_ALL)
             .find(html)
             ?.groupValues
@@ -68,11 +99,17 @@ class AnimeSamaPlaybackProvider(
             .orEmpty()
 
         val hostNames = parseReaderNames(html)
-
-        val episodeIndex = (episodeNumber - 1).coerceAtLeast(0)
+        val episodeIndex = episodeNumber - 1
         val readers = mutableListOf<PlayerOption>()
+        val readerIndices = Regex("""var\s+eps([0-9]{1,3})\s*=\s*\[""")
+            .findAll(html)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .distinct()
+            .sorted()
+            .take(MAX_READERS)
+            .toList()
 
-        for (readerIndex in 1..8) {
+        for (readerIndex in readerIndices) {
             val epsContent = Regex(
                 """var\s+eps$readerIndex\s*=\s*\[(.*?)\];""",
                 RegexOption.DOT_MATCHES_ALL,
@@ -98,6 +135,7 @@ class AnimeSamaPlaybackProvider(
                 statusNote = AppStrings.get(Texts.animesama_reader_note),
                 sourceName = sourceName,
                 referenceId = referenceId,
+                // Empty when the season URL does not declare a version: the caller must not guess VOSTFR.
                 language = seasonLanguage(seasonUrl),
             )
         }
@@ -116,7 +154,8 @@ class AnimeSamaPlaybackProvider(
         episodeNumber: Int,
         referenceId: String,
     ): ResolvedPlayback? {
-        val html = httpClient.getCatalog(seasonUrl) ?: return null
+        if (episodeNumber < 1) return null
+        val html = sessionCatalogHtml(seasonUrl) ?: return null
         val token = Regex("""var\s+epsJeton\s*=\s*"([^"]+)"""")
             .find(html)
             ?.groupValues
@@ -134,8 +173,8 @@ class AnimeSamaPlaybackProvider(
         val embedHtml = fetchEmbedPage(directUrl) ?: return ResolvedPlayback(directUrl, embedUrl = null)
         val sourcePatterns = listOf(
             Regex("""sources\s*:\s*\[\s*\{\s*file\s*:\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""file\s*:\s*['"]([^'"]+\.(?:m3u8|mp4)[^'"]*)['"]""", RegexOption.IGNORE_CASE),
-            Regex("""(?:src|file)\s*[:=]\s*['"]([^'"]+\.(?:m3u8|mp4)[^'"]*)['"]""", RegexOption.IGNORE_CASE),
+            Regex("""file\s*:\s*['"]([^'"]+\.(?:m3u8|mp4|mpd|m4v)[^'"]*)['"]""", RegexOption.IGNORE_CASE),
+            Regex("""(?:src|file)\s*[:=]\s*['"]([^'"]+\.(?:m3u8|mp4|mpd|m4v)[^'"]*)['"]""", RegexOption.IGNORE_CASE),
         )
         val source = sourcePatterns
             .asSequence()
@@ -143,6 +182,7 @@ class AnimeSamaPlaybackProvider(
             .firstOrNull()
             ?.replace("&amp;", "&")
             ?.replace("\\/", "/")
+            ?.replace("\\u002F", "/")
             ?.trim()
             ?: return ResolvedPlayback(directUrl, embedUrl = null)
 
@@ -190,5 +230,8 @@ class AnimeSamaPlaybackProvider(
             ?.groupValues
             ?.getOrNull(1)
             ?.uppercase()
-            ?: "VOSTFR"
+            .orEmpty()
 }
+
+private const val MAX_READERS = 32
+private const val SESSION_PAGE_TTL_MS = 60_000L

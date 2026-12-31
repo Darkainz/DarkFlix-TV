@@ -33,22 +33,27 @@ data class ExternalIds(
     val tmdbId: String? = null,
     val imdbId: String? = null,
     val kitsuId: String? = null,
+    /** MyAnimeList id, used by AniSkip to fetch intro/outro skip times; null when unknown. */
+    val malId: String? = null,
 ) {
     fun sharesAnyWith(other: ExternalIds): Boolean =
         (tmdbId != null && tmdbId == other.tmdbId) ||
             (imdbId != null && imdbId == other.imdbId) ||
-            (kitsuId != null && kitsuId == other.kitsuId)
+            (kitsuId != null && kitsuId == other.kitsuId) ||
+            (malId != null && malId == other.malId)
 
     /** True when both sides know an id of the same catalogue and the ids differ. */
     fun conflictsWith(other: ExternalIds): Boolean =
         (tmdbId != null && other.tmdbId != null && tmdbId != other.tmdbId) ||
             (imdbId != null && other.imdbId != null && imdbId != other.imdbId) ||
-            (kitsuId != null && other.kitsuId != null && kitsuId != other.kitsuId)
+            (kitsuId != null && other.kitsuId != null && kitsuId != other.kitsuId) ||
+            (malId != null && other.malId != null && malId != other.malId)
 
     fun fillFrom(other: ExternalIds): ExternalIds = ExternalIds(
         tmdbId = tmdbId ?: other.tmdbId,
         imdbId = imdbId ?: other.imdbId,
         kitsuId = kitsuId ?: other.kitsuId,
+        malId = malId ?: other.malId,
     )
 
     /**

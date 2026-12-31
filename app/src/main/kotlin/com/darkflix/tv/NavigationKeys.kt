@@ -56,3 +56,7 @@ data class LibraryRoute(val tab: String = LibraryTab.FAVORITES.name) : NavKey
 
 @Serializable
 data object SettingsRoute : NavKey
+
+/** Top-level downloads tab: active downloads and titles already kept offline. */
+@Serializable
+data object DownloadsRoute : NavKey

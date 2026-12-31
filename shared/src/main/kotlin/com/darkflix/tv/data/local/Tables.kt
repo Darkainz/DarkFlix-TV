@@ -68,6 +68,33 @@ data class SearchHistoryEntity(
     val searchedAt: Long,
 )
 
+/**
+ * One offline download. [payload] is the JSON of [com.darkflix.tv.download.DownloadPayload]: the
+ * media, season, episode and resolved stream snapshot that let the title play without any network.
+ */
+@Entity(tableName = "downloads", indices = [Index("mediaId")])
+data class DownloadEntity(
+    @PrimaryKey val id: String,
+    val mediaId: String,
+    val seasonId: String?,
+    val episodeId: String?,
+    val seasonNumber: Int?,
+    val episodeNumber: Int?,
+    val title: String,
+    val episodeTitle: String?,
+    val posterUrl: String?,
+    val qualityLabel: String?,
+    val status: String,
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    /** Progress reported by the engine (0-100), the only usable ratio when the total size is unknown (HLS). */
+    val percentDownloaded: Int = 0,
+    val errorMessage: String?,
+    val payload: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
 @Dao
 interface CacheDao {
     @Query("SELECT payload FROM cache_entries WHERE `key` = :key AND expiresAt > :now LIMIT 1")
@@ -163,4 +190,46 @@ interface LibraryDao {
 
     @Query("DELETE FROM search_history")
     suspend fun clearSearchHistory()
+}
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC, COALESCE(seasonNumber, 0) ASC, COALESCE(episodeNumber, 0) ASC")
+    fun downloads(): Flow<List<DownloadEntity>>
+
+    @Query(
+        "SELECT * FROM downloads WHERE mediaId = :mediaId " +
+            "ORDER BY COALESCE(seasonNumber, 0) ASC, COALESCE(episodeNumber, 0) ASC",
+    )
+    fun downloadsForMedia(mediaId: String): Flow<List<DownloadEntity>>
+
+    @Query("SELECT * FROM downloads WHERE id = :id LIMIT 1")
+    suspend fun download(id: String): DownloadEntity?
+
+    @Query("SELECT * FROM downloads")
+    suspend fun all(): List<DownloadEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: DownloadEntity)
+
+    @Query(
+        "UPDATE downloads SET status = :status, bytesDownloaded = :bytesDownloaded, " +
+            "totalBytes = :totalBytes, percentDownloaded = :percentDownloaded, " +
+            "errorMessage = :errorMessage, updatedAt = :updatedAt WHERE id = :id",
+    )
+    suspend fun updateStatus(
+        id: String,
+        status: String,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        percentDownloaded: Int,
+        errorMessage: String?,
+        updatedAt: Long,
+    )
+
+    @Query("DELETE FROM downloads WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM downloads WHERE mediaId = :mediaId")
+    suspend fun deleteForMedia(mediaId: String)
 }

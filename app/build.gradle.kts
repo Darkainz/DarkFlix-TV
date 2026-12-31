@@ -148,6 +148,7 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.database)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui)
     implementation(libs.media3.exoplayer.dash)

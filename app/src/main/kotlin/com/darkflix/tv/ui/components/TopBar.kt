@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
@@ -81,6 +82,7 @@ enum class TopLevelDestination(private val labelKey: TextKey, val icon: ImageVec
     MOVIES(Texts.nav_movies, Icons.Filled.Star),
     SERIES(Texts.nav_series, Icons.Filled.DateRange),
     LIBRARY(Texts.nav_library, Icons.Filled.Favorite),
+    DOWNLOADS(Texts.nav_downloads, Icons.Filled.CheckCircle),
     SEARCH(Texts.nav_search, Icons.Filled.Search),
     SETTINGS(Texts.nav_settings, Icons.Filled.Settings),
     ;
@@ -94,6 +96,7 @@ private val topBarTabs = listOf(
     TopLevelDestination.MOVIES,
     TopLevelDestination.SERIES,
     TopLevelDestination.LIBRARY,
+    TopLevelDestination.DOWNLOADS,
 )
 
 internal val LocalHomeTopBarContent = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }

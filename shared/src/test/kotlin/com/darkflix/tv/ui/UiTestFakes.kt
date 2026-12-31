@@ -21,6 +21,9 @@ import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderInfo
 import com.darkflix.tv.provider.ProviderManager
 import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.ResolvableStreams
+import com.darkflix.tv.provider.StreamRequest
+import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.provider.TwoLevelProviderCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,7 +53,7 @@ class FakeProvider(
     capabilities: Set<ProviderCapability> = ProviderCapability.entries.toSet(),
     configFields: List<ProviderConfigField> = emptyList(),
     enabledByDefault: Boolean = true,
-) : MediaProvider {
+) : MediaProvider, ResolvableStreams {
     override val info = ProviderInfo(
         id = id,
         displayName = displayName,
@@ -66,8 +69,11 @@ class FakeProvider(
     var catalogResult: (CatalogSection) -> ProviderResult<List<Media>> = { ProviderResult.Success(emptyList()) }
     var detailsResult: (ProviderRef) -> ProviderResult<Media> = { ProviderResult.Failure(ProviderError.NotFound()) }
     var episodesResult: (Season) -> ProviderResult<List<Episode>> = { ProviderResult.Success(emptyList()) }
+    var streamsResult: (StreamRequest) -> ProviderResult<List<StreamSource>> = { ProviderResult.Success(emptyList()) }
+    var resolveResult: (StreamSource) -> ProviderResult<StreamSource> = { ProviderResult.Success(it) }
     val searchedTypes = mutableListOf<Set<MediaType>>()
     var episodesCalls = 0
+    val streamRequests = mutableListOf<StreamRequest>()
 
     override suspend fun search(query: String, types: Set<MediaType>): ProviderResult<List<Media>> {
         searchedTypes += types
@@ -83,6 +89,13 @@ class FakeProvider(
         episodesCalls++
         return episodesResult(season)
     }
+
+    override suspend fun streams(request: StreamRequest): ProviderResult<List<StreamSource>> {
+        streamRequests += request
+        return streamsResult(request)
+    }
+
+    override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> = resolveResult(source)
 }
 
 fun testManager(vararg providers: MediaProvider, settings: InMemoryProviderSettings = InMemoryProviderSettings()) =

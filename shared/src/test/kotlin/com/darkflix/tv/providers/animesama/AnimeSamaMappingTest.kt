@@ -53,6 +53,20 @@ class AnimeSamaMappingTest {
     }
 
     @Test
+    fun foreignFilmRequestPicksMatchingMovieAndOavStaysInOavGroup() {
+        val seasons = listOf(
+            season("film1", 4, type = "Film", sourceNumber = null).copy(title = "Film 1"),
+            season("film2", 5, type = "Film", sourceNumber = null).copy(title = "Film 2"),
+            season("oav1", 6, type = "OAV", sourceNumber = null).copy(title = "OAV 1"),
+            season("oav2", 7, type = "OAV", sourceNumber = null).copy(title = "OAV 2"),
+        )
+        val film2 = season("tmdb-film2", 2, type = "Film", provider = "tmdb", url = null).copy(title = "Film 2")
+        assertEquals("film2", matchSeasonForRequest(seasons, film2, wantsFilm = true)?.id)
+        val oav2 = season("tmdb-oav2", 2, type = "OAV", provider = "tmdb", url = null).copy(title = "OAV 2")
+        assertEquals("oav2", matchSeasonForRequest(seasons, oav2, wantsFilm = false)?.id)
+    }
+
+    @Test
     fun noFilmSeasonMeansNoMatch() {
         assertNull(matchSeasonForRequest(own.take(2), null, wantsFilm = true))
     }
@@ -81,6 +95,8 @@ class AnimeSamaMappingTest {
     fun classifiesUrlsByPathExtension() {
         assertEquals(StreamKind.HLS, classifyStreamUrl("https://cdn.example.com/v/index.m3u8?token=a"))
         assertEquals(StreamKind.PROGRESSIVE, classifyStreamUrl("https://cdn.example.com/v/EP1.MP4"))
+        assertEquals(StreamKind.DASH, classifyStreamUrl("https://cdn.example.com/v/manifest.mpd?token=x"))
+        assertEquals(StreamKind.PROGRESSIVE, classifyStreamUrl("https://cdn.example.com/v/EP1.mkv"))
         assertEquals(StreamKind.WEB_EMBED, classifyStreamUrl("https://embed.example.com/e/abc"))
         assertEquals(StreamKind.WEB_EMBED, classifyStreamUrl("https://embed.example.com/player?file=a.mp4"))
     }

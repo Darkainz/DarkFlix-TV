@@ -16,6 +16,10 @@ import com.darkflix.tv.data.library.LibraryRepository
 import com.darkflix.tv.data.local.DarkFlixCacheDatabase
 import com.darkflix.tv.data.local.DarkFlixDatabase
 import com.darkflix.tv.data.local.RoomCacheStore
+import com.darkflix.tv.download.DownloadLanguagePreference
+import com.darkflix.tv.download.DownloadRepository
+import com.darkflix.tv.download.Media3DownloadEngine
+import androidx.media3.datasource.cache.Cache as Media3Cache
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderManager
@@ -108,6 +112,36 @@ class AndroidAppContainer(context: Context) : AppContainer {
     )
 
     override val library = LibraryRepository(database.libraryDao(), json)
+
+    override val notices = NoticeCenter()
+
+    override val downloads = DownloadRepository(
+        dao = database.downloadDao(),
+        json = json,
+        streamProbe = com.darkflix.tv.download.HttpStreamProbe(httpClient, timeoutMillis = 4_500L),
+        skipTimesSource = com.darkflix.tv.download.AniSkipClient(httpClient, json),
+        providerManager = providerManager,
+        embedCaptureBridge = com.darkflix.tv.download.WebViewEmbedCaptureBridge(appContext, httpClient),
+    )
+
+    /** Media3 download stack; its cache is shared with the player for offline playback. */
+    internal val downloadEngine = Media3DownloadEngine(
+        appContext = appContext,
+        repository = downloads,
+        applicationScope = applicationScope,
+        httpClient = httpClient,
+        json = json,
+    )
+
+    internal val downloadCache: Media3Cache get() = downloadEngine.cache
+
+    init {
+        downloads.attachEngine(downloadEngine)
+    }
+
+    override val downloadLanguage = DownloadLanguagePreference(
+        SharedPreferencesFile(appContext, DownloadLanguagePreference.FILE_NAME),
+    )
 
     override val playerPreferences = PlayerPreferences(SharedPreferencesFile(appContext, PlayerPreferences.FILE_NAME))
 

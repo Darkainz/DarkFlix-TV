@@ -12,11 +12,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.darkflix.tv.playback.ConnectionSpeed
-import com.darkflix.tv.playback.ImageFramingRemover
+import com.darkflix.tv.playback.ImageUnframingDataSource
 import com.darkflix.tv.playback.VidzyToken
 import com.darkflix.tv.provider.StreamKind
 import androidx.media3.exoplayer.ExoPlayer
@@ -31,6 +32,7 @@ import com.darkflix.tv.playback.VideoEnhancementCapability
 import com.darkflix.tv.playback.StreamMedia
 import com.darkflix.tv.provider.StreamSource
 import okhttp3.OkHttpClient
+import java.io.IOException
 
 /**
  * What [PlayerViewModel] needs from Media3 to play a stream: the player, the media source of a
@@ -49,9 +51,15 @@ internal interface PlayerEngine {
     fun createMediaSession(player: ExoPlayer, id: String): MediaSession?
 }
 
-/** The real engine: ExoPlayer through OkHttp, with external subtitles. */
+/**
+ * The real engine: ExoPlayer through OkHttp, with external subtitles. When [downloadCache] is given,
+ * a stream whose bytes were downloaded is read from that cache first, so it plays without a network.
+ */
 @OptIn(UnstableApi::class)
-internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngine {
+internal class Media3PlayerEngine(
+    private val appContext: Context,
+    private val downloadCache: Cache? = null,
+) : PlayerEngine {
 
     override fun createPlayer(): ExoPlayer = ExoPlayer.Builder(appContext)
         .setBandwidthMeter(sharedMeter(appContext))
@@ -64,10 +72,20 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
         val httpFactory = OkHttpDataSource.Factory(VidzyToken.client(client, source.url))
             .setDefaultRequestProperties(source.headers)
         // HLS segments stored inside image files carry marker blocks Media3 cannot parse: they are left out.
-        val videoFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
+        val upstreamFactory: DataSource.Factory = if (source.kind == StreamKind.HLS) {
             DataSource.Factory { ImageUnframingDataSource(httpFactory.createDataSource()) }
         } else {
             httpFactory
+        }
+        // A downloaded stream is already in the shared cache, keyed by its URI: read it from there.
+        val videoFactory: DataSource.Factory = if (downloadCache != null) {
+            CacheDataSource.Factory()
+                .setCache(downloadCache)
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setCacheWriteDataSinkFactory(null)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else {
+            upstreamFactory
         }
         val subtitleTracks = StreamMedia.playableSubtitles(source)
         val subtitleTypes = subtitleTracks.associate { Uri.parse(it.url) to StreamMedia.subtitleMimeType(it) }
@@ -130,8 +148,10 @@ internal class Media3PlayerEngine(private val appContext: Context) : PlayerEngin
 }
 
 /**
- * [upstream], except that a subtitle file its server refuses reads as an empty one: Media3 would otherwise
- * stop the whole video for it. [subtitleTypes] gives the MIME type of each subtitle file.
+ * [upstream], except that a subtitle file its server refuses or cannot be reached for reads as an
+ * empty one: Media3 would otherwise stop the whole video for it (including offline playback of a
+ * downloaded stream, whose subtitles are not cached for offline use). [subtitleTypes] gives the MIME
+ * type of each subtitle file.
  */
 @OptIn(UnstableApi::class)
 private class OptionalSubtitleDataSource(
@@ -142,9 +162,9 @@ private class OptionalSubtitleDataSource(
 
     override fun open(dataSpec: DataSpec): Long = try {
         upstream.open(dataSpec)
-    } catch (refused: HttpDataSource.InvalidResponseCodeException) {
-        val type = subtitleTypes[dataSpec.uri] ?: throw refused
-        Log.w("DarkFlixPlayer", "Subtitles left out: http=${refused.responseCode}; host=${dataSpec.uri.host}")
+    } catch (error: IOException) {
+        val type = subtitleTypes[dataSpec.uri] ?: throw error
+        Log.w("DarkFlixPlayer", "Subtitles left out: ${error.javaClass.simpleName}; host=${dataSpec.uri.host}")
         runCatching { upstream.close() }
         val source = ByteArrayDataSource(StreamMedia.emptySubtitles(type).toByteArray())
         empty = source
@@ -163,85 +183,5 @@ private class OptionalSubtitleDataSource(
         val source = empty
         empty = null
         if (source != null) source.close() else upstream.close()
-    }
-}
-
-/**
- * [upstream] with image marker blocks left out (see [ImageFramingRemover]). The first block is read on
- * open, so the length reported is the one handed out: Media3 plans its byte ranges from it.
- */
-@OptIn(UnstableApi::class)
-private class ImageUnframingDataSource(private val upstream: DataSource) : DataSource {
-    private var remover: ImageFramingRemover? = null
-
-    override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
-
-    override fun open(dataSpec: DataSpec): Long {
-        val uri = dataSpec.uri.toString()
-        // Media3 resumes a segment cut short from where it got to, counted in the bytes handed out: that
-        // place is moved back into the framed response, at the start of its block.
-        resumeOf(uri, dataSpec.position)?.let { range -> return openResumed(dataSpec, range) }
-        val length = upstream.open(dataSpec)
-        val opened = ImageFramingRemover(upstream::read)
-        remover = opened
-        if (!opened.isFramed()) return length
-        remember(FramedRange(uri, dataSpec.position, length))
-        return if (length == C.LENGTH_UNSET.toLong()) length else ImageFramingRemover.unframedLength(length)
-    }
-
-    private fun openResumed(dataSpec: DataSpec, range: FramedRange): Long {
-        val done = dataSpec.position - range.start
-        val blockStart = ImageFramingRemover.framedOffset(done - done % ImageFramingRemover.CHUNK)
-        val unset = C.LENGTH_UNSET.toLong()
-        val rawLength = if (range.rawLength == unset) unset else range.rawLength - blockStart
-        upstream.open(dataSpec.buildUpon().setPosition(range.start + blockStart).setLength(rawLength).build())
-        val opened = ImageFramingRemover(upstream::read, knownFramed = true)
-        remover = opened
-        var skip = (done % ImageFramingRemover.CHUNK).toInt()
-        val scratch = ByteArray(minOf(skip, 16_384).coerceAtLeast(1))
-        while (skip > 0) {
-            val read = opened.read(scratch, 0, minOf(skip, scratch.size))
-            if (read == ImageFramingRemover.END) break
-            skip -= read
-        }
-        return if (range.rawLength == unset) unset else ImageFramingRemover.unframedLength(range.rawLength) - done
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val read = checkNotNull(remover) { "Not opened" }.read(buffer, offset, length)
-        return if (read == ImageFramingRemover.END) C.RESULT_END_OF_INPUT else read
-    }
-
-    override fun getUri(): Uri? = upstream.uri
-
-    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
-
-    override fun close() {
-        remover = null
-        upstream.close()
-    }
-
-    /** A framed response already opened: [start] and [rawLength] as asked of the server. */
-    private data class FramedRange(val uri: String, val start: Long, val rawLength: Long)
-
-    private companion object {
-        /** The last framed responses opened; a resume always follows its own segment closely. */
-        private val ranges = ArrayDeque<FramedRange>()
-        private const val KEPT_RANGES = 64
-
-        fun remember(range: FramedRange) = synchronized(ranges) {
-            ranges.remove(range)
-            ranges.addLast(range)
-            while (ranges.size > KEPT_RANGES) ranges.removeFirst()
-        }
-
-        /** The framed response [position] is a resume inside, counted in bytes handed out. */
-        fun resumeOf(uri: String, position: Long): FramedRange? = synchronized(ranges) {
-            ranges.lastOrNull { range ->
-                range.uri == uri && position > range.start &&
-                    (range.rawLength == C.LENGTH_UNSET.toLong() ||
-                        position < range.start + ImageFramingRemover.unframedLength(range.rawLength))
-            }
-        }
     }
 }

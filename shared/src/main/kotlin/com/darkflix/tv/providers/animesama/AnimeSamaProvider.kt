@@ -252,6 +252,7 @@ class AnimeSamaProvider internal constructor(
             val media = loadMedia(ref)
                 ?: return@guarded ProviderResult.Failure(ProviderError.NotFound(AppStrings.get(Texts.animesama_page_not_found)))
             val wantsFilm = media.isFilm || request.media.isFilm || request.media.type == MediaType.MOVIE
+            if (!wantsFilm && request.episode == null) return@guarded ProviderResult.Success(emptyList())
             var season = matchSeasonForRequest(media.seasons, request.season, wantsFilm)
             var episodeNumber = request.episode?.number ?: 1
             // Kitsu numbers a long series from its first episode in one season; the sagas of Anime-Sama
@@ -283,13 +284,26 @@ class AnimeSamaProvider internal constructor(
             val currentVersion = catalogVersionOption(matched.language)
             media.languageSeasonUrls.forEach { (version, languageUrl) ->
                 if (version == currentVersion) return@forEach
-                val otherSeasonUrl = safely(null) { findSeasonUrlInVersion(version, languageUrl, matched) }
-                    ?: sameSeasonInVersion(seasonUrl, languageUrl)
-                    ?: return@forEach
-                val otherReaders = safely(emptyList()) {
-                    withContext(Dispatchers.IO) { deps.playback.listReaders(otherSeasonUrl, episodeNumber) }
+                // Try the direct /vostfr/ <-> /vf/ path swap first (zero extra rate-limited request).
+                // Only fall back to scraping the language's season list when that URL yields no reader.
+                val directUrl = sameSeasonInVersion(seasonUrl, languageUrl)
+                val directReaders = if (directUrl != null) {
+                    safely(emptyList()) { withContext(Dispatchers.IO) { deps.playback.listReaders(directUrl, episodeNumber) } }
+                } else {
+                    emptyList()
                 }
-                sources += otherReaders.mapNotNull { it.toSource(otherSeasonUrl, episodeNumber) }
+                if (directUrl != null && directReaders.isNotEmpty()) {
+                    sources += directReaders.mapNotNull { it.toSource(directUrl, episodeNumber) }
+                } else {
+                    val fallbackUrl = (safely(null) { findSeasonUrlInVersion(version, languageUrl, matched) } ?: directUrl)
+                        ?: return@forEach
+                    val fallbackReaders = if (fallbackUrl == directUrl) {
+                        directReaders
+                    } else {
+                        safely(emptyList()) { withContext(Dispatchers.IO) { deps.playback.listReaders(fallbackUrl, episodeNumber) } }
+                    }
+                    sources += fallbackReaders.mapNotNull { it.toSource(fallbackUrl, episodeNumber) }
+                }
             }
             ProviderResult.Success(sources.distinctBy { it.id })
         }
@@ -297,7 +311,7 @@ class AnimeSamaProvider internal constructor(
 
     private fun PlayerOption.toSource(seasonUrl: String, episodeNumber: Int): StreamSource? {
         val reference = referenceId ?: return null
-        val language = languageLabel(language)
+        val language = languageLabel(language).takeIf { it.isNotBlank() }
         return StreamSource(
             providerId = ANIME_SAMA_ID,
             id = "$ANIME_SAMA_ID:$language:$id",
