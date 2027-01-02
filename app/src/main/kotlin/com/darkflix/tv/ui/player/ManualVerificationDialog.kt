@@ -121,7 +121,7 @@ internal fun ManualVerificationDialog(
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             loadDataWithBaseURL(
                                 spec.portalUrl,
-                                challengeHtml(keyModule, spec.action),
+                                challengeHtml(keyModule, spec.siteKeyExport, spec.action),
                                 "text/html",
                                 "UTF-8",
                                 null,
@@ -226,8 +226,9 @@ private fun verificationWebClient(
     }
 }
 
-private fun challengeHtml(siteKeyModuleUrl: String, action: String): String {
+private fun challengeHtml(siteKeyModuleUrl: String, siteKeyExport: String, action: String): String {
     val module = JSONObject.quote(siteKeyModuleUrl)
+    val export = JSONObject.quote(siteKeyExport)
     val quotedAction = JSONObject.quote(action)
     return """
         <!doctype html>
@@ -255,11 +256,12 @@ private fun challengeHtml(siteKeyModuleUrl: String, action: String): String {
                 look(attempts);
               });
               // Imported from code, not declared: a module that does not load is then reported.
-              import($module).then(async ({ TURNSTILE_SITE_KEY }) => {
-                if (!TURNSTILE_SITE_KEY) throw new Error('site key');
+              import($module).then(async keys => {
+                const siteKey = keys[$export];
+                if (!siteKey) throw new Error('site key');
                 const turnstile = await turnstileReady(100);
                 turnstile.render('#widget', {
-                  sitekey: TURNSTILE_SITE_KEY,
+                  sitekey: siteKey,
                   action: $quotedAction,
                   theme: 'dark',
                   callback: token => bridge.onToken(token),

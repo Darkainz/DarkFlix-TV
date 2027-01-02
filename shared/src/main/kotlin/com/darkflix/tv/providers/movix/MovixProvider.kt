@@ -992,7 +992,34 @@ class MovixApi internal constructor(
             ?: return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
         val moduleUrl = turnstileKeyModuleUrl(verification.portalUrl)
             ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_verification_unavailable)))
-        return ProviderResult.Success(source.copy(manualVerification = verification.copy(siteKeyModuleUrl = moduleUrl)))
+        val export = siteKeyExport(moduleUrl)
+            ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_verification_unavailable)))
+        return ProviderResult.Success(
+            source.copy(
+                manualVerification = verification.copy(siteKeyModuleUrl = moduleUrl, siteKeyExport = export),
+            ),
+        )
+    }
+
+    /**
+     * The name under which the key module exports the key of the visible check. The site's build shortens the
+     * names, differently each time; the field the key is read from, `siteKey`, keeps its own.
+     */
+    private suspend fun siteKeyExport(moduleUrl: String): String? {
+        val code = execute(
+            Request.Builder().url(moduleUrl).header("Accept", "application/javascript").build(),
+        )?.second
+        if (code != null) {
+            if (Regex("""\b$SITE_KEY_EXPORT\b""").containsMatchIn(code)) return SITE_KEY_EXPORT
+            val variable = Regex("""([\w$]+)\s*=\s*[\w$]+\.siteKey\b""").find(code)?.groupValues?.get(1)
+            val exports = Regex("""export\s*\{([^}]*)\}""").findAll(code).flatMap { it.groupValues[1].split(',') }
+            for (export in exports) {
+                val names = export.trim().split(Regex("""\s+as\s+"""))
+                if (names.first() == variable) return names.last()
+            }
+        }
+        AppLog.warn(TAG, "SwiftFlux verification key not found in its module")
+        return null
     }
 
     private suspend fun turnstileKeyModuleUrl(portal: String): String? {
@@ -1461,6 +1488,7 @@ class MovixApi internal constructor(
         const val KISSKH_BUDGET_MS = 8_000L
         const val MAX_VODIX_SOURCES = 4
         const val MAX_TURNSTILE_ASSETS = 12
+        const val SITE_KEY_EXPORT = "TURNSTILE_SITE_KEY"
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val VODIX_CODE = Regex("[A-Za-z0-9_-]{4,64}")
         val NAMED_QUALITIES = setOf("4K", "2K", "UHD", "FHD", "HD", "SD")

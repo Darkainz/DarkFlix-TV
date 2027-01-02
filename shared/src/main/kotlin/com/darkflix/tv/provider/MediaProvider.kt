@@ -165,6 +165,8 @@ data class ManualSourceVerification(
     /** The site's key module, looked up once the viewer has chosen the source: null in a list of sources. */
     val siteKeyModuleUrl: String?,
     val action: String,
+    /** The name under which that module exports the key. */
+    val siteKeyExport: String = "TURNSTILE_SITE_KEY",
 )
 
 enum class StreamKind { HLS, DASH, PROGRESSIVE, WEB_EMBED }

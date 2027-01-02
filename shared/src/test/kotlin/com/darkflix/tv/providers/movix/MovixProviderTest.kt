@@ -1326,11 +1326,37 @@ class MovixProviderTest {
         }
     }
 
+    @Test
+    fun `the site key is found under the name the site gives it`() = runTest {
+        val server = threeFilesServer()
+        try {
+            var code = "export const TURNSTILE_SITE_KEY='test-key';"
+            val provider = swiftfluxProvider(server, moduleCode = { code })
+            val source = (provider.streams(movieRequest()) as ProviderResult.Success).value.first()
+            suspend fun export() = (provider.prepareVerification(source) as? ProviderResult.Success)
+                ?.value?.manualVerification?.siteKeyExport
+
+            assertEquals("TURNSTILE_SITE_KEY", export())
+            // As the site publishes it: short names, and the key of the invisible check next to it.
+            code = "function o(e){return n?{siteKey:n.siteKey,invisibleSiteKey:n.invisibleSiteKey}:r}" +
+                "var s=o(h),c=s.siteKey,l=s.invisibleSiteKey;export{l as t,c as n};"
+            assertEquals("n", export())
+            code = "var s=o(h),\$a=s.siteKey,l=s.invisibleSiteKey;export{l,\$a};"
+            assertEquals("\$a", export())
+            // Only the invisible key: nothing to show the viewer.
+            code = "var l=s.invisibleSiteKey;export{l as t};"
+            assertEquals(null, export())
+        } finally {
+            server.shutdown()
+        }
+    }
+
     private fun swiftfluxProvider(
         server: MockWebServer,
         portalAvailable: Boolean = true,
         portalRequests: MutableList<String> = mutableListOf(),
         module: () -> String = { "turnstileKeys-test123" },
+        moduleCode: () -> String = { "export const TURNSTILE_SITE_KEY='test-key';" },
     ): MovixProvider {
         val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -1341,6 +1367,7 @@ class MovixProviderTest {
                 val body = if (!portalAvailable) "" else when (request.url.encodedPath) {
                     "/" -> """<html><script src="/assets/app-test.js"></script></html>"""
                     "/assets/app-test.js" -> """import "./assets/${module()}.js";"""
+                    "/assets/${module()}.js" -> moduleCode()
                     else -> ""
                 }
                 Response.Builder()
