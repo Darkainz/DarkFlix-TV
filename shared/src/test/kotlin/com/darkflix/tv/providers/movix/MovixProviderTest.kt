@@ -14,6 +14,8 @@ import com.darkflix.tv.provider.StreamRequest
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -535,6 +537,94 @@ class MovixProviderTest {
     }
 
     @Test
+    fun `PurStream Bravo returns direct movie streams with release metadata`() = runTest {
+        val sources = movieSources { path ->
+            if (path != "/api/purstream/movie/603/stream") return@movieSources null
+            """{"sources":[{"url":"https://cdn.example/matrix.m3u8",
+                "name":"Voe | Matrix.1999.MULTi.2160p","format":"M3U8"}]}"""
+        }
+
+        val source = sources.single()
+        assertEquals("Movix · Bravo · Voe", source.label)
+        assertEquals("https://cdn.example/matrix.m3u8", source.url)
+        assertEquals(StreamKind.HLS, source.kind)
+        assertEquals("2160p", source.qualityLabel)
+        assertEquals("MULTI", source.language)
+    }
+
+    @Test
+    fun `PurStream Bravo requests the selected episode and classifies its direct file`() = runTest {
+        val episodeRequest = StreamRequest(
+            media = movieRequest().media.copy(type = MediaType.SERIES, isFilm = false),
+            ref = null,
+            season = com.darkflix.tv.domain.model.Season(
+                id = "s1",
+                number = 1,
+                title = "Saison 1",
+                episodes = emptyList(),
+            ),
+            episode = com.darkflix.tv.domain.model.Episode(
+                id = "e2",
+                number = 2,
+                title = "Deux",
+                seasonNumber = 1,
+            ),
+        )
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        val sources = movieSources(episodeRequest) { path ->
+            requestedPaths += path
+            if (path != "/api/purstream/tv/603/stream?season=1&episode=2") return@movieSources null
+            """{"sources":[{"url":"https://cdn.example/episode.mp4",
+                "name":"Voe | VF 1080p","format":"MP4"}]}"""
+        }
+
+        val source = sources.single()
+        assertEquals(
+            listOf("/api/purstream/tv/603/stream?season=1&episode=2"),
+            requestedPaths.filter { it.startsWith("/api/purstream/") },
+        )
+        assertEquals("Movix · Bravo · Voe", source.label)
+        assertEquals(StreamKind.PROGRESSIVE, source.kind)
+        assertEquals("1080p", source.qualityLabel)
+        assertEquals("VF", source.language)
+    }
+
+    @Test
+    fun `Ibdov returns direct movie HLS streams for VF and VOSTFR`() = runTest {
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        val sources = movieSources { path ->
+            requestedPaths += path
+            if (path != "/api/ibdov/movie/603") return@movieSources null
+            """{"success":true,"players":{
+                "vf":[{"name":"Ibdov","url":"https://cdn.example/movie-vf.m3u8","type":"VF"}],
+                "vostfr":[{"name":"Ibdov","url":"https://cdn.example/movie-vostfr.m3u8","type":"VOSTFR"}]
+            }}"""
+        }
+
+        assertTrue(requestedPaths.contains("/api/ibdov/movie/603"))
+        assertEquals(
+            setOf(
+                "https://cdn.example/movie-vf.m3u8" to "VF",
+                "https://cdn.example/movie-vostfr.m3u8" to "VOSTFR",
+            ),
+            sources.map { it.url to it.language }.toSet(),
+        )
+        assertTrue(sources.all { it.kind == StreamKind.HLS })
+    }
+
+    @Test
+    fun `Ibdov ignores players when the movie endpoint reports failure`() = runTest {
+        val sources = movieSources { path ->
+            if (path != "/api/ibdov/movie/603") return@movieSources null
+            """{"success":false,"players":{"vf":[
+                {"name":"Ibdov","url":"https://cdn.example/movie.m3u8","type":"VF"}
+            ]}}"""
+        }
+
+        assertTrue(sources.isEmpty())
+    }
+
+    @Test
     fun `calls the mock API without browser headers and keeps its players`() = runTest {
         val apiServer = MockWebServer()
         val hlsServer = MockWebServer()
@@ -583,7 +673,10 @@ class MovixProviderTest {
             )
             val sources = (result as ProviderResult.Success<List<StreamSource>>).value
             assertEquals(listOf("https://player.test/e/603"), sources.map { it.url })
-            assertFalse("no PurStream route: $requestedPaths", requestedPaths.any { it.contains("purstream") })
+            assertTrue(
+                "PurStream movie route was not queried: $requestedPaths",
+                requestedPaths.any { it.startsWith("/api/purstream/movie/603/stream") },
+            )
             assertTrue(
                 "missing blocked HLS request: hls=$hlsRequestedPaths",
                 hlsRequestedPaths.any { it == "/blocked.m3u8" },
@@ -930,6 +1023,179 @@ class MovixProviderTest {
     }
 
     @Test
+    fun `SwiftFlux movie files require verification and resolve with a visible Turnstile token`() = runTest {
+        val resolvedRequests = CopyOnWriteArrayList<RecordedRequest>()
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/swiftflow/movie/603" -> MockResponse().setBody(
+                    """{"players":{},"mp4":{"available":true,"entries":[
+                       {"index":2,"label":"1080p","quality":"1080p","language":"VF"}]}}""",
+                )
+                "/api/swiftflow/mp4/resolve" -> {
+                    resolvedRequests += request
+                    MockResponse().setBody(
+                        """{"success":true,"url":"https://cdn.example/matrix.mp4","quality":"1080p","language":"VF"}""",
+                    )
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val provider = swiftfluxProvider(server)
+            val source = ((provider.streams(movieRequest()) as ProviderResult.Success).value)
+                .single { it.resolverKey?.startsWith("swiftflux|") == true }
+
+            assertEquals("Movix · SwiftFlux · 1080p", source.label)
+            assertEquals("https://movix.ninja", source.url)
+            assertEquals(StreamKind.PROGRESSIVE, source.kind)
+            assertEquals("VF", source.language)
+            assertEquals(
+                "https://movix.ninja/assets/turnstileKeys-test123.js",
+                source.manualVerification?.siteKeyModuleUrl,
+            )
+            assertTrue(provider.resolve(source) is ProviderResult.Failure)
+            assertTrue(resolvedRequests.isEmpty())
+
+            val resolved = provider.resolveAfterVerification(source, "verified-token")
+            assertTrue("result=$resolved", resolved is ProviderResult.Success)
+            val playable = (resolved as ProviderResult.Success).value
+            assertEquals("https://cdn.example/matrix.mp4", playable.url)
+            assertEquals(source.id, playable.id)
+            assertEquals("https://movix.ninja", playable.headers["Origin"])
+            assertEquals("https://movix.ninja/", playable.headers["Referer"])
+
+            val request = resolvedRequests.single()
+            assertEquals("/api/swiftflow/mp4/resolve", request.path)
+            assertEquals("https://movix.ninja", request.getHeader("Origin"))
+            assertEquals("https://movix.ninja/", request.getHeader("Referer"))
+            val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+            assertEquals("movie", body.getValue("kind").jsonPrimitive.content)
+            assertEquals("603", body.getValue("tmdbId").jsonPrimitive.content)
+            assertEquals("2", body.getValue("index").jsonPrimitive.content)
+            assertEquals("verified-token", body.getValue("turnstileToken").jsonPrimitive.content)
+            assertEquals("visible", body.getValue("turnstileKind").jsonPrimitive.content)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `SwiftFlux episode verification preserves the selected season and episode`() = runTest {
+        val resolvedRequests = CopyOnWriteArrayList<RecordedRequest>()
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/swiftflow/tv/603/season/1?episode=2" -> MockResponse().setBody(
+                    """{"episodes":{"2":{"vf":[]}},"mp4":{"available":true,"entries":[
+                       {"index":3,"label":"Episode MP4","quality":"720p","language":"VOSTFR"}]}}""",
+                )
+                "/api/swiftflow/mp4/resolve" -> {
+                    resolvedRequests += request
+                    MockResponse().setBody("""{"success":true,"url":"https://cdn.example/episode.mp4"}""")
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val request = StreamRequest(
+                media = movieRequest().media.copy(type = MediaType.SERIES, isFilm = false),
+                ref = null,
+                season = com.darkflix.tv.domain.model.Season(
+                    id = "s1",
+                    number = 1,
+                    title = "Saison 1",
+                    episodes = emptyList(),
+                ),
+                episode = com.darkflix.tv.domain.model.Episode(
+                    id = "e2",
+                    number = 2,
+                    title = "Deux",
+                    seasonNumber = 1,
+                ),
+            )
+            val provider = swiftfluxProvider(server)
+            val source = ((provider.streams(request) as ProviderResult.Success).value)
+                .single { it.resolverKey?.startsWith("swiftflux|") == true }
+
+            val result = provider.resolveAfterVerification(source, "episode-token")
+
+            assertTrue("result=$result", result is ProviderResult.Success)
+            val body = Json.parseToJsonElement(resolvedRequests.single().body.readUtf8()).jsonObject
+            assertEquals("tv", body.getValue("kind").jsonPrimitive.content)
+            assertEquals("1", body.getValue("season").jsonPrimitive.content)
+            assertEquals("2", body.getValue("episode").jsonPrimitive.content)
+            assertEquals("3", body.getValue("index").jsonPrimitive.content)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `SwiftFlux rejects an expired verification token`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/swiftflow/movie/603" -> MockResponse().setBody(
+                    """{"players":{},"mp4":{"available":true,"entries":[{"index":0,"label":"MP4"}]}}""",
+                )
+                "/api/swiftflow/mp4/resolve" -> MockResponse().setResponseCode(403).setBody(
+                    """{"success":false,"error":"turnstile_failed"}""",
+                )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val provider = swiftfluxProvider(server)
+            val source = ((provider.streams(movieRequest()) as ProviderResult.Success).value)
+                .single { it.resolverKey?.startsWith("swiftflux|") == true }
+
+            val result = provider.resolveAfterVerification(source, "expired-token")
+
+            assertTrue("result=$result", result is ProviderResult.Failure)
+            assertTrue(
+                "result=$result",
+                (result as ProviderResult.Failure).error is ProviderError.Unauthorized,
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `SwiftFlux remains visible but unavailable when Turnstile cannot be loaded`() = runTest {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path == "/api/swiftflow/movie/603") {
+                    MockResponse().setBody(
+                        """{"players":{},"mp4":{"available":true,"entries":[{"index":0,"label":"MP4"}]}}""",
+                    )
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+        }
+        server.start()
+        try {
+            val provider = swiftfluxProvider(server, portalAvailable = false)
+            val source = ((provider.streams(movieRequest()) as ProviderResult.Success).value)
+                .single { it.label.startsWith("Movix · SwiftFlux") }
+
+            assertFalse(source.isPlayable)
+            assertEquals(null, source.manualVerification)
+            assertEquals(
+                com.darkflix.tv.core.AppStrings.get(com.darkflix.tv.core.Texts.movix_verification_unavailable),
+                source.unavailabilityReason,
+            )
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun `one player listed in two languages gives two sources with their own keys`() = runTest {
         val sources = movieSources { path ->
             if (path != "/api/tmdb/movie/603") return@movieSources null
@@ -986,18 +1252,49 @@ class MovixProviderTest {
     private fun providerContext(
         server: MockWebServer,
         httpClient: OkHttpClient = OkHttpClient(),
+        portalUrl: String? = null,
     ): ProviderContext =
         ProviderContext(
             httpClient = httpClient,
             json = Json { ignoreUnknownKeys = true },
             cache = TestProviderCache(),
-            settings = InMemoryProviderSettings(
-                config = mutableMapOf(
-                    "${MovixProvider.PROVIDER_ID}.${MovixProvider.API_KEY}" to
-                        server.url("/").toString().trimEnd('/'),
-                ),
-            ),
+            settings = InMemoryProviderSettings(config = mutableMapOf(
+                "${MovixProvider.PROVIDER_ID}.${MovixProvider.API_KEY}" to
+                    server.url("/").toString().trimEnd('/'),
+            ).apply {
+                portalUrl?.let {
+                    put(
+                        "${MovixProvider.PROVIDER_ID}.${MovixProvider.PORTAL_KEY}",
+                        it,
+                    )
+                }
+            }),
         )
+
+    private fun swiftfluxProvider(server: MockWebServer, portalAvailable: Boolean = true): MovixProvider {
+        val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            if (request.url.host != "movix.ninja") {
+                chain.proceed(request)
+            } else {
+                val body = if (!portalAvailable) "" else when (request.url.encodedPath) {
+                    "/" -> """<html><script src="/assets/app-test.js"></script></html>"""
+                    "/assets/app-test.js" -> """import "./assets/turnstileKeys-test123.js";"""
+                    else -> ""
+                }
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(if (body.isEmpty()) 404 else 200)
+                    .message("test")
+                    .body(body.toResponseBody("text/html".toMediaType()))
+                    .build()
+            }
+        }.build()
+        val context = providerContext(server, httpClient, portalUrl = "https://movix.ninja")
+        val api = MovixApi(context, testApiBaseResolver = { server.url("/").toString().trimEnd('/') })
+        return MovixProvider(context, api)
+    }
 
     private fun context(server: MockWebServer): ProviderContext = providerContext(server)
 

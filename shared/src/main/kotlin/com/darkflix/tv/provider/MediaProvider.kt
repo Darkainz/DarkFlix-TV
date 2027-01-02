@@ -145,6 +145,8 @@ data class StreamSource(
     val headers: Map<String, String> = emptyMap(),
     /** Opaque value a provider can use to resolve the final URL lazily (see [ResolvableStreams]). */
     val resolverKey: String? = null,
+    /** A human-completed challenge required before the provider can resolve this source. */
+    val manualVerification: ManualSourceVerification? = null,
     /** A visible reason when this route exists but cannot serve the current title or identifiers. */
     val unavailabilityReason: String? = null,
     /** Extra host roots permitted for this embed; empty pins navigation to the source URL host. */
@@ -154,6 +156,12 @@ data class StreamSource(
 ) {
     val isPlayable: Boolean get() = url.isNotBlank() && unavailabilityReason.isNullOrBlank()
 }
+
+data class ManualSourceVerification(
+    val portalUrl: String,
+    val siteKeyModuleUrl: String,
+    val action: String,
+)
 
 enum class StreamKind { HLS, DASH, PROGRESSIVE, WEB_EMBED }
 
@@ -170,4 +178,12 @@ data class SubtitleTrack(
  */
 interface ResolvableStreams {
     suspend fun resolve(source: StreamSource): ProviderResult<StreamSource>
+}
+
+/** Optional second step for sources whose access must be verified by the viewer. */
+interface HumanVerifiedStreams {
+    suspend fun resolveAfterVerification(
+        source: StreamSource,
+        verificationToken: String,
+    ): ProviderResult<StreamSource>
 }

@@ -11,6 +11,7 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.provider.StreamKind
+import com.darkflix.tv.provider.ManualSourceVerification
 import com.darkflix.tv.ui.player.SourcesViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -222,6 +223,43 @@ class SourcesViewModelTest {
         viewModel.selectProviderAuto("a")
         advanceUntilIdle()
         assertEquals("hls", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
+    }
+
+    @Test
+    fun `manual verification opens on selection but is excluded from automatic playback and alternatives`() = runTest(dispatcher) {
+        val library = LibraryRepository(FakeLibraryDao())
+        library.remember(movie)
+        val verification = ManualSourceVerification(
+            portalUrl = "https://movix.example",
+            siteKeyModuleUrl = "https://movix.example/assets/turnstileKeys-test.js",
+            action = "swiftflow",
+        )
+        val manual = source("a", "manual", quality = "1080p").copy(manualVerification = verification)
+        val regular = source("a", "regular", quality = "720p").copy(resolverKey = null)
+        val manager = managerOf(FakeStreamProvider("a", streamsFor = { listOf(manual, regular) }))
+        val sessions = PlaybackSessionStore()
+        val viewModel = SourcesViewModel(
+            movie.id,
+            null,
+            null,
+            manager,
+            library,
+            sessions,
+            preferredLanguage = { "fr" },
+        )
+        advanceUntilIdle()
+
+        assertEquals("regular", viewModel.state.value.groups.single().auto?.id)
+        viewModel.select(manual)
+        assertEquals(manual, viewModel.state.value.verificationSource)
+        assertNull(viewModel.state.value.playSessionKey)
+        viewModel.cancelVerification()
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+        val request = sessions.get(viewModel.state.value.playSessionKey!!)!!
+        assertEquals("regular", request.source.id)
+        assertTrue(request.alternatives.none { it.manualVerification != null })
     }
 
     @Test

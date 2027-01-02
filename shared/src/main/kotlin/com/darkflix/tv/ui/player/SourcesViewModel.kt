@@ -70,6 +70,8 @@ data class SourcesUiState(
     val resolveError: String? = null,
     /** Session ready to play; consumed by the screen with [SourcesViewModel.onPlayHandled]. */
     val playSessionKey: String? = null,
+    /** A source that needs the viewer to complete its verification before resolving. */
+    val verificationSource: StreamSource? = null,
 ) {
     val allSources: List<StreamSource> get() = groups.flatMap { it.sources }
     val isEmpty: Boolean get() = !loadingTarget && targetError == null && !searching && groups.isEmpty()
@@ -160,7 +162,9 @@ class SourcesViewModel(
             _state.first { !it.searching || it.allSources.any(StreamSource::isPlayable) }
             withTimeoutOrNull(AUTO_WAIT_MS) { _state.first { !it.searching } }
             val ranked = SourceRanking.rank(
-                _state.value.allSources.filter { it.isPlayable && supports(it) },
+                _state.value.allSources.filter {
+                    it.isPlayable && it.manualVerification == null && supports(it)
+                },
                 preferredLanguage(),
                 memory::score,
                 memory::height,
@@ -224,12 +228,13 @@ class SourcesViewModel(
         alternatives: List<StreamSource>,
         auto: Boolean,
     ) {
+        val playableAlternatives = alternatives.filter { it.manualVerification == null }
         val request = PlaybackRequest(
             media = target.media,
             season = target.season,
             episode = target.episode,
             source = source,
-            alternatives = alternatives,
+            alternatives = playableAlternatives,
             startPositionMs = _state.value.startPositionMs,
             auto = auto,
         )
@@ -248,7 +253,12 @@ class SourcesViewModel(
         val target = current.target ?: return
         if (current.resolvingKey != null) return
         val own = current.groups.firstOrNull { it.providerId == providerId } ?: return
-        val candidates = SourcePick.order(own.sources, pickPreference(), memory::score, memory::height)
+        val candidates = SourcePick.order(
+            own.sources.filter { it.manualVerification == null },
+            pickPreference(),
+            memory::score,
+            memory::height,
+        )
         if (candidates.isEmpty()) return
         _state.update { it.copy(resolvingKey = autoKey(providerId), resolveError = null) }
         resolveJob = viewModelScope.launch {
@@ -292,8 +302,52 @@ class SourcesViewModel(
     /** Resolves [source] and opens a playback session with every other source as alternatives. */
     fun select(source: StreamSource) {
         val current = _state.value
-        val target = current.target ?: return
-        if (current.resolvingKey != null || !source.isPlayable) return
+        if (current.target == null || current.resolvingKey != null || !source.isPlayable) return
+        if (source.manualVerification != null) {
+            _state.update { it.copy(verificationSource = source, resolveError = null) }
+            return
+        }
+        resolveAndPlay(source)
+    }
+
+    fun resolveAfterVerification(token: String) {
+        val source = _state.value.verificationSource ?: return
+        if (token.isBlank() || _state.value.resolvingKey != null) return
+        _state.update { it.copy(verificationSource = null, resolvingKey = source.key, resolveError = null) }
+        resolveJob = viewModelScope.launch {
+            when (val resolved = providerManager.resolveAfterVerification(source, token)) {
+                is ProviderResult.Success -> {
+                    val target = _state.value.target ?: return@launch
+                    openSession(
+                        target,
+                        resolved.value,
+                        _state.value.allSources.filter { it.isPlayable && !it.sameAs(source) },
+                        auto = false,
+                    )
+                }
+                is ProviderResult.Failure -> _state.update {
+                    it.copy(
+                        resolvingKey = null,
+                        verificationSource = source,
+                        resolveError = AppStrings.get(Texts.provider_failure, source.label, resolved.error.message),
+                    )
+                }
+                ProviderResult.Unsupported -> _state.update {
+                    it.copy(
+                        resolvingKey = null,
+                        verificationSource = source,
+                        resolveError = AppStrings.get(Texts.source_not_supported, source.label),
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelVerification() = _state.update { it.copy(verificationSource = null, resolveError = null) }
+
+    private fun resolveAndPlay(source: StreamSource) {
+        val target = _state.value.target ?: return
+        if (_state.value.resolvingKey != null) return
         _state.update { it.copy(resolvingKey = source.key, resolveError = null) }
         resolveJob = viewModelScope.launch {
             when (val resolved = providerManager.resolve(source)) {
@@ -325,7 +379,12 @@ class SourcesViewModel(
         providerManager.streams(target.media, target.season, target.episode).collect { progress ->
             val preference = pickPreference()
             val groups = SourceRanking.groupByProvider(progress.sources, language, memory::score, memory::height).map { (providerId, sources) ->
-                val pickable = SourcePick.order(sources, preference, memory::score, memory::height)
+                val pickable = SourcePick.order(
+                    sources.filter { it.manualVerification == null },
+                    preference,
+                    memory::score,
+                    memory::height,
+                )
                 SourceGroup(
                     providerId = providerId,
                     providerName = providerName(providerId),

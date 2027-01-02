@@ -450,10 +450,33 @@ class ProviderManager(
                 ProviderError.NotConfigured(source.unavailabilityReason ?: AppStrings.get(Texts.source_unavailable)),
             )
         }
+        if (source.manualVerification != null) {
+            return ProviderResult.Failure(ProviderError.Unauthorized("Vérification manuelle requise."))
+        }
         if (source.resolverKey == null) return ProviderResult.Success(source)
         val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
         val resolver = provider as? ResolvableStreams ?: return ProviderResult.Success(source)
         return when (val result = call(provider, STREAM_TIMEOUT_MILLIS) { resolver.resolve(source) }) {
+            is ProviderResult.Success -> ProviderResult.Success(result.value.copy(unresolved = source))
+            else -> result
+        }
+    }
+
+    suspend fun resolveAfterVerification(
+        source: StreamSource,
+        verificationToken: String,
+    ): ProviderResult<StreamSource> {
+        if (!source.isPlayable || source.manualVerification == null || verificationToken.isBlank()) {
+            return ProviderResult.Failure(ProviderError.Unauthorized("Vérification manuelle requise."))
+        }
+        val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
+        val resolver = provider as? HumanVerifiedStreams
+            ?: return ProviderResult.Failure(ProviderError.Unknown())
+        return when (
+            val result = call(provider, STREAM_TIMEOUT_MILLIS) {
+                resolver.resolveAfterVerification(source, verificationToken)
+            }
+        ) {
             is ProviderResult.Success -> ProviderResult.Success(result.value.copy(unresolved = source))
             else -> result
         }

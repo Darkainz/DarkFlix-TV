@@ -531,6 +531,61 @@ class ProviderManagerTest {
     }
 
     @Test
+    fun `manual verification is required before a source can resolve and the original source is retained`() = runTest {
+        val source = StreamSource(
+            providerId = "verified",
+            id = "swiftflux-1",
+            label = "SwiftFlux",
+            url = "https://movix.example",
+            kind = StreamKind.PROGRESSIVE,
+            resolverKey = "swiftflux|movie|603|0|0|1",
+            manualVerification = ManualSourceVerification(
+                portalUrl = "https://movix.example",
+                siteKeyModuleUrl = "https://movix.example/assets/turnstileKeys-test.js",
+                action = "swiftflow",
+            ),
+        )
+        var resolveCalls = 0
+        var verifiedToken: String? = null
+        val provider = object : MediaProvider, ResolvableStreams, HumanVerifiedStreams {
+            override val info = ProviderInfo(
+                id = "verified",
+                displayName = "Verified",
+                capabilities = setOf(ProviderCapability.STREAMS),
+                supportedTypes = setOf(MediaType.MOVIE),
+            )
+
+            override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+                resolveCalls++
+                return ProviderResult.Success(source)
+            }
+
+            override suspend fun resolveAfterVerification(
+                source: StreamSource,
+                verificationToken: String,
+            ): ProviderResult<StreamSource> {
+                verifiedToken = verificationToken
+                return ProviderResult.Success(source.copy(url = "https://cdn.example/movie.mp4"))
+            }
+        }
+        val providerManager = manager(provider)
+
+        val automatic = providerManager.resolve(source)
+        assertTrue(automatic is ProviderResult.Failure)
+        assertTrue((automatic as ProviderResult.Failure).error is ProviderError.Unauthorized)
+        assertEquals(0, resolveCalls)
+
+        val missingToken = providerManager.resolveAfterVerification(source, "")
+        assertTrue(missingToken is ProviderResult.Failure)
+        assertEquals(0, resolveCalls)
+
+        val verified = providerManager.resolveAfterVerification(source, "viewer-token")
+        assertTrue(verified is ProviderResult.Success)
+        assertEquals("viewer-token", verifiedToken)
+        assertEquals(source, (verified as ProviderResult.Success).value.unresolved)
+    }
+
+    @Test
     fun `changing provider config does not reuse aggregate cache`() = runTest {
         val provider = FakeProvider(
             "jellyfin",
