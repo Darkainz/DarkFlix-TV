@@ -450,11 +450,46 @@ class ProviderManager(
                 ProviderError.NotConfigured(source.unavailabilityReason ?: AppStrings.get(Texts.source_unavailable)),
             )
         }
+        if (source.manualVerification != null) {
+            return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        }
         if (source.resolverKey == null) return ProviderResult.Success(source)
         val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
         val resolver = provider as? ResolvableStreams ?: return ProviderResult.Success(source)
         return when (val result = call(provider, STREAM_TIMEOUT_MILLIS) { resolver.resolve(source) }) {
             is ProviderResult.Success -> ProviderResult.Success(result.value.copy(unresolved = source))
+            else -> result
+        }
+    }
+
+    /** [source] ready to be shown to the viewer for its check. */
+    suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> {
+        val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
+        val verifier = provider as? HumanVerifiedStreams ?: return ProviderResult.Unsupported
+        return withContext(workContext) { call(provider, STREAM_TIMEOUT_MILLIS) { verifier.prepareVerification(source) } }
+    }
+
+    /** The playable form of [source], once the viewer has passed its check. */
+    suspend fun resolveAfterVerification(
+        source: StreamSource,
+        verificationToken: String,
+    ): ProviderResult<StreamSource> {
+        if (!source.isPlayable || source.manualVerification == null || verificationToken.isBlank()) {
+            return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        }
+        val provider = provider(source.providerId) ?: return ProviderResult.Failure(ProviderError.NotFound())
+        val resolver = provider as? HumanVerifiedStreams
+            ?: return ProviderResult.Failure(ProviderError.Unknown())
+        return when (
+            val result = call(provider, STREAM_TIMEOUT_MILLIS) {
+                resolver.resolveAfterVerification(source, verificationToken)
+            }
+        ) {
+            // No way back to [source]: renewing the link would need another check, which only the viewer can
+            // pass. The link obtained is played as it is, and played again as it is when it is returned to.
+            is ProviderResult.Success -> ProviderResult.Success(
+                result.value.copy(resolverKey = null, manualVerification = null, unresolved = null),
+            )
             else -> result
         }
     }

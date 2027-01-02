@@ -364,8 +364,8 @@ class DesktopPlayerViewModel(
     }
 
     companion object {
-        /** Media Foundation reads no DASH. */
-        fun canPlay(source: StreamSource): Boolean = source.kind != StreamKind.DASH
+        /** Media Foundation reads no DASH, and this app has no screen for a check the viewer must pass. */
+        fun canPlay(source: StreamSource): Boolean = source.kind != StreamKind.DASH && source.manualVerification == null
 
         private const val JELLYFIN_ID = "jellyfin"
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"

@@ -17,10 +17,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -222,6 +225,94 @@ class SourcesViewModelTest {
         viewModel.selectProviderAuto("a")
         advanceUntilIdle()
         assertEquals("hls", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
+    }
+
+    private fun TestScope.picker(vararg providers: FakeStreamProvider, sessions: PlaybackSessionStore = PlaybackSessionStore()): SourcesViewModel {
+        val library = LibraryRepository(FakeLibraryDao())
+        launch { library.remember(movie) }
+        runCurrent()
+        return SourcesViewModel(movie.id, null, null, managerOf(*providers), library, sessions, preferredLanguage = { "fr" })
+    }
+
+    @Test
+    fun `manual verification opens on selection but is excluded from automatic playback and alternatives`() = runTest(dispatcher) {
+        val manual = source("a", "manual", quality = "1080p").behindCheck()
+        val regular = source("a", "regular", quality = "720p").copy(resolverKey = null)
+        val sessions = PlaybackSessionStore()
+        val viewModel = picker(FakeStreamProvider("a", streamsFor = { listOf(manual, regular) }), sessions = sessions)
+        advanceUntilIdle()
+
+        assertEquals("regular", viewModel.state.value.groups.single().auto?.id)
+        viewModel.select(manual)
+        // Looking up what the check needs takes a moment, and can be cancelled like any preparation.
+        assertEquals(manual.key, viewModel.state.value.resolvingKey)
+        advanceUntilIdle()
+        val asked = viewModel.state.value.verificationSource
+        assertEquals("manual", asked?.id)
+        assertEquals("https://portal.example/key.js", asked?.manualVerification?.siteKeyModuleUrl)
+        assertNull(viewModel.state.value.resolvingKey)
+        assertNull(viewModel.state.value.playSessionKey)
+        viewModel.cancelVerification()
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+        val request = sessions.get(viewModel.state.value.playSessionKey!!)!!
+        assertEquals("regular", request.source.id)
+        assertTrue(request.alternatives.none { it.manualVerification != null })
+    }
+
+    @Test
+    fun `a check that cannot be prepared is reported, and a refused one is offered again`() = runTest(dispatcher) {
+        val closed = source("a", "closed").behindCheck()
+        val open = source("a", "open").behindCheck()
+        val sessions = PlaybackSessionStore()
+        val viewModel = picker(
+            FakeStreamProvider("a", failResolve = setOf("closed"), streamsFor = { listOf(closed, open) }),
+            sessions = sessions,
+        )
+        advanceUntilIdle()
+
+        viewModel.select(closed)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.verificationSource)
+        assertNull(viewModel.state.value.resolvingKey)
+        assertTrue(viewModel.state.value.resolveError.orEmpty().contains("Portail injoignable."))
+
+        viewModel.select(open)
+        advanceUntilIdle()
+        viewModel.resolveAfterVerification("refused")
+        advanceUntilIdle()
+        assertEquals("open", viewModel.state.value.verificationSource?.id)
+        assertTrue(viewModel.state.value.resolveError.orEmpty().contains("Refusé."))
+
+        viewModel.retryVerification()
+        assertNull(viewModel.state.value.verificationSource)
+        advanceUntilIdle()
+        assertEquals("open", viewModel.state.value.verificationSource?.id)
+        assertNull(viewModel.state.value.resolveError)
+
+        viewModel.resolveAfterVerification("token")
+        advanceUntilIdle()
+        assertTrue(sessions.get(viewModel.state.value.playSessionKey!!)!!.source.url.endsWith("?verified"))
+    }
+
+    @Test
+    fun `automatic playback waits for a source that needs no check`() = runTest(dispatcher) {
+        val sessions = PlaybackSessionStore()
+        val viewModel = picker(
+            FakeStreamProvider("a", streamsFor = { listOf(source("a", "manual").behindCheck()) }),
+            // Longer than what the search is given once something can be played.
+            FakeStreamProvider("b", streamDelay = 10_000, streamsFor = { listOf(source("b", "late")) }),
+            sessions = sessions,
+        )
+        runCurrent()
+        assertEquals(1, viewModel.state.value.allSources.size)
+
+        viewModel.playAuto()
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.resolveError)
+        assertEquals("late", sessions.get(viewModel.state.value.playSessionKey!!)!!.source.id)
     }
 
     @Test

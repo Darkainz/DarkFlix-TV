@@ -96,7 +96,11 @@ fun SourcesScreen(
         onPlay(key)
     }
     BackHandler {
-        if (state.resolvingKey != null) viewModel.cancelResolve() else onBack()
+        when {
+            state.resolvingKey != null -> viewModel.cancelResolve()
+            state.verificationSource != null -> viewModel.cancelVerification()
+            else -> onBack()
+        }
     }
 
     // Once the user has pressed a key, the focus is theirs: the end of the search no longer moves it.
@@ -137,6 +141,15 @@ fun SourcesScreen(
                 DarkFlixLoadingIndicator(label = stringResource(R.string.sources_preparing_cancel))
             }
         }
+        state.verificationSource?.let { source ->
+            ManualVerificationDialog(
+                source = source,
+                error = state.resolveError,
+                onVerified = viewModel::resolveAfterVerification,
+                onRetry = viewModel::retryVerification,
+                onDismiss = viewModel::cancelVerification,
+            )
+        }
     }
 }
 
@@ -152,10 +165,10 @@ private fun SourcesContent(
     val autoFocus = remember { FocusRequester() }
     // Not saveable on purpose: coming back from the player focuses it again.
     var initialFocusDone by remember { mutableStateOf(false) }
-    val hasPlayable = state.allSources.any { it.isPlayable }
+    val hasAutomaticSource = state.allSources.any { it.isReadyToPlay }
 
-    LaunchedEffect(hasPlayable) {
-        if (hasPlayable && !initialFocusDone && !userNavigated) {
+    LaunchedEffect(hasAutomaticSource) {
+        if (hasAutomaticSource && !initialFocusDone && !userNavigated) {
             initialFocusDone = runCatching { autoFocus.requestFocus() }.isSuccess
         }
     }
@@ -170,7 +183,7 @@ private fun SourcesContent(
             onResume = viewModel::setResume,
         )
     }
-    if (hasPlayable) {
+    if (hasAutomaticSource) {
         DarkFlixButton(
             text = stringResource(R.string.sources_autoplay),
             onClick = viewModel::playAuto,
@@ -255,7 +268,8 @@ internal fun ProviderCard(
         )
         val auto = group.auto
         val facts = if (auto == null) {
-            stringResource(R.string.source_none_usable)
+            val toVerify = group.sources.any { it.isPlayable && it.manualVerification != null }
+            stringResource(if (toVerify) R.string.source_verification_required else R.string.source_none_usable)
         } else {
             listOfNotNull(sourceSummary(auto).takeIf { it.isNotBlank() }, group.reason?.let { pickReasonText(it) })
                 .joinToString(" · ")
@@ -376,6 +390,13 @@ private fun SourceCard(
                 source.unavailabilityReason?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Mist)
                 }
+                if (source.manualVerification != null) {
+                    Text(
+                        text = stringResource(R.string.source_verification_required),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Mist,
+                    )
+                }
                 sourceMetadata(source).takeIf { it.isNotBlank() }?.let {
                     Text(
                         text = it,
@@ -393,6 +414,7 @@ private fun SourceCard(
                 Text(
                     text = when {
                         resolving -> stringResource(R.string.preparing)
+                        source.manualVerification != null -> stringResource(R.string.source_verify)
                         source.isPlayable -> stringResource(R.string.sources_play)
                         else -> stringResource(R.string.unavailable)
                     },
@@ -410,7 +432,7 @@ private fun sourceMetadata(source: StreamSource): String = listOfNotNull(
         ?.takeIf { sourceVersionBadge(it) == null }
         ?.let(PlaybackFormatting::languageLabel),
     source.qualityLabel?.trim()?.takeIf { it.isNotEmpty() },
-    Uri.parse(source.url).host?.takeIf { it.isNotBlank() },
+    Uri.parse(source.url).host?.takeIf { it.isNotBlank() && source.manualVerification == null },
 ).joinToString(" · ")
 
 internal fun sourceVersionBadge(language: String?): String? = when (language?.trim()?.uppercase(Locale.ROOT)) {

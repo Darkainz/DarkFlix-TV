@@ -455,7 +455,7 @@ object DownloadPlanner {
 
     /** Playable sources that can be stored and played offline. */
     fun candidates(sources: List<StreamSource>): List<StreamSource> = sources.filter {
-        it.isPlayable && it.kind in nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind)
+        it.isReadyToPlay && it.kind in nativeKinds && StreamMedia.isAllowedUrl(it.url, it.kind)
     }
 
     /**

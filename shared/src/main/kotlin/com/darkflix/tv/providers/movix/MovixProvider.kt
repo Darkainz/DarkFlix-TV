@@ -17,6 +17,8 @@ import com.darkflix.tv.provider.ProviderContext
 import com.darkflix.tv.provider.ProviderError
 import com.darkflix.tv.provider.ProviderInfo
 import com.darkflix.tv.provider.ProviderResult
+import com.darkflix.tv.provider.HumanVerifiedStreams
+import com.darkflix.tv.provider.ManualSourceVerification
 import com.darkflix.tv.provider.ResolvableStreams
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamRequest
@@ -41,13 +43,19 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 
 enum class MovixCatalog(val displayName: String) {
+    PURSTREAM("Bravo"),
     FSTREAM("FStream"),
     WIFLIX("Lynx"),
     CPASMAL("Cpasmal"),
@@ -58,6 +66,7 @@ enum class MovixCatalog(val displayName: String) {
     VODIX("Vodix"),
     MULTI("Multi"),
     SWIFTFLOW("SwiftFlow"),
+    IBDOV("Ibdov"),
 }
 
 data class MovixCatalogRoute(
@@ -71,7 +80,7 @@ data class MovixCatalogRoute(
 class MovixProvider internal constructor(
     private val context: ProviderContext,
     private val api: MovixApi,
-) : MediaProvider, ResolvableStreams {
+) : MediaProvider, ResolvableStreams, HumanVerifiedStreams {
     constructor(context: ProviderContext) : this(context, MovixApi(context))
 
     override val info = ProviderInfo(
@@ -136,8 +145,20 @@ class MovixProvider internal constructor(
         }
     }
 
-    override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> =
-        api.resolve(source)
+    override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+        if (source.manualVerification != null) {
+            return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        }
+        return api.resolve(source)
+    }
+
+    override suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> =
+        api.prepareVerification(source)
+
+    override suspend fun resolveAfterVerification(
+        source: StreamSource,
+        verificationToken: String,
+    ): ProviderResult<StreamSource> = api.resolveAfterVerification(source, verificationToken)
 
     private fun knownTmdbId(media: Media): Long? = sequenceOf(
         media.externalIds.tmdbId,
@@ -298,6 +319,7 @@ class MovixApi internal constructor(
         val stats = CatalogStats()
         val routeCatalogs = if (isMovie) {
             listOf(
+                MovixCatalog.PURSTREAM,
                 MovixCatalog.FSTREAM,
                 MovixCatalog.WIFLIX,
                 MovixCatalog.CPASMAL,
@@ -306,9 +328,11 @@ class MovixApi internal constructor(
                 MovixCatalog.VODIX,
                 MovixCatalog.MULTI,
                 MovixCatalog.SWIFTFLOW,
+                MovixCatalog.IBDOV,
             ) + if (imdbId != null) listOf(MovixCatalog.FRENCH_STREAM) else emptyList()
         } else if (season != null && episode != null) {
             listOf(
+                MovixCatalog.PURSTREAM,
                 MovixCatalog.FSTREAM,
                 MovixCatalog.WIFLIX,
                 MovixCatalog.CPASMAL,
@@ -332,7 +356,10 @@ class MovixApi internal constructor(
             episode = episode,
             stats = stats,
             catalogs = routeCatalogs,
-        ).flatMap { it.sources }.distinctBy { "${it.url}|${it.language.orEmpty()}" }
+        ).flatMap { it.sources }.distinctBy {
+            // These files have no address of their own yet: they all carry the portal's.
+            if (it.resolverKey?.startsWith("$SWIFTFLUX_PREFIX|") == true) it.id else "${it.url}|${it.language.orEmpty()}"
+        }
         val finalStats = stats.snapshot()
         if (found.isNotEmpty() || finalStats.successfulCalls.get() > 0) {
             ProviderResult.Success(found)
@@ -376,6 +403,8 @@ class MovixApi internal constructor(
         catalogs.map { catalog ->
             async {
                 val sources = when (catalog) {
+                    MovixCatalog.PURSTREAM ->
+                        purstream(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.FSTREAM ->
                         fstream(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.WIFLIX ->
@@ -394,6 +423,8 @@ class MovixApi internal constructor(
                     MovixCatalog.VODIX -> vodix(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.MULTI -> multi(base, tmdbId, isMovie, season, episode, stats)
                     MovixCatalog.SWIFTFLOW -> swiftFlow(base, tmdbId, isMovie, season, episode, stats)
+                    MovixCatalog.IBDOV ->
+                        if (isMovie) ibdov(base, tmdbId, stats) else emptyList()
                 }
                 MovixCatalogRoute(
                     catalog = catalog,
@@ -633,6 +664,45 @@ class MovixApi internal constructor(
             players("FStream", node?.get("languages"), episode)
         }
 
+    private suspend fun purstream(
+        base: String,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val path = if (isMovie) {
+            "/api/purstream/movie/$tmdbId/stream"
+        } else {
+            "/api/purstream/tv/$tmdbId/stream?season=$season&episode=$episode"
+        }
+        val payload = getJson(base, path, stats) ?: return emptyList()
+        return payload.array("sources").mapNotNull { node ->
+            val source = node as? JsonObject ?: return@mapNotNull null
+            val name = source.string("name").orEmpty()
+            val server = name.substringBefore('|').trim().takeIf { it.isNotEmpty() }
+            toSource(
+                "Bravo",
+                source.string("url"),
+                releaseQuality(name) ?: "Auto",
+                languageFromName(name),
+                server,
+                source.string("format"),
+            )
+        }
+    }
+
+    private suspend fun ibdov(
+        base: String,
+        tmdbId: Long,
+        stats: CatalogStats,
+    ): List<StreamSource> {
+        val payload = getJson(base, "/api/ibdov/movie/$tmdbId", stats) ?: return emptyList()
+        if (!payload.boolean("success")) return emptyList()
+        return players("Ibdov", payload["players"])
+    }
+
     private suspend fun wiflix(
         base: String,
         tmdbId: Long,
@@ -846,8 +916,8 @@ class MovixApi internal constructor(
     }
 
     /**
-     * SwiftFlow's own player page. The API also announces direct files, but their address is only given
-     * after the site's ad and captcha gate: they are left alone.
+     * SwiftFlow's own player page, and the direct files the API announces: their address is only given once
+     * the viewer has passed the site's check (see [swiftfluxSources]).
      */
     private suspend fun swiftFlow(
         base: String,
@@ -862,11 +932,202 @@ class MovixApi internal constructor(
         val payload = getJson(base, path, stats) ?: return emptyList()
         val languages = if (isMovie) payload.jsonObjectValue("players")
         else payload.jsonObjectValue("episodes")?.jsonObjectValue(episode.toString())
-        return languages?.entries?.flatMap { (language, players) ->
+        val playerSources = languages?.entries?.flatMap { (language, players) ->
             (players as? JsonArray)?.mapNotNull { node ->
                 toSource("SwiftFlow", (node as? JsonObject)?.string("url"), "Auto", language)
             }.orEmpty()
         }.orEmpty()
+        return playerSources + swiftfluxSources(payload, tmdbId, isMovie, season, episode)
+    }
+
+    private suspend fun swiftfluxSources(
+        payload: JsonObject,
+        tmdbId: Long,
+        isMovie: Boolean,
+        season: Int?,
+        episode: Int?,
+    ): List<StreamSource> {
+        val mp4 = payload.jsonObjectValue("mp4") ?: return emptyList()
+        if (!mp4.boolean("available")) return emptyList()
+        val entries = mp4.array("entries").mapNotNull { it as? JsonObject }
+        if (entries.isEmpty()) return emptyList()
+        val verification = manualVerification()
+        val kind = if (isMovie) "movie" else "tv"
+        return entries.mapNotNull { entry ->
+            val index = entry.integer("index") ?: return@mapNotNull null
+            val label = entry.string("label")?.takeIf { it.isNotBlank() } ?: "MP4"
+            StreamSource(
+                providerId = MovixProvider.PROVIDER_ID,
+                id = "movix:swiftflux:$kind:$tmdbId:${season ?: 0}:${episode ?: 0}:$index",
+                label = "Movix · SwiftFlux · $label",
+                url = verification?.portalUrl.orEmpty(),
+                kind = StreamKind.PROGRESSIVE,
+                qualityLabel = entry.string("quality"),
+                language = entry.string("language") ?: "VF",
+                resolverKey = listOf("swiftflux", kind, tmdbId, season ?: 0, episode ?: 0, index).joinToString("|"),
+                manualVerification = verification,
+                unavailabilityReason = if (verification == null) {
+                    AppStrings.get(Texts.movix_verification_unavailable)
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
+    private suspend fun manualVerification(): ManualSourceVerification? {
+        val configuredPortal = context.config(MovixProvider.PROVIDER_ID, MovixProvider.PORTAL_KEY)
+            ?.trim()?.takeIf { it.isNotEmpty() }
+        val portal = if (configuredPortal == null) MovixProvider.DEFAULT_PORTAL
+        else normalizeHttpsOrigin(configuredPortal) ?: return null
+        return ManualSourceVerification(portal, siteKeyModuleUrl = null, SWIFTFLUX_ACTION)
+    }
+
+    /**
+     * Finds the portal's key module: its name changes each time the site is published, so it is asked for when
+     * the viewer chooses the source. The search never waits for it.
+     */
+    suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> {
+        val verification = source.manualVerification
+            ?: return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        val moduleUrl = turnstileKeyModuleUrl(verification.portalUrl)
+            ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_verification_unavailable)))
+        val export = siteKeyExport(moduleUrl)
+            ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_verification_unavailable)))
+        return ProviderResult.Success(
+            source.copy(
+                manualVerification = verification.copy(siteKeyModuleUrl = moduleUrl, siteKeyExport = export),
+            ),
+        )
+    }
+
+    /**
+     * The name under which the key module exports the key of the visible check. The site's build shortens the
+     * names, differently each time; the field the key is read from, `siteKey`, keeps its own.
+     */
+    private suspend fun siteKeyExport(moduleUrl: String): String? {
+        val code = execute(
+            Request.Builder().url(moduleUrl).header("Accept", "application/javascript").build(),
+        )?.second
+        if (code != null) {
+            if (Regex("""\b$SITE_KEY_EXPORT\b""").containsMatchIn(code)) return SITE_KEY_EXPORT
+            val variable = Regex("""([\w$]+)\s*=\s*[\w$]+\.siteKey\b""").find(code)?.groupValues?.get(1)
+            val exports = Regex("""export\s*\{([^}]*)\}""").findAll(code).flatMap { it.groupValues[1].split(',') }
+            for (export in exports) {
+                val names = export.trim().split(Regex("""\s+as\s+"""))
+                if (names.first() == variable) return names.last()
+            }
+        }
+        AppLog.warn(TAG, "SwiftFlux verification key not found in its module")
+        return null
+    }
+
+    private suspend fun turnstileKeyModuleUrl(portal: String): String? {
+        val portalUrl = "$portal/".toHttpUrlOrNull() ?: return null
+        val page = execute(
+            Request.Builder().url(portalUrl).header("Accept", "text/html").build(),
+        )?.second ?: run {
+            AppLog.warn(TAG, "SwiftFlux verification portal unavailable host=${portalUrl.host}")
+            return null
+        }
+        val scripts = Regex("""(?:src|href)=["']([^"']*/assets/[^"']+\.js)["']""", RegexOption.IGNORE_CASE)
+            .findAll(page)
+            .mapNotNull { portalUrl.resolve(it.groupValues[1])?.takeIf { url -> url.isHttps && url.host == portalUrl.host } }
+            .distinct()
+            .take(MAX_TURNSTILE_ASSETS)
+        val modulePattern = Regex("""assets/turnstileKeys-[A-Za-z0-9_-]+\.js""", RegexOption.IGNORE_CASE)
+        for (script in scripts) {
+            val bundle = execute(
+                Request.Builder().url(script).header("Accept", "application/javascript").build(),
+            )?.second ?: continue
+            val modulePath = modulePattern.find(bundle)?.value ?: continue
+            val moduleUrl = portalUrl.resolve("/$modulePath") ?: continue
+            if (moduleUrl.isHttps && moduleUrl.host == portalUrl.host) return moduleUrl.toString()
+        }
+        AppLog.warn(TAG, "SwiftFlux verification key module unavailable for portal host=${portalUrl.host}")
+        return null
+    }
+
+    suspend fun resolveAfterVerification(
+        source: StreamSource,
+        verificationToken: String,
+    ): ProviderResult<StreamSource> {
+        val verification = source.manualVerification
+            ?: return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        if (verificationToken.isBlank()) {
+            return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        }
+        val parts = source.resolverKey?.split('|')
+            ?: return ProviderResult.Failure(ProviderError.Parsing())
+        if (parts.size != 6 || parts[0] != SWIFTFLUX_PREFIX) {
+            return ProviderResult.Failure(ProviderError.Parsing())
+        }
+        val kind = parts[1].takeIf { it == "movie" || it == "tv" }
+            ?: return ProviderResult.Failure(ProviderError.Parsing())
+        val tmdbId = parts[2].toLongOrNull()?.takeIf { it > 0 }
+            ?: return ProviderResult.Failure(ProviderError.Parsing())
+        val season = parts[3].toIntOrNull()?.takeIf { it > 0 }
+        val episode = parts[4].toIntOrNull()?.takeIf { it > 0 }
+        val index = parts[5].toIntOrNull()?.takeIf { it >= 0 }
+            ?: return ProviderResult.Failure(ProviderError.Parsing())
+        if (kind == "tv" && (season == null || episode == null)) {
+            return ProviderResult.Failure(ProviderError.Parsing())
+        }
+        val base = resolveApiBase()
+            ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_unreachable)))
+        val requestBody = buildJsonObject {
+            put("kind", kind)
+            put("tmdbId", tmdbId)
+            if (season != null) put("season", season)
+            if (episode != null) put("episode", episode)
+            put("index", index)
+            put("turnstileToken", verificationToken)
+            put("turnstileKind", "visible")
+        }.toString().toRequestBody(JSON_MEDIA_TYPE)
+        val request = Request.Builder()
+            .url("$base/api/swiftflow/mp4/resolve")
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("Origin", verification.portalUrl)
+            .header("Referer", "${verification.portalUrl}/")
+            .post(requestBody)
+            .build()
+        val response = executeResponse(request)
+            ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_unreachable)))
+        val (code, body) = response
+        if (code !in 200..299) {
+            return if (code == 400 || code == 403) {
+                ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_failed)))
+            } else {
+                ProviderResult.Failure(ProviderError.Http(code))
+            }
+        }
+        val result = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return ProviderResult.Failure(ProviderError.Parsing())
+        if (!result.boolean("success")) {
+            return ProviderResult.Failure(
+                ProviderError.NotFound(result.string("error") ?: AppStrings.get(Texts.movix_no_source)),
+            )
+        }
+        val resolved = toSource(
+            "SwiftFlux",
+            result.string("url"),
+            result.string("quality") ?: source.qualityLabel,
+            result.string("language") ?: source.language,
+            result.string("label") ?: source.label.substringAfterLast(" · "),
+            "MP4",
+        ) ?: return ProviderResult.Failure(ProviderError.Parsing())
+        return ProviderResult.Success(
+            resolved.copy(
+                id = source.id,
+                headers = mapOf(
+                    "Origin" to verification.portalUrl,
+                    "Referer" to "${verification.portalUrl}/",
+                ),
+                manualVerification = null,
+                resolverKey = null,
+            ),
+        )
     }
 
     /**
@@ -1195,7 +1456,7 @@ class MovixApi internal constructor(
         }?.second ?: "?"
 
     private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonPrimitive)?.let { it.content.takeIf { content -> content.isNotBlank() } }
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.integer(key: String): Int? = string(key)?.toIntOrNull()
     private fun JsonObject.boolean(key: String): Boolean =
@@ -1214,6 +1475,8 @@ class MovixApi internal constructor(
         val RELAY_HOSTS = mapOf("trakx.lol" to setOf("bysebuho.com"))
 
         const val TAG = "DarkFlixMovix"
+        const val SWIFTFLUX_PREFIX = "swiftflux"
+        const val SWIFTFLUX_ACTION = "swiftflow"
         const val DETAILS_TIMEOUT_MS = 4_000L
         const val LOOKUP_CALL_TIMEOUT_MS = 15_000L
         const val MAX_RELEASE_NAMES = 500
@@ -1224,6 +1487,9 @@ class MovixApi internal constructor(
         const val KISSKH_CALL_TIMEOUT_MS = 5_000L
         const val KISSKH_BUDGET_MS = 8_000L
         const val MAX_VODIX_SOURCES = 4
+        const val MAX_TURNSTILE_ASSETS = 12
+        const val SITE_KEY_EXPORT = "TURNSTILE_SITE_KEY"
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val VODIX_CODE = Regex("[A-Za-z0-9_-]{4,64}")
         val NAMED_QUALITIES = setOf("4K", "2K", "UHD", "FHD", "HD", "SD")
         const val MOVIX_ADDRESSES_URL = "https://movix.online/address.json"

@@ -70,6 +70,8 @@ data class SourcesUiState(
     val resolveError: String? = null,
     /** Session ready to play; consumed by the screen with [SourcesViewModel.onPlayHandled]. */
     val playSessionKey: String? = null,
+    /** A source that needs the viewer to complete its verification before resolving. */
+    val verificationSource: StreamSource? = null,
 ) {
     val allSources: List<StreamSource> get() = groups.flatMap { it.sources }
     val isEmpty: Boolean get() = !loadingTarget && targetError == null && !searching && groups.isEmpty()
@@ -157,10 +159,10 @@ class SourcesViewModel(
         if (current.resolvingKey != null) return
         _state.update { it.copy(resolvingKey = AUTO_KEY, resolveError = null) }
         resolveJob = viewModelScope.launch {
-            _state.first { !it.searching || it.allSources.any(StreamSource::isPlayable) }
+            _state.first { !it.searching || it.allSources.any { source -> source.isReadyToPlay && supports(source) } }
             withTimeoutOrNull(AUTO_WAIT_MS) { _state.first { !it.searching } }
             val ranked = SourceRanking.rank(
-                _state.value.allSources.filter { it.isPlayable && supports(it) },
+                _state.value.allSources.filter { it.isReadyToPlay && supports(it) },
                 preferredLanguage(),
                 memory::score,
                 memory::height,
@@ -229,7 +231,7 @@ class SourcesViewModel(
             season = target.season,
             episode = target.episode,
             source = source,
-            alternatives = alternatives,
+            alternatives = alternatives.filter { it.isReadyToPlay },
             startPositionMs = _state.value.startPositionMs,
             auto = auto,
         )
@@ -292,8 +294,80 @@ class SourcesViewModel(
     /** Resolves [source] and opens a playback session with every other source as alternatives. */
     fun select(source: StreamSource) {
         val current = _state.value
-        val target = current.target ?: return
-        if (current.resolvingKey != null || !source.isPlayable) return
+        if (current.target == null || current.resolvingKey != null || !source.isPlayable) return
+        if (source.manualVerification != null) {
+            prepareVerification(source)
+            return
+        }
+        resolveAndPlay(source)
+    }
+
+    /** Looks up what the check of [source] needs, then shows it to the viewer. */
+    private fun prepareVerification(source: StreamSource) {
+        _state.update { it.copy(verificationSource = null, resolvingKey = source.key, resolveError = null) }
+        resolveJob = viewModelScope.launch {
+            val prepared = providerManager.prepareVerification(source)
+            _state.update {
+                when (prepared) {
+                    is ProviderResult.Success -> it.copy(resolvingKey = null, verificationSource = prepared.value)
+                    is ProviderResult.Failure -> it.copy(
+                        resolvingKey = null,
+                        resolveError = AppStrings.get(Texts.provider_failure, source.label, prepared.error.message),
+                    )
+                    ProviderResult.Unsupported -> it.copy(
+                        resolvingKey = null,
+                        resolveError = AppStrings.get(Texts.source_not_supported, source.label),
+                    )
+                }
+            }
+        }
+    }
+
+    /** The check did not load or has expired: everything it needs is looked up again. */
+    fun retryVerification() {
+        if (_state.value.resolvingKey != null) return
+        _state.value.verificationSource?.let(::prepareVerification)
+    }
+
+    /** The viewer has passed the check: [token] is its proof, good for one link. */
+    fun resolveAfterVerification(token: String) {
+        val source = _state.value.verificationSource ?: return
+        if (token.isBlank() || _state.value.resolvingKey != null) return
+        _state.update { it.copy(verificationSource = null, resolvingKey = source.key, resolveError = null) }
+        resolveJob = viewModelScope.launch {
+            when (val resolved = providerManager.resolveAfterVerification(source, token)) {
+                is ProviderResult.Success -> {
+                    val target = _state.value.target ?: return@launch
+                    openSession(
+                        target,
+                        resolved.value,
+                        _state.value.allSources.filter { it.isPlayable && !it.sameAs(source) },
+                        auto = false,
+                    )
+                }
+                is ProviderResult.Failure -> _state.update {
+                    it.copy(
+                        resolvingKey = null,
+                        verificationSource = source,
+                        resolveError = AppStrings.get(Texts.provider_failure, source.label, resolved.error.message),
+                    )
+                }
+                ProviderResult.Unsupported -> _state.update {
+                    it.copy(
+                        resolvingKey = null,
+                        verificationSource = source,
+                        resolveError = AppStrings.get(Texts.source_not_supported, source.label),
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelVerification() = _state.update { it.copy(verificationSource = null, resolveError = null) }
+
+    private fun resolveAndPlay(source: StreamSource) {
+        val target = _state.value.target ?: return
+        if (_state.value.resolvingKey != null) return
         _state.update { it.copy(resolvingKey = source.key, resolveError = null) }
         resolveJob = viewModelScope.launch {
             when (val resolved = providerManager.resolve(source)) {

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.Executors
@@ -528,6 +529,66 @@ class ProviderManagerTest {
         val source = StreamSource("a", "1", "Direct", "https://x/a.mp4", StreamKind.PROGRESSIVE)
         val result = manager(FakeProvider("a")).resolve(source)
         assertEquals(source, (result as ProviderResult.Success).value)
+    }
+
+    @Test
+    fun `manual verification is required before a source can resolve, and its link then stands on its own`() = runTest {
+        val source = StreamSource(
+            providerId = "verified",
+            id = "swiftflux-1",
+            label = "SwiftFlux",
+            url = "https://movix.example",
+            kind = StreamKind.PROGRESSIVE,
+            resolverKey = "swiftflux|movie|603|0|0|1",
+            manualVerification = ManualSourceVerification(
+                portalUrl = "https://movix.example",
+                siteKeyModuleUrl = "https://movix.example/assets/turnstileKeys-test.js",
+                action = "swiftflow",
+            ),
+        )
+        var resolveCalls = 0
+        var verifiedToken: String? = null
+        val provider = object : MediaProvider, ResolvableStreams, HumanVerifiedStreams {
+            override val info = ProviderInfo(
+                id = "verified",
+                displayName = "Verified",
+                capabilities = setOf(ProviderCapability.STREAMS),
+                supportedTypes = setOf(MediaType.MOVIE),
+            )
+
+            override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
+                resolveCalls++
+                return ProviderResult.Success(source)
+            }
+
+            override suspend fun resolveAfterVerification(
+                source: StreamSource,
+                verificationToken: String,
+            ): ProviderResult<StreamSource> {
+                verifiedToken = verificationToken
+                return ProviderResult.Success(source.copy(url = "https://cdn.example/movie.mp4"))
+            }
+        }
+        val providerManager = manager(provider)
+
+        val automatic = providerManager.resolve(source)
+        assertTrue(automatic is ProviderResult.Failure)
+        assertTrue((automatic as ProviderResult.Failure).error is ProviderError.Unauthorized)
+        assertEquals(0, resolveCalls)
+
+        val missingToken = providerManager.resolveAfterVerification(source, "")
+        assertTrue(missingToken is ProviderResult.Failure)
+        assertEquals(0, resolveCalls)
+
+        val verified = providerManager.resolveAfterVerification(source, "viewer-token")
+        assertTrue(verified is ProviderResult.Success)
+        assertEquals("viewer-token", verifiedToken)
+        // Asking the provider again would need another check: the link obtained is the source from now on.
+        val playable = (verified as ProviderResult.Success).value
+        assertEquals("https://cdn.example/movie.mp4", playable.url)
+        assertNull(playable.unresolved)
+        assertNull(playable.manualVerification)
+        assertEquals(playable, (providerManager.resolve(playable) as ProviderResult.Success).value)
     }
 
     @Test

@@ -145,6 +145,8 @@ data class StreamSource(
     val headers: Map<String, String> = emptyMap(),
     /** Opaque value a provider can use to resolve the final URL lazily (see [ResolvableStreams]). */
     val resolverKey: String? = null,
+    /** A human-completed challenge required before the provider can resolve this source. */
+    val manualVerification: ManualSourceVerification? = null,
     /** A visible reason when this route exists but cannot serve the current title or identifiers. */
     val unavailabilityReason: String? = null,
     /** Extra host roots permitted for this embed; empty pins navigation to the source URL host. */
@@ -153,7 +155,19 @@ data class StreamSource(
     val unresolved: StreamSource? = null,
 ) {
     val isPlayable: Boolean get() = url.isNotBlank() && unavailabilityReason.isNullOrBlank()
+
+    /** Playable without asking the viewer anything first: the only sources the app may pick by itself. */
+    val isReadyToPlay: Boolean get() = isPlayable && manualVerification == null
 }
+
+data class ManualSourceVerification(
+    val portalUrl: String,
+    /** The site's key module, looked up once the viewer has chosen the source: null in a list of sources. */
+    val siteKeyModuleUrl: String?,
+    val action: String,
+    /** The name under which that module exports the key. */
+    val siteKeyExport: String = "TURNSTILE_SITE_KEY",
+)
 
 enum class StreamKind { HLS, DASH, PROGRESSIVE, WEB_EMBED }
 
@@ -170,4 +184,15 @@ data class SubtitleTrack(
  */
 interface ResolvableStreams {
     suspend fun resolve(source: StreamSource): ProviderResult<StreamSource>
+}
+
+/** Optional second step for sources whose access must be verified by the viewer. */
+interface HumanVerifiedStreams {
+    /** [source] with everything its check needs, looked up when the viewer asks for it. */
+    suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> = ProviderResult.Success(source)
+
+    suspend fun resolveAfterVerification(
+        source: StreamSource,
+        verificationToken: String,
+    ): ProviderResult<StreamSource>
 }
