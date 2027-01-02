@@ -63,6 +63,18 @@ class SourcePanelTest {
     }
 
     @Test
+    fun `a source behind a check is listed with the reason, never picked`() {
+        val playing = source("a", "one", quality = "720p")
+        val manual = source("a", "two", quality = "1080p").behindCheck()
+
+        val group = groups(listOf(playing, manual), current = playing, providers = listOf("a")).single()
+
+        assertEquals("one", group.auto?.id)
+        assertEquals(listOf("one", "two"), group.entries.map { it.source.id })
+        assertEquals(listOf(null, AppStrings.get(Texts.source_verify_from_list)), group.entries.map { it.unavailable })
+    }
+
+    @Test
     fun `panel shows searching, empty and failed providers`() {
         val playing = source("a", "one")
         val closed = source("e", "closed").copy(unavailabilityReason = "Jeton manquant.")

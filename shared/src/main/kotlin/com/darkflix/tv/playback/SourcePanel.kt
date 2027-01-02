@@ -90,6 +90,8 @@ object PanelModel {
                 !source.isPlayable -> source.unavailabilityReason?.takeIf { it.isNotBlank() }
                     ?: AppStrings.get(Texts.source_unavailable)
                 !preference.supports(source) -> AppStrings.get(Texts.source_unsupported_here)
+                // The player has no screen for the check: the list of sources does.
+                source.manualVerification != null -> AppStrings.get(Texts.source_verify_from_list)
                 else -> null
             },
         )

@@ -21,7 +21,7 @@ enum class PickReason { ONLY, LANGUAGE, QUALITY, RELIABILITY, PLAYER, DEFAULT }
  */
 object SourcePick {
 
-    /** [sources] that can be played here, best first. */
+    /** [sources] that can be played here with nothing asked of the viewer, best first. */
     fun order(
         sources: List<StreamSource>,
         preference: PickPreference,
@@ -31,7 +31,7 @@ object SourcePick {
         val comparator = criteria(preference, memory, playedHeight)
             .map { it.second }
             .reduce { first, then -> first.then(then) }
-        return sources.filter { it.isPlayable && preference.supports(it) }.sortedWith(comparator)
+        return sources.filter { it.isReadyToPlay && preference.supports(it) }.sortedWith(comparator)
     }
 
     /** The first criterion separating the first source of [ordered] from the second. */

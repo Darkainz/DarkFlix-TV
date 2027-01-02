@@ -146,6 +146,7 @@ fun SourcesScreen(
                 source = source,
                 error = state.resolveError,
                 onVerified = viewModel::resolveAfterVerification,
+                onRetry = viewModel::retryVerification,
                 onDismiss = viewModel::cancelVerification,
             )
         }
@@ -164,9 +165,7 @@ private fun SourcesContent(
     val autoFocus = remember { FocusRequester() }
     // Not saveable on purpose: coming back from the player focuses it again.
     var initialFocusDone by remember { mutableStateOf(false) }
-    val hasAutomaticSource = state.allSources.any {
-        it.isPlayable && it.manualVerification == null
-    }
+    val hasAutomaticSource = state.allSources.any { it.isReadyToPlay }
 
     LaunchedEffect(hasAutomaticSource) {
         if (hasAutomaticSource && !initialFocusDone && !userNavigated) {
@@ -269,7 +268,8 @@ internal fun ProviderCard(
         )
         val auto = group.auto
         val facts = if (auto == null) {
-            stringResource(R.string.source_none_usable)
+            val toVerify = group.sources.any { it.isPlayable && it.manualVerification != null }
+            stringResource(if (toVerify) R.string.source_verification_required else R.string.source_none_usable)
         } else {
             listOfNotNull(sourceSummary(auto).takeIf { it.isNotBlank() }, group.reason?.let { pickReasonText(it) })
                 .joinToString(" · ")

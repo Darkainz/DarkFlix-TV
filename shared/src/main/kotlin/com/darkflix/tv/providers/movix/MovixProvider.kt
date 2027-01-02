@@ -146,10 +146,13 @@ class MovixProvider internal constructor(
 
     override suspend fun resolve(source: StreamSource): ProviderResult<StreamSource> {
         if (source.manualVerification != null) {
-            return ProviderResult.Failure(ProviderError.Unauthorized("Vérification humaine requise."))
+            return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
         }
         return api.resolve(source)
     }
+
+    override suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> =
+        api.prepareVerification(source)
 
     override suspend fun resolveAfterVerification(
         source: StreamSource,
@@ -199,10 +202,6 @@ class MovixApi internal constructor(
     private var apiBases: List<String> = emptyList()
 
     private val apiBaseLock = Any()
-    @Volatile
-    private var verificationPortal: String? = null
-    @Volatile
-    private var verificationModuleUrl: String? = null
 
     internal data class CatalogStats(
         val successfulCalls: java.util.concurrent.atomic.AtomicInteger =
@@ -356,7 +355,10 @@ class MovixApi internal constructor(
             episode = episode,
             stats = stats,
             catalogs = routeCatalogs,
-        ).flatMap { it.sources }.distinctBy { "${it.url}|${it.language.orEmpty()}" }
+        ).flatMap { it.sources }.distinctBy {
+            // These files have no address of their own yet: they all carry the portal's.
+            if (it.resolverKey?.startsWith("$SWIFTFLUX_PREFIX|") == true) it.id else "${it.url}|${it.language.orEmpty()}"
+        }
         val finalStats = stats.snapshot()
         if (found.isNotEmpty() || finalStats.successfulCalls.get() > 0) {
             ProviderResult.Success(found)
@@ -913,8 +915,8 @@ class MovixApi internal constructor(
     }
 
     /**
-     * SwiftFlow's own player page. The API also announces direct files, but their address is only given
-     * after the site's ad and captcha gate: they are left alone.
+     * SwiftFlow's own player page, and the direct files the API announces: their address is only given once
+     * the viewer has passed the site's check (see [swiftfluxSources]).
      */
     private suspend fun swiftFlow(
         base: String,
@@ -977,18 +979,19 @@ class MovixApi internal constructor(
             ?.trim()?.takeIf { it.isNotEmpty() }
         val portal = if (configuredPortal == null) MovixProvider.DEFAULT_PORTAL
         else normalizeHttpsOrigin(configuredPortal) ?: return null
-        if (verificationPortal == portal) {
-            return verificationModuleUrl?.let {
-                ManualSourceVerification(portal, it, SWIFTFLUX_ACTION)
-            }
-        }
+        return ManualSourceVerification(portal, siteKeyModuleUrl = null, SWIFTFLUX_ACTION)
+    }
 
-        val moduleUrl = turnstileKeyModuleUrl(portal) ?: return null
-        synchronized(apiBaseLock) {
-            verificationPortal = portal
-            verificationModuleUrl = moduleUrl
-        }
-        return ManualSourceVerification(portal, moduleUrl, SWIFTFLUX_ACTION)
+    /**
+     * Finds the portal's key module: its name changes each time the site is published, so it is asked for when
+     * the viewer chooses the source. The search never waits for it.
+     */
+    suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> {
+        val verification = source.manualVerification
+            ?: return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
+        val moduleUrl = turnstileKeyModuleUrl(verification.portalUrl)
+            ?: return ProviderResult.Failure(ProviderError.Network(AppStrings.get(Texts.movix_verification_unavailable)))
+        return ProviderResult.Success(source.copy(manualVerification = verification.copy(siteKeyModuleUrl = moduleUrl)))
     }
 
     private suspend fun turnstileKeyModuleUrl(portal: String): String? {
@@ -1022,9 +1025,9 @@ class MovixApi internal constructor(
         verificationToken: String,
     ): ProviderResult<StreamSource> {
         val verification = source.manualVerification
-            ?: return ProviderResult.Failure(ProviderError.Unauthorized("Vérification humaine requise."))
+            ?: return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
         if (verificationToken.isBlank()) {
-            return ProviderResult.Failure(ProviderError.Unauthorized("Jeton de vérification manquant."))
+            return ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_required)))
         }
         val parts = source.resolverKey?.split('|')
             ?: return ProviderResult.Failure(ProviderError.Parsing())
@@ -1066,7 +1069,7 @@ class MovixApi internal constructor(
         val (code, body) = response
         if (code !in 200..299) {
             return if (code == 400 || code == 403) {
-                ProviderResult.Failure(ProviderError.Unauthorized("La vérification a échoué ou a expiré."))
+                ProviderResult.Failure(ProviderError.Unauthorized(AppStrings.get(Texts.source_verification_failed)))
             } else {
                 ProviderResult.Failure(ProviderError.Http(code))
             }

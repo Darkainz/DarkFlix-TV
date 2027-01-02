@@ -155,11 +155,15 @@ data class StreamSource(
     val unresolved: StreamSource? = null,
 ) {
     val isPlayable: Boolean get() = url.isNotBlank() && unavailabilityReason.isNullOrBlank()
+
+    /** Playable without asking the viewer anything first: the only sources the app may pick by itself. */
+    val isReadyToPlay: Boolean get() = isPlayable && manualVerification == null
 }
 
 data class ManualSourceVerification(
     val portalUrl: String,
-    val siteKeyModuleUrl: String,
+    /** The site's key module, looked up once the viewer has chosen the source: null in a list of sources. */
+    val siteKeyModuleUrl: String?,
     val action: String,
 )
 
@@ -182,6 +186,9 @@ interface ResolvableStreams {
 
 /** Optional second step for sources whose access must be verified by the viewer. */
 interface HumanVerifiedStreams {
+    /** [source] with everything its check needs, looked up when the viewer asks for it. */
+    suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> = ProviderResult.Success(source)
+
     suspend fun resolveAfterVerification(
         source: StreamSource,
         verificationToken: String,

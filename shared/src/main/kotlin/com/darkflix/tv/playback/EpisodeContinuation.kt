@@ -11,6 +11,7 @@ import com.darkflix.tv.provider.ProviderResult
 import com.darkflix.tv.provider.StreamProgress
 import com.darkflix.tv.provider.StreamSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -83,7 +84,10 @@ class EpisodeContinuation(
             return null
         }
 
-        val streams = providerManager.streams(media, season, target)
+        // A source the viewer must pass a check for cannot follow on by itself.
+        val streams = providerManager.streams(media, season, target).map { step ->
+            step.copy(sources = step.sources.filter { it.manualVerification == null })
+        }
         var ready: ContinuationResult.Ready? = null
         if (current.auto) {
             searchSources(streams, current.source)?.let { (chosen, others) ->

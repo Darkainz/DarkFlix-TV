@@ -14,7 +14,9 @@ import com.darkflix.tv.domain.model.Media
 import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.ProviderRef
 import com.darkflix.tv.domain.model.Season
+import com.darkflix.tv.provider.HumanVerifiedStreams
 import com.darkflix.tv.provider.InMemoryProviderSettings
+import com.darkflix.tv.provider.ManualSourceVerification
 import com.darkflix.tv.provider.MediaProvider
 import com.darkflix.tv.provider.ProviderCapability
 import com.darkflix.tv.provider.ProviderError
@@ -36,7 +38,7 @@ class FakeStreamProvider(
     private val details: Media? = null,
     private val episodes: List<Episode> = emptyList(),
     private val failResolve: Set<String> = emptySet(),
-) : MediaProvider, ResolvableStreams {
+) : MediaProvider, ResolvableStreams, HumanVerifiedStreams {
     val streamRequests = mutableListOf<StreamRequest>()
     var episodesCalls = 0
 
@@ -67,7 +69,27 @@ class FakeStreamProvider(
         } else {
             ProviderResult.Success(source.copy(url = source.url + "?resolved", resolverKey = null))
         }
+
+    override suspend fun prepareVerification(source: StreamSource): ProviderResult<StreamSource> =
+        if (source.id in failResolve) {
+            ProviderResult.Failure(ProviderError.Network("Portail injoignable."))
+        } else {
+            ProviderResult.Success(
+                source.copy(manualVerification = source.manualVerification?.copy(siteKeyModuleUrl = "https://portal.example/key.js")),
+            )
+        }
+
+    override suspend fun resolveAfterVerification(source: StreamSource, verificationToken: String): ProviderResult<StreamSource> =
+        if (verificationToken == "refused") {
+            ProviderResult.Failure(ProviderError.Unauthorized("Refusé."))
+        } else {
+            ProviderResult.Success(source.copy(url = source.url + "?verified", resolverKey = null))
+        }
 }
+
+/** The same source, which the viewer must pass a check to play. */
+fun StreamSource.behindCheck() =
+    copy(manualVerification = ManualSourceVerification("https://portal.example", siteKeyModuleUrl = null, action = "test"))
 
 fun managerOf(vararg providers: MediaProvider) = ProviderManager(
     providers = providers.toList(),

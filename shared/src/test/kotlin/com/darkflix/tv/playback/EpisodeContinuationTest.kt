@@ -91,6 +91,29 @@ class EpisodeContinuationTest {
     }
 
     @Test
+    fun `an episode behind a check is neither tried nor kept as an alternative`() = runTest {
+        // As many as the tries allowed: each one tried would leave the playable source out.
+        val manual = (1..5).map { source("a", "manual-$it", language = "VF").behindCheck() }
+        val provider = FakeStreamProvider("a", streamsFor = { manual + source("a", "regular", language = "VOSTFR") })
+        for (auto in listOf(true, false)) {
+            val current = PlaybackRequest(
+                media = series("a"),
+                season = season(1, episodes = episodes),
+                episode = episode(1),
+                source = source("a", "x", language = "VF"),
+                auto = auto,
+            )
+
+            val result = EpisodeContinuation(managerOf(provider)).resolve(current, EpisodeDirection.NEXT)
+
+            assertTrue("auto=$auto result=$result", result is ContinuationResult.Ready)
+            val request = (result as ContinuationResult.Ready).request
+            assertEquals("regular", request.source.id)
+            assertEquals(emptyList<StreamSource>(), request.alternatives)
+        }
+    }
+
+    @Test
     fun `falls back to the next candidate when resolving fails`() = runTest {
         val provider = FakeStreamProvider(
             id = "a",

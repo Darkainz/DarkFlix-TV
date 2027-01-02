@@ -917,7 +917,8 @@ abstract class PlaybackController(
         val listed = mutableMapOf<String, StreamSource>()
         (listOf((pageOf(request) ?: request).source) + request.alternatives)
             .forEach { listed[it.key] = it.unresolved ?: it }
-        listed.putAll(foundSources)
+        // The link of a source the viewer has verified is kept: listed afresh, it would need another check.
+        listed.putAll(foundSources.filter { (key, found) -> found.manualVerification == null || key !in listed })
         return listed.values.toList()
     }
 

@@ -1051,9 +1051,11 @@ class MovixProviderTest {
             assertEquals("https://movix.ninja", source.url)
             assertEquals(StreamKind.PROGRESSIVE, source.kind)
             assertEquals("VF", source.language)
+            val prepared = (provider.prepareVerification(source) as ProviderResult.Success).value
+            assertEquals(source.id, prepared.id)
             assertEquals(
                 "https://movix.ninja/assets/turnstileKeys-test123.js",
-                source.manualVerification?.siteKeyModuleUrl,
+                prepared.manualVerification?.siteKeyModuleUrl,
             )
             assertTrue(provider.resolve(source) is ProviderResult.Failure)
             assertTrue(resolvedRequests.isEmpty())
@@ -1166,7 +1168,7 @@ class MovixProviderTest {
     }
 
     @Test
-    fun `SwiftFlux remains visible but unavailable when Turnstile cannot be loaded`() = runTest {
+    fun `SwiftFlux says its check is unavailable when Turnstile cannot be loaded`() = runTest {
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
@@ -1184,11 +1186,11 @@ class MovixProviderTest {
             val source = ((provider.streams(movieRequest()) as ProviderResult.Success).value)
                 .single { it.label.startsWith("Movix · SwiftFlux") }
 
-            assertFalse(source.isPlayable)
-            assertEquals(null, source.manualVerification)
+            val prepared = provider.prepareVerification(source)
+            assertTrue("result=$prepared", prepared is ProviderResult.Failure)
             assertEquals(
                 com.darkflix.tv.core.AppStrings.get(com.darkflix.tv.core.Texts.movix_verification_unavailable),
-                source.unavailabilityReason,
+                (prepared as ProviderResult.Failure).error.message,
             )
         } finally {
             server.shutdown()
@@ -1271,15 +1273,72 @@ class MovixProviderTest {
             }),
         )
 
-    private fun swiftfluxProvider(server: MockWebServer, portalAvailable: Boolean = true): MovixProvider {
+    /** A film with three direct files in the same language. */
+    private fun threeFilesServer() = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/swiftflow/movie/603" -> MockResponse().setBody(
+                    """{"players":{},"mp4":{"available":true,"entries":[
+                       {"index":0,"label":"1080p","quality":"1080p","language":"VF"},
+                       {"index":1,"label":"720p","quality":"720p","language":"VF"},
+                       {"index":2,"label":"480p","quality":"480p","language":"VF"}]}}""",
+                )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        start()
+    }
+
+    @Test
+    fun `SwiftFlux lists every file, several in one language included`() = runTest {
+        val server = threeFilesServer()
+        try {
+            val found = (swiftfluxProvider(server).streams(movieRequest()) as ProviderResult.Success).value
+
+            assertEquals(listOf("1080p", "720p", "480p"), found.map { it.qualityLabel })
+            assertEquals(3, found.map { it.key }.toSet().size)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `the portal is only asked once a SwiftFlux source is chosen, and again each time`() = runTest {
+        val server = threeFilesServer()
+        try {
+            val portalRequests = CopyOnWriteArrayList<String>()
+            var module = "turnstileKeys-old"
+            val provider = swiftfluxProvider(server, portalRequests = portalRequests, module = { module })
+
+            val source = (provider.streams(movieRequest()) as ProviderResult.Success).value.first()
+            assertEquals(emptyList<String>(), portalRequests.toList())
+
+            suspend fun keyModule() =
+                (provider.prepareVerification(source) as ProviderResult.Success).value.manualVerification?.siteKeyModuleUrl
+            assertEquals("https://movix.ninja/assets/turnstileKeys-old.js", keyModule())
+            // The site was published again: its files have new names.
+            module = "turnstileKeys-new"
+            assertEquals("https://movix.ninja/assets/turnstileKeys-new.js", keyModule())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    private fun swiftfluxProvider(
+        server: MockWebServer,
+        portalAvailable: Boolean = true,
+        portalRequests: MutableList<String> = mutableListOf(),
+        module: () -> String = { "turnstileKeys-test123" },
+    ): MovixProvider {
         val httpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             if (request.url.host != "movix.ninja") {
                 chain.proceed(request)
             } else {
+                portalRequests += request.url.encodedPath
                 val body = if (!portalAvailable) "" else when (request.url.encodedPath) {
                     "/" -> """<html><script src="/assets/app-test.js"></script></html>"""
-                    "/assets/app-test.js" -> """import "./assets/turnstileKeys-test123.js";"""
+                    "/assets/app-test.js" -> """import "./assets/${module()}.js";"""
                     else -> ""
                 }
                 Response.Builder()

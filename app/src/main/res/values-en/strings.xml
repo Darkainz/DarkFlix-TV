@@ -222,6 +222,8 @@
     <string name="source_verification_title">Verification required</string>
     <string name="source_verification_message">Complete the security check to play %1$s.</string>
     <string name="source_verification_widget_error">The security check could not load or expired. Try again.</string>
+    <string name="source_verification_failed">The verification failed or expired.</string>
+    <string name="source_verify_from_list">Verification required: open it from the source list.</string>
     <string name="movix_verification_unavailable">The verification required for this source is unavailable.</string>
     <string name="source_show_players">Show all players</string>
     <string name="source_hide_players">Hide players</string>

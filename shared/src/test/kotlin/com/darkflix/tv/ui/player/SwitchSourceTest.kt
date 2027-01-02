@@ -18,6 +18,7 @@ import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlaybackSessionStore
 import com.darkflix.tv.playback.PlayerPreferences
 import com.darkflix.tv.playback.SourceMemory
+import com.darkflix.tv.playback.behindCheck
 import com.darkflix.tv.playback.episode
 import com.darkflix.tv.playback.season
 import com.darkflix.tv.playback.series
@@ -257,6 +258,43 @@ class SwitchSourceTest {
         assertEquals("one", controller.playing())
         assertEquals(50_000L, controller.loaded.last().second)
         assertEquals("two", controller.state.value.previousSource?.id)
+    }
+
+    @Test
+    fun `a source behind a check is never picked by the player`() = play(
+        request(first, emptyList()),
+        FakeStreamProvider("a", streamsFor = { listOf(first, source("a", "manual", quality = "1080p").behindCheck()) }),
+    ) { controller ->
+        controller.loadSources()
+        settle()
+
+        assertEquals(emptyList<String>(), controller.state.value.request!!.alternatives.map { it.id })
+        assertEquals("one", controller.state.value.sourceGroups.single().auto?.id)
+        controller.fail()
+        runCurrent()
+        assertEquals("one", controller.playing())
+    }
+
+    @Test
+    fun `a source the viewer has verified can be returned to`() {
+        val listed = source("a", "manual").behindCheck()
+        val verified = listed.copy(url = "https://a.example/verified.mp4", resolverKey = null, manualVerification = null)
+        play(request(verified, listOf(second)), FakeStreamProvider("a", streamsFor = { listOf(listed, second) })) { controller ->
+            controller.loadSources()
+            settle()
+            controller.switchSource(second)
+            runCurrent()
+            assertEquals("two", controller.playing())
+            // The search lists it as it was: the link the viewer obtained is the one offered.
+            val entry = controller.state.value.sourceGroups.single().entries.single { it.source.id == "manual" }
+            assertNull(entry.unavailable)
+
+            controller.switchBack()
+            runCurrent()
+
+            assertEquals(verified.url, controller.loaded.last().first.url)
+            assertNull(controller.state.value.notice)
+        }
     }
 
     @Test

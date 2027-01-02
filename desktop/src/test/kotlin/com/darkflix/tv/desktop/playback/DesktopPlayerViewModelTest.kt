@@ -15,6 +15,7 @@ import com.darkflix.tv.domain.model.MediaType
 import com.darkflix.tv.domain.model.Season
 import com.darkflix.tv.playback.PlaybackRequest
 import com.darkflix.tv.playback.PlayerPreferences
+import com.darkflix.tv.provider.ManualSourceVerification
 import com.darkflix.tv.provider.StreamKind
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.provider.SubtitleTrack
@@ -250,6 +251,15 @@ class DesktopPlayerViewModelTest {
             assertEquals(0.4f, engine.loudness, 0f)
             assertEquals(false, model.state.value.isMuted)
         }
+
+    @Test
+    fun `a source behind a check is not offered here`() {
+        val direct = StreamSource("a", "one", "A", "https://a.example/one.mp4", StreamKind.PROGRESSIVE)
+        val verification = ManualSourceVerification("https://portal.example", siteKeyModuleUrl = null, action = "test")
+
+        assertTrue(DesktopPlayerViewModel.canPlay(direct))
+        assertEquals(false, DesktopPlayerViewModel.canPlay(direct.copy(manualVerification = verification)))
+    }
 
     @Test
     fun `a DASH source releases the engine and fails`() =

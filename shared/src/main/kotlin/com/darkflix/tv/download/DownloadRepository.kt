@@ -245,7 +245,7 @@ class DownloadRepository(
 
         fun register(sources: List<StreamSource>) {
             for (source in sources) {
-                if (!source.isPlayable || !StreamMedia.isAllowedUrl(source.url, source.kind)) continue
+                if (!source.isReadyToPlay || !StreamMedia.isAllowedUrl(source.url, source.kind)) continue
                 if (source.kind == StreamKind.WEB_EMBED && source.resolverKey.isNullOrBlank()) {
                     // Captured through a temporary WebView by the platform bridge, never listed as a source.
                     if (embedCaptureBridge !== EmbedCaptureBridge.None) {
