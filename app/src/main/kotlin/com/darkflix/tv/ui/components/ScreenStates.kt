@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,29 +79,41 @@ fun RowSkeleton(
     }
 }
 
-/** Inline error for one block (a row, a season) with a focusable retry button. */
+/**
+ * Inline error for one block (a row, a season) with a focusable retry button, which goes below the message
+ * where both do not fit on one line.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InlineError(
     message: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    FlowRow(
         modifier = modifier
             .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
             .clip(DarkFlixShapes.Card)
             .background(Umbra)
             .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Warning, contentDescription = null, tint = Error, modifier = Modifier.size(22.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = BoneSoft,
-            modifier = Modifier.widthIn(max = 520.dp),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = Error, modifier = Modifier.size(22.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = BoneSoft,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .widthIn(max = 520.dp),
+            )
+        }
         DarkFlixButton(text = stringResource(R.string.retry), onClick = onRetry, icon = Icons.Filled.Refresh)
     }
 }

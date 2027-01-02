@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -42,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +86,7 @@ import com.darkflix.tv.ui.theme.OnEmber
 import com.darkflix.tv.ui.theme.Success
 import com.darkflix.tv.ui.theme.Umbra
 import com.darkflix.tv.ui.theme.Void
+import com.darkflix.tv.ui.theme.isTv
 
 /**
  * Top-level downloads tab: a compact list with one row per title, unfinished downloads first. A finished
@@ -433,7 +436,7 @@ private fun DownloadTitleBadges(title: DownloadTitle) {
 
 /** One opened title: banner, title-level actions and every download of it, episodes in order. */
 @Composable
-private fun DownloadTitleDetail(
+internal fun DownloadTitleDetail(
     title: DownloadTitle,
     speeds: Map<String, Long>,
     focus: FocusMemory,
@@ -448,150 +451,147 @@ private fun DownloadTitleDetail(
     onDeleteAll: () -> Unit,
 ) {
     val phone = LocalFormFactor.current == FormFactor.PHONE
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = DarkFlixSpacing.ScreenVertical),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            DarkFlixButton(
-                text = stringResource(R.string.back),
-                onClick = onBack,
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                modifier = Modifier.focusMemory(focus, "download-back"),
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = title.title,
-                    style = if (phone) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
-                    color = Bone,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = downloadTitleSummary(title, title.items.sumOf { speeds[it.id] ?: 0L }),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Mist,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                DownloadTitleBadges(title)
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
-                .height(if (phone) DETAIL_BANNER_PHONE_HEIGHT else DETAIL_BANNER_HEIGHT)
-                .clip(DarkFlixShapes.Card),
-        ) {
-            FallbackImage(
-                urls = title.bannerUrls,
-                contentDescription = title.title,
-                fallbackLabel = title.title,
-                modifier = Modifier.fillMaxSize(),
-            )
+    val tv = LocalFormFactor.current.isTv
+    val bannerHeight = when {
+        // A TV or a phone on its side: the episodes need the room.
+        LocalConfiguration.current.screenHeightDp < DETAIL_SHORT_SCREEN_DP -> DETAIL_BANNER_SHORT_HEIGHT
+        phone -> DETAIL_BANNER_PHONE_HEIGHT
+        else -> DETAIL_BANNER_HEIGHT
+    }
+    val header: @Composable () -> Unit = {
+        DownloadDetailHeader(
+            title = title,
+            speed = title.items.sumOf { speeds[it.id] ?: 0L },
+            focus = focus,
+            // By touch the page opens at its top; the remote starts on the first episode.
+            isDefault = !tv,
+            onBack = onBack,
+        )
+    }
+    // The banner and the actions scroll with the episodes: kept above them, they left no room on a short
+    // screen. The title stays in sight on a TV, where the focus scrolls the page as soon as it opens.
+    Column(Modifier.fillMaxSize()) {
+        if (tv) {
             Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0f to Void.copy(alpha = 0.9f),
-                            0.55f to Void.copy(alpha = 0.35f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-            )
-            DarkFlixBadge(
-                text = downloadKindLabel(title),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp),
-            )
-            val statusColors = titleStatusColors(title.status, title.allCompleted)
-            DarkFlixBadge(
-                text = downloadTitleStatusLabel(title),
-                containerColor = statusColors.container,
-                contentColor = statusColors.content,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp),
-            )
-            WatchProgressBar(
-                fraction = title.fraction,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(10.dp),
-            )
-            if (title.isSeries) {
-                Text(
-                    text = stringResource(R.string.downloads_episodes_progress, title.completedCount, title.items.size),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Bone,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp),
-                )
+                Modifier
+                    .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
+                    .padding(top = DarkFlixSpacing.ScreenVertical, bottom = 8.dp),
+            ) {
+                header()
             }
-        }
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (title.canPause) {
-                DarkFlixButton(
-                    text = stringResource(R.string.downloads_title_pause_all),
-                    onClick = onPauseAll,
-                    modifier = Modifier.focusMemory(focus, "download-pause-all"),
-                )
-            }
-            if (title.canResume) {
-                DarkFlixButton(
-                    text = stringResource(R.string.downloads_title_resume_all),
-                    onClick = onResumeAll,
-                    icon = Icons.Filled.PlayArrow,
-                    modifier = Modifier.focusMemory(focus, "download-resume-all"),
-                )
-            }
-            if (title.items.any { it.isFailed }) {
-                DarkFlixButton(
-                    text = stringResource(R.string.retry),
-                    onClick = { title.items.filter { it.isFailed }.forEach(onRetry) },
-                    icon = Icons.Filled.Refresh,
-                    modifier = Modifier.focusMemory(focus, "download-retry-all"),
-                )
-            }
-            DarkFlixButton(
-                text = stringResource(R.string.confirm_remove),
-                onClick = onDeleteAll,
-                icon = Icons.Filled.Delete,
-                modifier = Modifier.focusMemory(focus, "download-delete-all"),
-            )
         }
         LazyVerticalGrid(
             columns = if (phone) GridCells.Fixed(1) else GridCells.Fixed(2),
             contentPadding = PaddingValues(
-                horizontal = DarkFlixSpacing.ScreenHorizontal,
-                vertical = DarkFlixFocus.GridInset,
+                start = DarkFlixSpacing.ScreenHorizontal,
+                end = DarkFlixSpacing.ScreenHorizontal,
+                top = if (tv) 4.dp else DarkFlixSpacing.ScreenVertical,
+                bottom = DarkFlixFocus.GridInset,
             ),
             horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
+                .weight(1f)
                 .focusRestorer(),
         ) {
+            if (!tv) item(key = "detail:header", span = { GridItemSpan(maxLineSpan) }) { header() }
+            item(key = "detail:banner", span = { GridItemSpan(maxLineSpan) }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(bannerHeight)
+                        .clip(DarkFlixShapes.Card),
+                ) {
+                    FallbackImage(
+                        urls = title.bannerUrls,
+                        contentDescription = title.title,
+                        fallbackLabel = title.title,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0f to Void.copy(alpha = 0.9f),
+                                    0.55f to Void.copy(alpha = 0.35f),
+                                    1f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                    DarkFlixBadge(
+                        text = downloadKindLabel(title),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp),
+                    )
+                    val statusColors = titleStatusColors(title.status, title.allCompleted)
+                    DarkFlixBadge(
+                        text = downloadTitleStatusLabel(title),
+                        containerColor = statusColors.container,
+                        contentColor = statusColors.content,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                    )
+                    WatchProgressBar(
+                        fraction = title.fraction,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                    )
+                    if (title.isSeries) {
+                        Text(
+                            text = stringResource(R.string.downloads_episodes_progress, title.completedCount, title.items.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Bone,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(12.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "detail:actions", span = { GridItemSpan(maxLineSpan) }) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (title.canPause) {
+                        DarkFlixButton(
+                            text = stringResource(R.string.downloads_title_pause_all),
+                            onClick = onPauseAll,
+                            modifier = Modifier.focusMemory(focus, "download-pause-all"),
+                        )
+                    }
+                    if (title.canResume) {
+                        DarkFlixButton(
+                            text = stringResource(R.string.downloads_title_resume_all),
+                            onClick = onResumeAll,
+                            icon = Icons.Filled.PlayArrow,
+                            modifier = Modifier.focusMemory(focus, "download-resume-all"),
+                        )
+                    }
+                    if (title.items.any { it.isFailed }) {
+                        DarkFlixButton(
+                            text = stringResource(R.string.retry),
+                            onClick = { title.items.filter { it.isFailed }.forEach(onRetry) },
+                            icon = Icons.Filled.Refresh,
+                            modifier = Modifier.focusMemory(focus, "download-retry-all"),
+                        )
+                    }
+                    DarkFlixButton(
+                        text = stringResource(R.string.confirm_remove),
+                        onClick = onDeleteAll,
+                        icon = Icons.Filled.Delete,
+                        modifier = Modifier.focusMemory(focus, "download-delete-all"),
+                    )
+                }
+            }
             itemsIndexed(title.items, key = { _, item -> item.id }) { index, item ->
                 DownloadEpisodeCard(
                     item = item,
@@ -602,9 +602,50 @@ private fun DownloadTitleDetail(
                     onResume = { onResume(item) },
                     onRetry = { onRetry(item) },
                     onDelete = { onDelete(item) },
-                    modifier = Modifier.focusMemory(focus, "download-item:${item.id}", isDefault = index == 0),
+                    modifier = Modifier.focusMemory(focus, "download-item:${item.id}", isDefault = tv && index == 0),
                 )
             }
+        }
+    }
+}
+
+/** The way back, the title, its summary and its badges. */
+@Composable
+private fun DownloadDetailHeader(
+    title: DownloadTitle,
+    speed: Long,
+    focus: FocusMemory,
+    isDefault: Boolean,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DarkFlixButton(
+            text = stringResource(R.string.back),
+            onClick = onBack,
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            modifier = Modifier.focusMemory(focus, "download-back", isDefault = isDefault),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = title.title,
+                style = if (LocalFormFactor.current == FormFactor.PHONE) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                color = Bone,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = downloadTitleSummary(title, speed),
+                style = MaterialTheme.typography.labelMedium,
+                color = Mist,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            DownloadTitleBadges(title)
         }
     }
 }
@@ -902,6 +943,8 @@ private fun downloadDetailsLine(item: DownloadItem, speedBytesPerSecond: Long): 
 
 private val DETAIL_BANNER_HEIGHT = 200.dp
 private val DETAIL_BANNER_PHONE_HEIGHT = 140.dp
+private val DETAIL_BANNER_SHORT_HEIGHT = 112.dp
+private const val DETAIL_SHORT_SCREEN_DP = 600
 private val EPISODE_ART_WIDTH = 132.dp
 private val EPISODE_ART_HEIGHT = 74.dp
 private const val MAX_TITLE_BADGES = 2

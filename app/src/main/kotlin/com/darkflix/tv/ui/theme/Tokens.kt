@@ -59,6 +59,8 @@ object DarkFlixSpacing {
 /** Sizes of the recurring artwork formats. */
 object DarkFlixSizes {
     val PosterWidth: Dp @Composable @ReadOnlyComposable get() = byDevice(130.dp, 140.dp, 108.dp)
+    /** Narrowest poster of a grid, which then widens to fill its column: six columns on a TV, three on a phone. */
+    val GridPosterMinWidth: Dp @Composable @ReadOnlyComposable get() = byDevice(130.dp, 120.dp, 100.dp)
     val PosterHeight: Dp @Composable @ReadOnlyComposable get() = byDevice(171.dp, 184.dp, 142.dp)
     val LandscapeWidth: Dp @Composable @ReadOnlyComposable get() = byDevice(150.dp, 170.dp, 148.dp)
     val LandscapeHeight: Dp @Composable @ReadOnlyComposable get() = byDevice(85.dp, 96.dp, 84.dp)

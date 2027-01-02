@@ -102,9 +102,7 @@ class AppLanguageStore(context: Context) : StringLookup {
         val tag = state.value.tag ?: return base
         val current = ConfigurationCompat.getLocales(base.resources.configuration)[0]
         if (Build.VERSION.SDK_INT >= 33 && primaryTag(current?.toLanguageTag()) == tag) return base
-        val configuration = Configuration(base.resources.configuration)
-        configuration.setLocale(Locale.forLanguageTag(tag))
-        return base.createConfigurationContext(configuration)
+        return base.createConfigurationContext(languageOverride(tag))
     }
 
     /** The device languages, preferred first, unaffected by the app's own choice. */
@@ -171,4 +169,13 @@ class AppLanguageStore(context: Context) : StringLookup {
             activity.finish()
         }
     }
+}
+
+/**
+ * Overrides the language and nothing else. The activity handles rotations itself: a full copy of the
+ * configuration would pin the screen size, the orientation and the text size it was created with.
+ */
+internal fun languageOverride(tag: String): Configuration = Configuration().apply {
+    fontScale = 0f // Undefined; some versions start at 1, which would cancel the user's text size.
+    setLocale(Locale.forLanguageTag(tag))
 }

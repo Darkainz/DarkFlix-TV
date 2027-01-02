@@ -6,8 +6,9 @@ import com.darkflix.tv.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -96,31 +97,13 @@ fun LibraryScreen(
             color = Bone,
             modifier = Modifier.padding(horizontal = DarkFlixSpacing.ScreenHorizontal),
         )
-        Row(
-            modifier = Modifier
-                .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
-                .focusRestorer(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LibraryTab.entries.forEach { tab ->
-                DarkFlixChip(
-                    text = tab.label,
-                    selected = tab == state.tab,
-                    onClick = { viewModel.selectTab(tab) },
-                    modifier = Modifier.focusMemory(focus, "tab:${tab.name}", isDefault = tab == state.tab),
-                )
-            }
-            when (state.tab) {
-                LibraryTab.HISTORY -> if (state.history is UiState.Content) {
-                    DarkFlixButton(stringResource(R.string.settings_clear_history), onClick = { pendingConfirm = PendingConfirm.CLEAR_HISTORY }, icon = Icons.Filled.Delete)
-                }
-                LibraryTab.RECENT -> if (state.recentlyViewed is UiState.Content) {
-                    DarkFlixButton(stringResource(R.string.clear), onClick = { pendingConfirm = PendingConfirm.CLEAR_RECENT }, icon = Icons.Filled.Delete)
-                }
-                else -> Unit
-            }
-        }
+        LibraryTabs(
+            selected = state.tab,
+            onSelect = viewModel::selectTab,
+            focus = focus,
+            onClearHistory = { pendingConfirm = PendingConfirm.CLEAR_HISTORY }.takeIf { state.history is UiState.Content },
+            onClearRecent = { pendingConfirm = PendingConfirm.CLEAR_RECENT }.takeIf { state.recentlyViewed is UiState.Content },
+        )
         if (state.tab == LibraryTab.FAVORITES && state.favorites is UiState.Content) {
             Text(
                 text = stringResource(R.string.library_long_press_hint),
@@ -195,6 +178,44 @@ fun LibraryScreen(
     }
 }
 
+/** The tabs, then the clear action of the history ones; they wrap where the screen is too narrow for one line. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun LibraryTabs(
+    selected: LibraryTab,
+    onSelect: (LibraryTab) -> Unit,
+    focus: FocusMemory,
+    onClearHistory: (() -> Unit)?,
+    onClearRecent: (() -> Unit)?,
+) {
+    FlowRow(
+        modifier = Modifier
+            .padding(horizontal = DarkFlixSpacing.ScreenHorizontal)
+            .focusRestorer(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        LibraryTab.entries.forEach { tab ->
+            DarkFlixChip(
+                text = tab.label,
+                selected = tab == selected,
+                onClick = { onSelect(tab) },
+                modifier = Modifier.focusMemory(focus, "tab:${tab.name}", isDefault = tab == selected),
+            )
+        }
+        when (selected) {
+            LibraryTab.HISTORY -> if (onClearHistory != null) {
+                DarkFlixButton(stringResource(R.string.settings_clear_history), onClick = onClearHistory, icon = Icons.Filled.Delete)
+            }
+            LibraryTab.RECENT -> if (onClearRecent != null) {
+                DarkFlixButton(stringResource(R.string.clear), onClick = onClearRecent, icon = Icons.Filled.Delete)
+            }
+            else -> Unit
+        }
+    }
+}
+
 @Composable
 private fun MediaTab(
     focus: FocusMemory,
@@ -206,7 +227,7 @@ private fun MediaTab(
 ) {
     TabState(state, emptyMessage) { items ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(DarkFlixSizes.PosterWidth + 8.dp),
+            columns = GridCells.Adaptive(DarkFlixSizes.GridPosterMinWidth),
             contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixFocus.GridInset),
             horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
             verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
@@ -219,6 +240,7 @@ private fun MediaTab(
                     media = media,
                     onClick = { onOpen(media) },
                     onLongClick = onLongClick?.let { { it(media) } },
+                    width = null,
                     modifier = Modifier.focusMemory(focus, "$keyPrefix:${media.id}"),
                 )
             }
@@ -249,6 +271,7 @@ private fun ProgressTab(
                     media = item.media,
                     progress = item.progress,
                     onClick = { onOpen(item) },
+                    width = null,
                     modifier = Modifier.focusMemory(focus, "$keyPrefix:${item.media.id}"),
                 )
             }
