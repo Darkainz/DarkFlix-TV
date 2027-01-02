@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,6 +71,7 @@ internal fun ManualVerificationDialog(
     val currentOnVerified by rememberUpdatedState(onVerified)
     var widgetError by remember(spec) { mutableStateOf(false) }
     var widgetShown by remember(spec) { mutableStateOf(false) }
+    var onBack by remember { mutableStateOf(false) }
     val failed = widgetError || error != null
     val page = remember(spec) { VerificationPage() }
     val retryFocus = remember { FocusRequester() }
@@ -88,10 +91,17 @@ internal fun ManualVerificationDialog(
                 Text(it, color = DfxErrorText, style = MaterialTheme.typography.bodyMedium)
             }
             if (!failed) {
+                if (!LocalView.current.isInTouchMode) {
+                    Text(
+                        stringResource(R.string.source_verification_pointer_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Mist,
+                    )
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(WIDGET_HEIGHT).clip(RoundedCornerShape(12.dp)),
                     factory = { context ->
-                        WebView(context).apply {
+                        PointerWebView(context).apply {
                             page.webView = this
                             val bridge = VerificationBridge(
                                 onShown = { post { widgetShown = true } },
@@ -141,10 +151,17 @@ internal fun ManualVerificationDialog(
                         style = DarkFlixButtonStyle.Primary,
                     )
                 }
-                DarkFlixButton(text = stringResource(R.string.back), onClick = onDismiss)
+                DarkFlixButton(
+                    text = stringResource(R.string.back),
+                    onClick = onDismiss,
+                    modifier = Modifier.onFocusChanged { onBack = it.hasFocus },
+                )
             }
         }
         LaunchedEffect(failed) { if (failed) retryFocus.requestFocusSafely() }
+        // The page was not attached yet when it was made: the arrows reach it only from now on. A viewer who
+        // has gone to "Retour" in the meantime stays there.
+        LaunchedEffect(widgetShown) { if (widgetShown && !onBack) page.webView?.requestFocus() }
         // A page that hangs, or a WebView too old to read it, reports nothing by itself.
         LaunchedEffect(spec, failed) {
             if (failed) return@LaunchedEffect

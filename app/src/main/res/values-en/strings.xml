@@ -221,6 +221,7 @@
     <string name="source_verification_required">A human verification is required before playback.</string>
     <string name="source_verification_title">Verification required</string>
     <string name="source_verification_message">Complete the security check to play %1$s.</string>
+    <string name="source_verification_pointer_hint">Arrows: move the pointer · OK: press</string>
     <string name="source_verification_widget_error">The security check could not load or expired. Try again.</string>
     <string name="source_verification_failed">The verification failed or expired.</string>
     <string name="source_verify_from_list">Verification required: open it from the source list.</string>

@@ -222,6 +222,7 @@
     <string name="source_verification_required">Une vérification humaine est requise avant la lecture.</string>
     <string name="source_verification_title">Vérification requise</string>
     <string name="source_verification_message">Résolvez le contrôle de sécurité pour lire %1$s.</string>
+    <string name="source_verification_pointer_hint">Flèches : déplacer le pointeur · OK : appuyer</string>
     <string name="source_verification_widget_error">Le contrôle n’a pas pu charger ou a expiré. Réessayez.</string>
     <string name="source_verification_failed">La vérification a échoué ou a expiré.</string>
     <string name="source_verify_from_list">Vérification requise : à ouvrir depuis la liste des sources.</string>
