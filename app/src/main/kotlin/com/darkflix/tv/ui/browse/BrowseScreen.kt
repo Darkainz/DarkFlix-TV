@@ -74,7 +74,7 @@ fun BrowseScreen(
 private fun MediaGrid(items: List<Media>, focus: FocusMemory, onOpen: (Media) -> Unit) {
     LaunchedEffect(Unit) { focus.restore() }
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(DarkFlixSizes.PosterWidth + 8.dp),
+        columns = GridCells.Adaptive(DarkFlixSizes.GridPosterMinWidth),
         contentPadding = PaddingValues(horizontal = DarkFlixSpacing.ScreenHorizontal, vertical = DarkFlixFocus.GridInset),
         horizontalArrangement = Arrangement.spacedBy(DarkFlixSpacing.CardGap),
         verticalArrangement = Arrangement.spacedBy(DarkFlixSpacing.RowGap),
@@ -84,6 +84,7 @@ private fun MediaGrid(items: List<Media>, focus: FocusMemory, onOpen: (Media) ->
             MediaPosterCard(
                 media = media,
                 onClick = { onOpen(media) },
+                width = null,
                 modifier = Modifier.focusMemory(focus, media.id, isDefault = index == 0),
             )
         }

@@ -4,6 +4,7 @@ import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,7 @@ fun FallbackImage(
 /**
  * Portrait poster card (2:3) with the title and a short line below. [badges] are drawn on the artwork
  * (source names in search results, "Vu"...). The card reports focus so the home hero can follow it.
+ * Without a [width] the card fills its grid cell and keeps the 2:3 format.
  */
 @Composable
 fun MediaPosterCard(
@@ -95,16 +97,16 @@ fun MediaPosterCard(
     onLongClick: (() -> Unit)? = null,
     badges: List<String> = emptyList(),
     subtitle: String? = media.releaseYear?.let { "$it · ${media.badgeLabel}" } ?: media.badgeLabel,
-    width: Dp = DarkFlixSizes.PosterWidth,
+    width: Dp? = DarkFlixSizes.PosterWidth,
 ) {
     var focused by remember(media.id) { mutableStateOf(false) }
-    Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier.cardWidth(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DarkFlixCard(
             onClick = onClick,
             onLongClick = onLongClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(width * (DarkFlixSizes.PosterHeight / DarkFlixSizes.PosterWidth))
+                .artworkHeight(width?.let { it * (DarkFlixSizes.PosterHeight / DarkFlixSizes.PosterWidth) }, POSTER_RATIO)
                 .onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused) onFocused?.invoke()
@@ -151,7 +153,7 @@ fun MediaPosterCard(
 
 /**
  * Landscape card (16:9) for "Continuer à regarder": backdrop, progress bar and
- * "S2 E5 · 12 min restantes" under the title.
+ * "S2 E5 · 12 min restantes" under the title. Without a [width] the card fills its grid cell.
  */
 @Composable
 fun ContinueWatchingCard(
@@ -161,16 +163,16 @@ fun ContinueWatchingCard(
     modifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
-    width: Dp = DarkFlixSizes.LandscapeWidth,
+    width: Dp? = DarkFlixSizes.LandscapeWidth,
 ) {
     var focused by remember(media.id) { mutableStateOf(false) }
-    Column(modifier = modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier.cardWidth(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DarkFlixCard(
             onClick = onClick,
             onLongClick = onLongClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(width * (DarkFlixSizes.LandscapeHeight / DarkFlixSizes.LandscapeWidth))
+                .artworkHeight(width?.let { it * (DarkFlixSizes.LandscapeHeight / DarkFlixSizes.LandscapeWidth) }, LANDSCAPE_RATIO)
                 .onFocusChanged {
                     focused = it.isFocused
                     if (it.isFocused) onFocused?.invoke()
@@ -254,4 +256,16 @@ fun SeeAllCard(
     }
 }
 
+/**
+ * A fixed width in a row, the whole cell in a grid: a grid imposes its column width anyway. In a grid the
+ * focus also scrolls to the text below the artwork, which a short grid would cut off.
+ */
+private fun Modifier.cardWidth(width: Dp?): Modifier =
+    if (width != null) width(width) else fillMaxWidth().bringWholeIntoView()
+
+private fun Modifier.artworkHeight(height: Dp?, ratio: Float): Modifier =
+    if (height != null) height(height) else aspectRatio(ratio)
+
+private const val POSTER_RATIO = 2f / 3f
+private const val LANDSCAPE_RATIO = 16f / 9f
 private const val MAX_BADGES = 3

@@ -1,6 +1,18 @@
 package com.darkflix.tv.ui.components
 
 import androidx.compose.ui.platform.LocalConfiguration
+import com.darkflix.tv.ui.theme.isTv
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.res.stringResource
 import com.darkflix.tv.core.AppStrings
 import com.darkflix.tv.R
@@ -10,6 +22,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyListState
@@ -97,8 +113,59 @@ enum class TopLevelDestination(
     val shortLabel: String get() = AppStrings.get(shortLabelKey)
 }
 
-/** Narrower than a TV screen (960 dp), the tabs use their short names. */
-private const val FULL_TAB_LABELS_MIN_WIDTH_DP = 900
+/**
+ * What the top bar shows in the room it has. Search and Settings always keep theirs: the tabs are shortened,
+ * then tightened, then the app name goes, and past that the tabs scroll.
+ */
+internal enum class TopBarFit(val showName: Boolean, val fullLabels: Boolean, val gap: Dp, val tabPadding: Dp) {
+    FULL(showName = true, fullLabels = true, gap = 24.dp, tabPadding = 12.dp),
+    SHORT_LABELS(showName = true, fullLabels = false, gap = 24.dp, tabPadding = 12.dp),
+    SHORT_LABELS_TIGHT(showName = true, fullLabels = false, gap = 12.dp, tabPadding = 10.dp),
+    NO_NAME(showName = false, fullLabels = true, gap = 24.dp, tabPadding = 12.dp),
+    NO_NAME_TIGHT(showName = false, fullLabels = true, gap = 12.dp, tabPadding = 10.dp),
+    TIGHTEST(showName = false, fullLabels = false, gap = 12.dp, tabPadding = 10.dp),
+}
+
+/** The first [TopBarFit] that holds in [available], given the widths of the texts alone. */
+internal fun topBarFit(available: Dp, name: Dp, fullLabels: Dp, shortLabels: Dp, tabCount: Int): TopBarFit =
+    TopBarFit.entries.firstOrNull { fit ->
+        val logo = LOGO_SIZE + if (fit.showName) LOGO_GAP + name else 0.dp
+        val tabs = (if (fit.fullLabels) fullLabels else shortLabels) +
+            fit.tabPadding * 2 * tabCount + TAB_GAP * (tabCount - 1) + TAB_GAP * 2
+        logo + tabs + ACTION_SIZE * 2 + fit.gap * 3 <= available
+    } ?: TopBarFit.TIGHTEST
+
+private val LOGO_SIZE = 16.dp
+private val LOGO_GAP = 8.dp
+private val TAB_GAP = 4.dp
+private val ACTION_SIZE = 32.dp
+
+@Composable
+private fun rememberTopBarFit(): TopBarFit {
+    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    // The screen width counts the camera cutout and a side navigation bar, which the page avoids.
+    val available = LocalConfiguration.current.screenWidthDp.dp - DarkFlixSpacing.ScreenHorizontal * 2 -
+        insets.calculateStartPadding(direction) - insets.calculateEndPadding(direction)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val tabStyle = MaterialTheme.typography.labelMedium
+    val full = topBarTabs.map { it.label }
+    val short = topBarTabs.map { it.shortLabel }
+    return remember(available, density, tabStyle, full, short) {
+        fun width(text: String, style: TextStyle): Dp =
+            with(density) { measurer.measure(text, style, maxLines = 1, density = density).size.width.toDp() }
+        topBarFit(
+            available = available,
+            name = width(APP_NAME, DarkFlixLogoStyle),
+            fullLabels = full.fold(0.dp) { sum, label -> sum + width(label, tabStyle) },
+            shortLabels = short.fold(0.dp) { sum, label -> sum + width(label, tabStyle) },
+            tabCount = topBarTabs.size,
+        )
+    }
+}
+
+private const val APP_NAME = "DARKFLIX"
 
 private val topBarTabs = listOf(
     TopLevelDestination.HOME,
@@ -123,6 +190,15 @@ private fun TopBar(
     modifier: Modifier = Modifier,
 ) {
     val focusTarget = selected ?: TopLevelDestination.HOME
+    val fit = rememberTopBarFit()
+    val tabScroll = rememberScrollState()
+    var selectedCenter by remember { mutableIntStateOf(0) }
+    // Where the tabs do not all fit, the active one is brought into sight.
+    LaunchedEffect(selected, tabScroll.maxValue) {
+        if (tabScroll.maxValue in 1 until Int.MAX_VALUE) {
+            tabScroll.scrollTo(selectedCenter - tabScroll.viewportSize / 2)
+        }
+    }
 
     Row(
         modifier = modifier
@@ -135,35 +211,48 @@ private fun TopBar(
             .onFocusChanged { onFocusChanged(it.hasFocus) }
             .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(fit.gap),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Eclipse(Modifier.size(16.dp))
-            Text(text = "DARKFLIX", style = DarkFlixLogoStyle, color = Bone, maxLines = 1)
+            Eclipse(Modifier.size(LOGO_SIZE))
+            if (fit.showName) Text(text = APP_NAME, style = DarkFlixLogoStyle, color = Bone, maxLines = 1)
         }
 
-        Row(
-            modifier = Modifier
-                .clip(DarkFlixShapes.Pill)
-                .background(Glass08)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            topBarTabs.forEach { destination ->
-                TopBarTab(
-                    destination = destination,
-                    selected = destination == selected,
-                    onClick = { onSelect(destination) },
-                    modifier = if (destination == focusTarget) Modifier.focusRequester(selectedFocus) else Modifier,
-                )
+        // Takes what the logo and the two actions leave, never more.
+        Box(Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .clip(DarkFlixShapes.Pill)
+                    .background(Glass08)
+                    .horizontalScroll(tabScroll)
+                    .padding(TAB_GAP),
+                horizontalArrangement = Arrangement.spacedBy(TAB_GAP),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                topBarTabs.forEach { destination ->
+                    TopBarTab(
+                        label = if (fit.fullLabels) destination.label else destination.shortLabel,
+                        horizontalPadding = fit.tabPadding,
+                        selected = destination == selected,
+                        onClick = { onSelect(destination) },
+                        modifier = Modifier
+                            .then(if (destination == focusTarget) Modifier.focusRequester(selectedFocus) else Modifier)
+                            .then(
+                                if (destination == selected) {
+                                    Modifier.onPlaced {
+                                        selectedCenter = (it.positionInParent().x + it.size.width / 2f).toInt()
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
             }
         }
-
-        Spacer(Modifier.weight(1f))
 
         TopBarAction(
             destination = TopLevelDestination.SEARCH,
@@ -196,8 +285,8 @@ private fun PhoneTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Eclipse(Modifier.size(16.dp))
-            Text(text = "DARKFLIX", style = DarkFlixLogoStyle, color = Bone, maxLines = 1)
+            Eclipse(Modifier.size(LOGO_SIZE))
+            Text(text = APP_NAME, style = DarkFlixLogoStyle, color = Bone, maxLines = 1)
         }
         Spacer(Modifier.weight(1f))
         TopBarAction(
@@ -261,7 +350,8 @@ private fun PhoneBottomBar(
 
 @Composable
 private fun TopBarTab(
-    destination: TopLevelDestination,
+    label: String,
+    horizontalPadding: Dp,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -284,17 +374,12 @@ private fun TopBarTab(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = horizontalPadding)
                 .drawBehind { if (underline) drawTabUnderline(size.width) },
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                // A tablet held upright has no room for the long names next to the actions.
-                text = if (LocalConfiguration.current.screenWidthDp < FULL_TAB_LABELS_MIN_WIDTH_DP) {
-                    destination.shortLabel
-                } else {
-                    destination.label
-                },
+                text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
                     focused -> Void
@@ -319,7 +404,7 @@ private fun TopBarAction(
     DarkFlixCard(
         onClick = onClick,
         modifier = modifier
-            .size(32.dp)
+            .size(ACTION_SIZE)
             .onFocusChanged { focused = it.isFocused },
         shape = CircleShape,
         focusedScale = 1f,
@@ -362,7 +447,8 @@ private fun DrawScope.drawTabUnderline(width: Float) {
 /**
  * Top-level layout and Back order of the top-level screens: from the content, Back moves the focus up to
  * the active destination; from the bar it returns to the previous screen, and on Home it asks before
- * quitting. Entering the content group again restores the last focused item.
+ * quitting. Entering the content group again restores the last focused item. A touch screen has no focus to
+ * move: there Back goes straight to the previous screen, and on Home asks before quitting.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -375,6 +461,7 @@ fun TopLevelScaffold(
     var contentHasFocus by remember { mutableStateOf(false) }
     var confirmQuit by remember { mutableStateOf(false) }
     val isHome = selected == TopLevelDestination.HOME
+    val tv = LocalFormFactor.current.isTv
     val selectedFocus = remember { FocusRequester() }
     val homeListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -390,8 +477,8 @@ fun TopLevelScaffold(
     }
 
     // Declared before the content so that dialogs and panels of the screen keep priority.
-    BackHandler(enabled = isHome || (contentHasFocus && !topBarHasFocus)) {
-        if (isHome && (topBarHasFocus || !contentHasFocus)) {
+    BackHandler(enabled = isHome || (tv && contentHasFocus && !topBarHasFocus)) {
+        if (!tv || (isHome && (topBarHasFocus || !contentHasFocus))) {
             confirmQuit = true
         } else {
             scope.launch {

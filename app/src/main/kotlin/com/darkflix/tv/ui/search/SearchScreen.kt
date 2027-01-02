@@ -87,7 +87,7 @@ fun SearchScreen(
     val selectedChipFocus = remember { FocusRequester() }
     var searchBoxFocused by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val minimumCellWidth = DarkFlixSizes.PosterWidth + 8.dp
+        val minimumCellWidth = DarkFlixSizes.GridPosterMinWidth
         val availableWidth = maxWidth - DarkFlixSpacing.ScreenHorizontal * 2
         val firstRowCount = ((availableWidth + DarkFlixSpacing.CardGap) /
             (minimumCellWidth + DarkFlixSpacing.CardGap)).toInt().coerceAtLeast(1)
@@ -167,7 +167,7 @@ fun SearchScreen(
                         media = result.media,
                         badges = listOf(result.media.badgeLabel) + result.sourceNames,
                         onClick = { viewModel.open(result.media) { onOpenDetails(result.media.id) } },
-                        width = DarkFlixSizes.PosterWidth,
+                        width = null,
                         modifier = Modifier
                             .focusMemory(focus, result.media.id)
                             .then(if (index == 0) Modifier.focusRequester(firstResultFocus) else Modifier)
