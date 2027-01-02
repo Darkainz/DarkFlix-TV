@@ -1281,7 +1281,7 @@ class MovixProviderTest {
                     """{"players":{},"mp4":{"available":true,"entries":[
                        {"index":0,"label":"1080p","quality":"1080p","language":"VF"},
                        {"index":1,"label":"720p","quality":"720p","language":"VF"},
-                       {"index":2,"label":"480p","quality":"480p","language":"VF"}]}}""",
+                       {"index":2,"label":"480p","quality":null,"language":null}]}}""",
                 )
                 else -> MockResponse().setResponseCode(404)
             }
@@ -1295,7 +1295,9 @@ class MovixProviderTest {
         try {
             val found = (swiftfluxProvider(server).streams(movieRequest()) as ProviderResult.Success).value
 
-            assertEquals(listOf("1080p", "720p", "480p"), found.map { it.qualityLabel })
+            // A value the site leaves empty is no value, not the word "null".
+            assertEquals(listOf("1080p", "720p", null), found.map { it.qualityLabel })
+            assertEquals(listOf("VF", "VF", "VF"), found.map { it.language })
             assertEquals(3, found.map { it.key }.toSet().size)
         } finally {
             server.shutdown()

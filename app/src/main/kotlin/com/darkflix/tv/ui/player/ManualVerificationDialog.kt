@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.darkflix.tv.R
+import com.darkflix.tv.core.AppLog
 import com.darkflix.tv.provider.StreamSource
 import com.darkflix.tv.ui.components.DarkFlixButton
 import com.darkflix.tv.ui.components.DarkFlixButtonStyle
@@ -74,7 +76,7 @@ internal fun ManualVerificationDialog(
     DarkFlixDialog(title = stringResource(R.string.source_verification_title), onDismiss = onDismiss) {
         // A phone held sideways is not high enough for all of it.
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(FOCUS_GLOW),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
@@ -153,7 +155,11 @@ internal fun ManualVerificationDialog(
 }
 
 private val WIDGET_HEIGHT = 220.dp
+
+/** Room for the glow of a focused button, which the scrolling column would cut. */
+private val FOCUS_GLOW = 8.dp
 private const val WIDGET_TIMEOUT_MS = 30_000L
+private const val TAG = "ManualVerification"
 private const val BRIDGE_NAME = "DarkFlixVerification"
 
 /** The WebView of the check, and how to let go of it. */
@@ -239,7 +245,7 @@ private fun challengeHtml(siteKeyModuleUrl: String, action: String): String {
             <div id="widget"></div>
             <script>
               const bridge = window.DarkFlixVerification;
-              const fail = () => bridge.onError();
+              const fail = reason => bridge.onError(String(reason));
               const turnstileReady = attempts => new Promise((resolve, reject) => {
                 const look = left => {
                   if (window.turnstile) resolve(window.turnstile);
@@ -282,5 +288,9 @@ private class VerificationBridge(
     }
 
     @JavascriptInterface
-    fun onError() = onError.invoke()
+    fun onError(reason: String) {
+        // Cloudflare's error code, or what kept the page from loading: nothing else tells them apart.
+        AppLog.warn(TAG, "Verification widget failed: ${reason.take(200)}")
+        onError.invoke()
+    }
 }

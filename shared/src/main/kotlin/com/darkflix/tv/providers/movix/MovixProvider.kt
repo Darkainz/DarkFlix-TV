@@ -44,6 +44,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -1428,7 +1429,7 @@ class MovixApi internal constructor(
         }?.second ?: "?"
 
     private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonPrimitive)?.let { it.content.takeIf { content -> content.isNotBlank() } }
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
     private fun JsonObject.integer(key: String): Int? = string(key)?.toIntOrNull()
     private fun JsonObject.boolean(key: String): Boolean =
