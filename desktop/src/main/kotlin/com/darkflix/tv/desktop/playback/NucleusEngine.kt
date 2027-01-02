@@ -85,7 +85,7 @@ class NucleusEngine(private val scope: CoroutineScope) : NativeEngine {
     private fun watch(state: VideoPlayerState) {
         poll?.cancel()
         reported = null
-        forgetMovement()
+        loadingWatch.reset()
         poll = scope.launch {
             var failed = false
             var wasPlaying = false
@@ -118,36 +118,17 @@ class NucleusEngine(private val scope: CoroutineScope) : NativeEngine {
         }
     }
 
-    /** Only changes are told: a video said to have ended again would restart the next-episode countdown. */
-    // On Windows the library may keep saying "loading" all through a stream that plays: once the position
-    // has moved, only a playing video that stops moving counts as loading.
-    private var lastPositionMs = -1L
-    private var stillPolls = 0
-    private var loadingIsStale = false
+    private val loadingWatch = LoadingWatch()
 
-    private fun forgetMovement() {
-        lastPositionMs = -1L
-        stillPolls = 0
-        loadingIsStale = false
-    }
+    private fun noteMovement(state: VideoPlayerState) =
+        loadingWatch.note(state.playback.positionMs, state.isLoading, state.isPlaying)
 
-    private fun noteMovement(state: VideoPlayerState) {
-        val position = state.playback.positionMs
-        val moved = lastPositionMs >= 0L && position != lastPositionMs
-        lastPositionMs = position
-        stillPolls = if (moved) 0 else stillPolls + 1
-        when {
-            !state.isLoading -> loadingIsStale = false
-            moved -> loadingIsStale = true
-            state.isPlaying && stillPolls >= STILL_POLLS -> loadingIsStale = false
-        }
-    }
-
-    private fun loading(state: VideoPlayerState) = state.isLoading && !loadingIsStale
+    private fun loading(state: VideoPlayerState) = loadingWatch.isWaiting(state.isLoading)
 
     /** The library's "playing" is the intent: a video waiting for its data does not move. */
     private fun moving(state: VideoPlayerState) = state.isPlaying && state.hasMedia && !loading(state)
 
+    /** Only changes are told: a video said to have ended again would restart the next-episode countdown. */
     private fun report(state: VideoPlayerState) {
         val now = Report(
             buffering = !idle && !ended && (!state.hasMedia || loading(state)),
@@ -183,7 +164,7 @@ class NucleusEngine(private val scope: CoroutineScope) : NativeEngine {
 
     override fun seekTo(positionMs: Long) {
         ended = false
-        forgetMovement()
+        loadingWatch.afterSeek()
         val state = player
         if (state == null || pendingSeekMs > 0L) pendingSeekMs = positionMs else state.playback.seekToMillis(positionMs)
     }
@@ -220,7 +201,5 @@ class NucleusEngine(private val scope: CoroutineScope) : NativeEngine {
 
     private companion object {
         const val POLL_MS = 250L
-        /** Polls without movement, about a second and a half, before a playing video counts as stalled. */
-        private const val STILL_POLLS = 6
     }
 }

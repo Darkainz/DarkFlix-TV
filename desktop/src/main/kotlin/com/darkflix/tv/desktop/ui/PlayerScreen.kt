@@ -365,7 +365,9 @@ fun PlayerScreen(
                         // Zoomed, the picture is larger than its place and must not cover the controls.
                         VideoPlayerSurface(playerState, Modifier.fillMaxSize().clipToBounds(), contentScale = fit.scale)
                         VideoClickArea({ run(PlayerCommand.TOGGLE) }, Modifier.fillMaxSize())
-                        if (state.isBuffering) Loading(AppStrings.get(Texts.player_loading_stream))
+                        if (rememberLoadingMessageShown(state.isBuffering, request.episode?.id to request.source.key, state.durationMs > 0L)) {
+                            Loading(AppStrings.get(Texts.player_loading_stream))
+                        }
                     }
                 }
                 if (overlaid) {
