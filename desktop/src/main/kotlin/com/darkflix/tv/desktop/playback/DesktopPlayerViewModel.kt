@@ -236,7 +236,7 @@ class DesktopPlayerViewModel(
         rememberPosition(position)
         cancelCountdown()
         // The engine says "playing" again only if the new stream moves.
-        _state.update { it.copy(isBuffering = true, isPlaying = false) }
+        _state.update { it.copy(isBuffering = true, isPlaying = false, durationMs = 0L) }
         keptSubtitle = subtitle.value
         reopening = true
         startNative(source, position, play, anyQuality = false)

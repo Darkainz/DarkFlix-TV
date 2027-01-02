@@ -600,9 +600,16 @@ private fun NativePlayerContent(
         val showChrome = controlsVisible || settingsVisible || blockingOverlay
         if (controlsVisible && !settingsVisible && !blockingOverlay) ChromeGradients()
 
+        // Short waits, a seek's above all, pass without a word once the picture has shown.
+        val loadingShown = rememberLoadingMessageShown(
+            state.isBuffering,
+            load = request?.let { it.episode?.id to it.source.key } ?: Unit,
+            durationKnown = state.durationMs > 0L,
+        )
+
         if (request != null) {
             AnimatedVisibility(
-                visible = showChrome || state.isBuffering,
+                visible = showChrome || loadingShown,
                 enter = fadeIn(tween(160)),
                 exit = fadeOut(tween(140)),
                 modifier = Modifier.align(Alignment.TopStart),
@@ -623,7 +630,7 @@ private fun NativePlayerContent(
 
         if (state.episodeBusy) {
             LoadingOverlay(stringResource(R.string.player_finding_episode))
-        } else if (state.isBuffering && !blockingOverlay) {
+        } else if (loadingShown && !blockingOverlay) {
             LoadingOverlay(stringResource(R.string.player_loading_stream))
         }
 
